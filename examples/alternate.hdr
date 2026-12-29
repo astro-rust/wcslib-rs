@@ -1,0 +1,26 @@
+SIMPLE  =                    T
+BITPIX  =                  -64
+NAXIS   =                    2
+NAXIS1  =                  256
+NAXIS2  =                  256
+CTYPE1  = 'RA---TAN'
+CTYPE2  = 'DEC--TAN'
+CRPIX1  =                128.5
+CRPIX2  =                128.5
+CRVAL1  =                 83.0
+CRVAL2  =                 22.0
+CDELT1  =               -0.025
+CDELT2  =                0.025
+RADESYS = 'ICRS'
+WCSAXESA=                    2
+CTYPE1A = 'DEC--TAN'
+CTYPE2A = 'RA---TAN'
+CRPIX1A =                64.25
+CRPIX2A =                 96.5
+CRVAL1A =                -15.0
+CRVAL2A =                210.0
+CDELT1A =                  0.1
+CDELT2A =               -0.075
+RADESYSA= 'FK5'
+EQUINOXA=               2000.0
+END

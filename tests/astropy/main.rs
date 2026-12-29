@@ -43,10 +43,15 @@ fn matches_astropy_wcs() {
     let mut projections = BTreeSet::new();
     while let Some(metadata) = lines.next() {
         let fields = metadata.split_whitespace().collect::<Vec<_>>();
-        let [name, kind, longitude, latitude, radesys] = fields[..] else {
+        let [name, kind, key, longitude, latitude, radesys] = fields[..] else {
             panic!("invalid case metadata: {metadata}");
         };
         let is_map = kind == "1";
+        let key = match key.as_bytes() {
+            [b'-'] => ' ',
+            [key @ b'A'..=b'Z'] => char::from(*key),
+            _ => panic!("{name}: invalid reference WCS key {key:?}"),
+        };
         let hex = lines.next().expect("hex-encoded FITS header");
         let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
         assert!(remainder.is_empty(), "{name}: odd-length hex header");
@@ -54,8 +59,8 @@ fn matches_astropy_wcs() {
             .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
-        let mut wcs =
-            Wcs::from_header_bytes(&raw).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut wcs = Wcs::from_header_bytes_with_key(&raw, key)
+            .unwrap_or_else(|error| panic!("{name} WCS key {key:?}: {error}"));
         assert_eq!(wcs.ctype(), [longitude, latitude], "{name}");
         assert_eq!(wcs.radesys().unwrap_or("-"), radesys, "{name}");
         let (_, projection) = longitude
@@ -187,14 +192,14 @@ fn matches_astropy_wcs() {
             let mut corrupted = raw;
             corrupted[(end + 1) * 80..(end + 1) * 80 + 7].copy_from_slice(b"COMMENT");
             assert_eq!(
-                Wcs::from_header_bytes(&corrupted).err(),
+                Wcs::from_header_bytes_with_key(&corrupted, key).err(),
                 Some(Error::InvalidCard(end + 1)),
                 "{name}: nonblank padding card"
             );
         }
         cases += 1;
     }
-    assert_eq!(cases, 32, "conformance header count");
+    assert_eq!(cases, 33, "conformance header count");
     assert_eq!(
         map_projections.len(),
         27,

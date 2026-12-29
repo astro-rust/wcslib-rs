@@ -37,6 +37,10 @@ pub enum Error {
     RejectedWcsCards(u32),
     /// The header contains no WCS without an alternate-letter suffix.
     NoPrimaryWcs,
+    /// The key is neither a space nor an uppercase ASCII letter.
+    InvalidWcsKey(char),
+    /// The header contains no WCS for the requested alternate key.
+    NoAlternateWcs(char),
     /// The header uses an unsupported feature, with a description of the feature.
     UnsupportedHeader(&'static str),
     /// WCSLIB returned unterminated CTYPE or RADESYS metadata.
@@ -65,6 +69,10 @@ impl fmt::Display for Error {
             Self::InvalidCard(index) => write!(f, "malformed FITS card at index {index}"),
             Self::RejectedWcsCards(count) => write!(f, "WCSLIB rejected {count} FITS WCS cards"),
             Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
+            Self::InvalidWcsKey(key) => {
+                write!(f, "invalid FITS WCS key {key:?}. Use a space or A–Z")
+            }
+            Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key {key:?}"),
             Self::UnsupportedHeader(reason) => write!(f, "unsupported FITS WCS: {reason}"),
             Self::InvalidMetadata => f.write_str("WCSLIB returned unterminated header metadata"),
             Self::Allocation => f.write_str("could not allocate WCS handle"),
@@ -119,7 +127,7 @@ impl std::error::Error for CoordinateError {}
 /// A transformed pair, or the failure of that row.
 pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 
-/// An initialized primary, two-dimensional celestial FITS WCS.
+/// An initialized two-dimensional celestial FITS WCS.
 ///
 /// Create a separate handle on each thread. WCSLIB's process-wide settings
 /// must remain unchanged while any host code is using the library.
@@ -131,7 +139,7 @@ pub struct Wcs {
 }
 
 impl Wcs {
-    /// Parse contiguous FITS header bytes as complete 80-byte ASCII cards.
+    /// Parse the primary WCS from contiguous 80-byte ASCII FITS header cards.
     ///
     /// Supply the header portion alone, with no trailing NUL. Standard
     /// space padding after an END card is accepted.
@@ -141,27 +149,62 @@ impl Wcs {
     /// Returns [`Error::TruncatedCard`] for an incomplete final card, or the
     /// header or setup error from [`Self::from_fits_cards`].
     pub fn from_header_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_header_bytes_with_key(bytes, ' ')
+    }
+
+    /// Parse one WCS from contiguous 80-byte ASCII FITS header cards.
+    ///
+    /// The byte format is the same as in [`Self::from_header_bytes`]. Select
+    /// the primary with `' '` or an alternate with an uppercase key `'A'`
+    /// through `'Z'`. The requested solution must be present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TruncatedCard`] for an incomplete final card, or an
+    /// error from [`Self::from_fits_cards_with_key`].
+    pub fn from_header_bytes_with_key(bytes: &[u8], key: char) -> Result<Self, Error> {
         let (cards, rest) = bytes.as_chunks::<80>();
         if !rest.is_empty() {
             return Err(Error::TruncatedCard(rest.len()));
         }
-        Self::from_fits_cards(cards)
+        Self::from_fits_cards_with_key(cards, key)
     }
 
-    /// Parse fixed-width, space-padded, 80-byte ASCII cards from a FITS image header.
+    /// Parse the primary WCS from fixed-width, space-padded FITS header cards.
     ///
-    /// WCSLIB parses the cards silently and strictly. A rejected WCS card
-    /// fails construction. The primary representation has no alternate
-    /// suffix. The pixel domain is a two-dimensional image, and its world
-    /// axes must form a celestial projection. Distortions, `-TAB` lookup
-    /// tables, and binary table WCS are outside the supported scope.
-    /// Accepts logical cards with no END or a valid END followed by spaces.
+    /// The primary representation uses unsuffixed keywords. See
+    /// [`Self::from_fits_cards_with_key`] for the header constraints.
     ///
     /// # Errors
     ///
     /// Returns an error for malformed cards, an absent or unsupported primary
     /// WCS, or a failure to allocate, parse or initialize the native handle.
     pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
+        Self::from_fits_cards_with_key(cards, ' ')
+    }
+
+    /// Parse one WCS from fixed-width, space-padded, 80-byte ASCII FITS cards.
+    ///
+    /// Select the primary with `' '` or an alternate using an uppercase key
+    /// `'A'` through `'Z'`. For example, key `'A'` selects `CTYPE1A` and the
+    /// other WCS keywords with that suffix. The requested solution must be
+    /// present.
+    ///
+    /// WCSLIB parses the whole header silently and strictly. A rejected WCS
+    /// card fails construction even if it belongs to a different solution.
+    /// The selected solution must be a two-axis celestial projection without
+    /// distortions or `-TAB` lookup tables, for a two-dimensional image.
+    /// Logical cards may omit `NAXIS` if WCSLIB can infer two axes from the WCS
+    /// keywords. Accepts cards with no `END` or a valid `END` followed by spaces.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid key, malformed cards, an absent or
+    /// unsupported solution, or a native allocation, parse or setup failure.
+    pub fn from_fits_cards_with_key(cards: &[[u8; 80]], key: char) -> Result<Self, Error> {
+        if !matches!(key, ' ' | 'A'..='Z') {
+            return Err(Error::InvalidWcsKey(key));
+        }
         let cards = validate_header(cards)?;
         let count = cards.len() as c_int;
         // wcspih accepts a writable pointer. Keep the caller's cards immutable.
@@ -174,11 +217,13 @@ impl Wcs {
         };
         let mut detail = 0;
         // SAFETY: count fits in c_int and describes the contiguous writable
-        // cards. All output pointers refer to correctly sized local values.
+        // cards. The validated ASCII key fits in c_char and all output
+        // pointers refer to correctly sized local values.
         let status = unsafe {
             ffi::wcsr_open(
                 cards.as_mut_ptr().cast::<c_char>(),
                 count,
+                key as c_char,
                 &mut handle,
                 &mut metadata,
                 &mut detail,
@@ -189,7 +234,8 @@ impl Wcs {
             1 => return Err(Error::Allocation),
             2 => return Err(library_error("wcspih", true, detail)),
             3 => return Err(Error::RejectedWcsCards(detail as u32)),
-            4 => return Err(Error::NoPrimaryWcs),
+            4 if key == ' ' => return Err(Error::NoPrimaryWcs),
+            4 => return Err(Error::NoAlternateWcs(key)),
             5 => return Err(Error::UnsupportedHeader("expected two image axes")),
             6 => return Err(Error::UnsupportedHeader("image distortions")),
             7 => return Err(Error::UnsupportedHeader("tabular coordinates")),
@@ -507,6 +553,7 @@ mod ffi {
         pub fn wcsr_open(
             header: *mut c_char,
             count: c_int,
+            key: c_char,
             output: *mut *mut Handle,
             metadata: *mut Metadata,
             detail: *mut c_int,

@@ -1,7 +1,7 @@
 #[path = "../examples/wcs_checks/mod.rs"]
 mod wcs_checks;
 
-use wcs_checks::{FITS, TAN, ZERO, cards, near};
+use wcs_checks::{ALTERNATE, FITS, TAN, ZERO, cards, near};
 use wcslib_rust::{CoordinateError, Error, Wcs};
 
 #[test]
@@ -317,24 +317,91 @@ fn row_errors_distinguish_bad_inputs_from_projection_domain_failures() {
 
 #[test]
 fn selects_primary_wcs_even_when_an_alternate_is_present() {
-    let header = TAN.replace(
-        "END",
-        "WCSAXESA= 2\nCTYPE1A = 'GLON-CAR'\nCTYPE2A = 'GLAT-CAR'\nEND",
-    );
-    let mut wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
-    near(
-        wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
-        [83.0, 22.0],
-    );
+    let header = cards(ALTERNATE);
+    for mut primary in [
+        Wcs::from_fits_cards(&header).unwrap(),
+        Wcs::from_header_bytes_with_key(header.as_flattened(), ' ').unwrap(),
+    ] {
+        assert_eq!(primary.radesys(), Some("ICRS"));
+        assert_eq!(primary.celestial_axis_indices(), [0, 1]);
+        near(
+            primary.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
+            [83.0, 22.0],
+        );
+    }
     for invalid in ["0", "33", "'two'"] {
-        let malformed = header.replace("WCSAXESA= 2", &format!("WCSAXESA= {invalid}"));
+        let malformed = ALTERNATE.replace(
+            "WCSAXESA=                    2",
+            &format!("WCSAXESA= {invalid}"),
+        );
         assert!(matches!(
             header_error(&malformed),
             Error::UnsupportedHeader(reason) if reason.contains("alternate")
         ));
     }
-    let alt_only = "NAXIS   = 2\nCTYPE1A = 'GLON-CAR'\nCTYPE2A = 'GLAT-CAR'\nEND";
-    assert_eq!(header_error(alt_only), Error::NoPrimaryWcs);
+}
+
+#[test]
+fn selects_swapped_alternate_wcs() {
+    wcs_checks::check_alternate();
+}
+
+#[test]
+fn requires_an_exact_fits_wcs_key() {
+    let header = cards(ALTERNATE);
+    for key in ['a', '0', 'Ω', '\0'] {
+        let error = Wcs::from_fits_cards_with_key(&header, key).err().unwrap();
+        assert_eq!(error, Error::InvalidWcsKey(key));
+        assert!(error.to_string().contains(&format!("{key:?}")));
+    }
+    let error = Wcs::from_fits_cards_with_key(&header, 'Z').err().unwrap();
+    assert_eq!(error, Error::NoAlternateWcs('Z'));
+    assert!(error.to_string().contains("'Z'"));
+}
+
+#[test]
+fn accepts_alternate_only_logical_cards_without_naxis() {
+    let header = concat!(
+        "WCSAXESZ= 2\n",
+        "CTYPE1Z = 'GLON-CAR'\nCTYPE2Z = 'GLAT-CAR'\n",
+        "CRPIX1Z = 1.0\nCRPIX2Z = 1.0\nCRVAL1Z = 130.0\nCRVAL2Z = 28.0\n",
+        "END",
+    );
+    assert_eq!(header_error(header), Error::NoPrimaryWcs);
+    let mut wcs = Wcs::from_fits_cards_with_key(&cards(header), 'Z').unwrap();
+    assert_eq!(wcs.ctype(), ["GLON-CAR", "GLAT-CAR"]);
+    assert_eq!(wcs.radesys(), None);
+    near(
+        wcs.pixel_to_world(&[[1.0, 1.0]], FITS).unwrap()[0].unwrap(),
+        [130.0, 28.0],
+    );
+}
+
+#[test]
+fn sets_up_only_the_selected_wcs_and_still_parses_the_whole_header() {
+    let bad_alternate = ALTERNATE.replace("CTYPE2A = 'RA---TAN'", "CTYPE2A = 'RA---XYZ'");
+    let bad_primary = ALTERNATE.replacen("CTYPE1  = 'RA---TAN'", "CTYPE1  = 'RA---XYZ'", 1);
+    for (header, invalid, valid) in [(bad_alternate, 'A', ' '), (bad_primary, ' ', 'A')] {
+        let header = cards(&header);
+        assert!(matches!(
+            Wcs::from_fits_cards_with_key(&header, invalid),
+            Err(Error::Library {
+                operation: "wcsset",
+                ..
+            }),
+        ));
+        assert!(Wcs::from_fits_cards_with_key(&header, valid).is_ok());
+    }
+
+    let extra_axis = ALTERNATE.replace("WCSAXESA=                    2", "WCSAXESA= 3");
+    assert!(Wcs::from_fits_cards(&cards(&extra_axis)).is_ok());
+    assert_eq!(
+        Wcs::from_fits_cards_with_key(&cards(&extra_axis), 'A').err(),
+        Some(Error::UnsupportedHeader("expected two image axes")),
+    );
+
+    let bad_card = ALTERNATE.replace("CRPIX1A =                64.25", "CRPIX1A = 'bad'");
+    assert_eq!(header_error(&bad_card), Error::RejectedWcsCards(1));
 }
 
 #[test]
