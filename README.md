@@ -117,6 +117,12 @@ during each transform, and passes separate, sized scratch arrays to C. Each thre
 can create its own handle. Host code must leave WCSLIB's process-wide configuration
 unchanged while it is in use.
 
+## Compare against Astropy
+
+The [opt-in Astropy conformance test](tests/astropy/README.md) compares both
+transform directions with Astropy's installed WCS test data. It requires Python
+and Astropy only when explicitly run with the native build.
+
 ## Browser check with Emscripten
 
 The browser example uses Rust's `wasm32-unknown-emscripten` target with a static
