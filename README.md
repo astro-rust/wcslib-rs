@@ -37,6 +37,10 @@ cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o /tmp/wcs-dire
 cargo run --release --example throughput
 ```
 
-## WCSLIB distribution
+## License
+
+The wrapper, documentation, and benchmarks are available under the [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) license, at your option.
+
+### WCSLIB distribution
 
 WCSLIB is installed separately and is licensed by Mark Calabretta under [LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0.html). For redistribution of combined binaries, consult the GNU LGPL's [Combined Works provisions](https://www.gnu.org/licenses/lgpl-3.0.html#section4) for notices, license copies and relinking or shared library requirements. The [WCSLIB release mirror](https://github.com/astro-rust/wcslib-mirror/tree/v8.10) provides the matching source and license notices for 8.10.
