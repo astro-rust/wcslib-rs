@@ -21,7 +21,8 @@ images, FITS file I/O, header repair and celestial frame conversion.
 
 ## Native build
 
-The default build uses Rust 1.88 or later and a C11 compiler. It builds
+We support the [latest stable Rust](https://github.com/rust-lang/rust/releases/latest).
+The default build also needs a C11 compiler. It builds
 WCSLIB 8.10 from source using `cc` and the generated scanners shipped with
 the release. On Windows, use the Visual Studio C++ Build Tools and a Windows
 SDK for the MSVC Rust target. A Git checkout needs its source submodule:

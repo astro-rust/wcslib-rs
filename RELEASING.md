@@ -2,7 +2,8 @@
 
 ## Verify a clean checkout
 
-Check the versions and metadata in both manifests. The `wcslib-src` version
+Use the latest stable Rust. Confirm the shared workspace `rust-version`
+matches that release and check the metadata in both manifests. The `wcslib-src` version
 identifies the pinned WCSLIB release, and `wcslib_rust` depends on that exact
 version. Confirm both crate names are available before a first publication.
 Keep `publish = false` until the release is approved. See

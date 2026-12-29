@@ -6,13 +6,15 @@ pixel origins, axis order and per-coordinate errors.
 
 ## Build and test
 
-Install Rust 1.88 or later and a C11 compiler. Clone with the pinned WCSLIB
-source submodule and run the native tests:
+Use the latest stable Rust and a C11 compiler. The workspace shares one
+`rust-version` across both packages. Clone with the pinned WCSLIB source
+submodule and run the native tests.
 
 ```sh
 git clone --recurse-submodules https://github.com/astro-rust/wcslib_rust.git
 cd wcslib_rust
-cargo test --locked
+rustup update stable
+cargo +stable test --locked
 ```
 
 In an existing clone, run `git submodule update --init wcslib-src/wcslib`.
