@@ -2,6 +2,10 @@
 
 Safe Rust access to [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) for two-dimensional celestial FITS images. A `Wcs` owns the initialized primary WCS of an image header and transforms batches in either direction.
 
+Run the [pixel-to-sky example](https://github.com/astro-rust/wcslib_rust/blob/main/examples/pixel_to_sky.rs)
+with `cargo run --locked --example pixel_to_sky`. It prints ICRS coordinates
+for a few pixels and shows a recoverable row error.
+
 ## Native build
 
 The default build uses Rust 1.88 or later and a C11 compiler. It builds
