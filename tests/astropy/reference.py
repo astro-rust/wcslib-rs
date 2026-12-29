@@ -23,16 +23,16 @@ def emit_batch(
         print(*point, *want, mask)
 
 
-def emit_case(path: Path, is_map: bool) -> None:
-    raw = path.read_bytes().rstrip(b"\r\n")
+def emit_case(name: str, raw: bytes, is_map: bool) -> None:
+    raw = raw.rstrip(b"\r\n")
     raw += b" " * (-len(raw) % 80)
     header = Header.fromstring(raw.decode("ascii"), sep="")
     transform = wcs.WCS(header, fix=False, relax=False, key=" ").wcs
     order = [transform.lng, transform.lat]
     if transform.naxis != 2 or set(order) != {0, 1}:
-        raise ValueError(f"{path.name}: expected a two-axis celestial WCS")
+        raise ValueError(f"{name}: expected a two-axis celestial WCS")
     print(
-        path.name,
+        name,
         int(is_map),
         *(transform.ctype[i] for i in order),
         transform.radesys or "-",
@@ -42,7 +42,7 @@ def emit_case(path: Path, is_map: bool) -> None:
     nx, ny = header.get("NAXIS1", 192), header.get("NAXIS2", 192)
     pixels = [(97, 97), tuple(transform.crpix)]
     pixels.extend(product(np.linspace(2, nx - 1, 5), np.linspace(2, ny - 1, 5)))
-    if path.name == "zpn-hole.hdr":
+    if name == "zpn-hole.hdr":
         pixels.extend([(111, 111), (1, 1)])
     pixels = np.asarray(pixels)
     lon, lat = transform.crval[order]
@@ -79,9 +79,32 @@ def main() -> None:
         )
     print(f"Astropy {astropy.__version__} / WCSLIB {WCSLIB_VERSION}")
     for path in maps:
-        emit_case(path, is_map=True)
+        emit_case(path.name, path.read_bytes(), is_map=True)
     for name in ("zpn-hole.hdr", "2wcses.hdr", "locale.hdr"):
-        emit_case(data / name, is_map=False)
+        emit_case(name, (data / name).read_bytes(), is_map=False)
+
+    xph = Header(
+        [
+            ("SIMPLE", True),
+            ("BITPIX", -64),
+            ("NAXIS", 2),
+            ("NAXIS1", 128),
+            ("NAXIS2", 128),
+            ("CTYPE1", "RA---XPH"),
+            ("CTYPE2", "DEC--XPH"),
+            ("CRPIX1", 64.5),
+            ("CRPIX2", 64.5),
+            ("CRVAL1", 83.0),
+            ("CRVAL2", 22.0),
+            ("CDELT1", -0.025),
+            ("CDELT2", 0.025),
+            ("CUNIT1", "deg"),
+            ("CUNIT2", "deg"),
+            ("RADESYS", "ICRS"),
+        ]
+    )
+    raw = xph.tostring(sep="", endcard=True, padding=True).encode("ascii")
+    emit_case("synthetic-xph.hdr", raw, is_map=False)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,17 @@
 #![cfg(not(target_family = "wasm"))]
 
-use std::{env, process::Command};
+use std::{collections::BTreeSet, env, process::Command};
 
 use wcslib_rust::{CoordinateError, Error, PixelOrigin, Wcs};
 
 const SKY_TOLERANCE_DEG: f64 = 1e-8;
 const PIXEL_TOLERANCE: f64 = 1e-6;
+// WCSLIB 8.10: C/prj.c, prj_codes.
+const PROJECTION_CODES: [&str; 28] = [
+    "AZP", "SZP", "TAN", "STG", "SIN", "ARC", "ZPN", "ZEA", "AIR", "CYP", "CEA", "CAR", "MER",
+    "COP", "COE", "COD", "COO", "SFL", "PAR", "MOL", "AIT", "BON", "PCO", "TSC", "CSC", "QSC",
+    "HPX", "XPH",
+];
 
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
@@ -32,6 +38,9 @@ fn matches_astropy_wcs() {
     println!("{}", lines.next().expect("Astropy and WCSLIB versions"));
 
     let mut cases = 0;
+    let mut compared_rows = 0;
+    let mut map_projections = BTreeSet::new();
+    let mut projections = BTreeSet::new();
     while let Some(metadata) = lines.next() {
         let fields = metadata.split_whitespace().collect::<Vec<_>>();
         let [name, kind, longitude, latitude, radesys] = fields[..] else {
@@ -49,6 +58,18 @@ fn matches_astropy_wcs() {
             Wcs::from_header_bytes(&raw).unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(wcs.ctype(), [longitude, latitude], "{name}");
         assert_eq!(wcs.radesys().unwrap_or("-"), radesys, "{name}");
+        let (_, projection) = longitude
+            .rsplit_once('-')
+            .expect("longitude projection code");
+        assert_eq!(latitude.rsplit_once('-').unwrap().1, projection, "{name}");
+        if is_map {
+            map_projections.insert(projection);
+        }
+        if name == "synthetic-xph.hdr" {
+            assert_eq!(projection, "XPH");
+            assert!(!is_map);
+        }
+        projections.insert(projection);
         for (origin, pixel_tag, sky_tag) in [
             (PixelOrigin::ZeroBased, "p0", "w0"),
             (PixelOrigin::FitsOneBased, "p1", "w1"),
@@ -90,6 +111,23 @@ fn matches_astropy_wcs() {
                 if is_map && origin == PixelOrigin::FitsOneBased {
                     assert_eq!(expected[0].1, 0, "{name} {tag}: TestMaps reference point");
                 }
+                if projection == "XPH" {
+                    assert!(
+                        expected.iter().all(|(_, mask)| *mask == 0),
+                        "{name} {tag}: XPH sample left the valid domain"
+                    );
+                    if to_sky {
+                        let [cx, cy] = points[1];
+                        for (sx, sy) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
+                            let samples = points[2..]
+                                .iter()
+                                .filter(|&&[x, y]| (x - cx) * sx > 0. && (y - cy) * sy > 0.)
+                                .count();
+                            assert!(samples >= 4, "{name} {tag}: too few samples in a quadrant");
+                        }
+                    }
+                }
+                compared_rows += count;
                 for (i, (actual, (want, mask))) in actual.into_iter().zip(expected).enumerate() {
                     if mask != 0 {
                         assert_eq!(
@@ -156,8 +194,21 @@ fn matches_astropy_wcs() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 31, "Astropy fixture count");
-    println!("{cases} headers matched");
+    assert_eq!(cases, 32, "conformance header count");
+    assert_eq!(
+        map_projections.len(),
+        27,
+        "Astropy TestMaps projection count"
+    );
+    assert_eq!(
+        projections,
+        BTreeSet::from(PROJECTION_CODES),
+        "projection input coverage"
+    );
+    println!(
+        "Input coverage: {cases} headers, {} distinct projections, {compared_rows} compared rows",
+        projections.len()
+    );
 }
 
 fn max_axis_error(a: [f64; 2], b: [f64; 2]) -> f64 {
