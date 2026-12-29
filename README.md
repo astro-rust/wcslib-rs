@@ -4,7 +4,15 @@ Safe Rust access to [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) 
 
 ## Build
 
-Install a C compiler, `pkg-config`, and the WCSLIB development headers and shared library. The crate requires WCSLIB 8.10 or later and is tested with 8.10. For a custom installation, add its `lib/pkgconfig` directory to `PKG_CONFIG_PATH` and make the shared library visible to the runtime loader. On macOS with rustup, use `DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test` if the installation is outside the default library paths. On Linux, use the loader's configured paths or `LD_LIBRARY_PATH`.
+Install a C compiler, `pkg-config`, and the WCSLIB development headers and shared library.
+The crate requires WCSLIB 8.10 or later. The native build is tested on macOS and Linux
+with 8.10. Browser and WebAssembly targets are outside this build's scope.
+
+For a custom installation, add its `lib/pkgconfig` directory to `PKG_CONFIG_PATH` and
+make the shared library visible to the runtime loader. On macOS with rustup, use
+`DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test`
+if the installation is outside the default library paths. On Linux, use the loader's
+configured paths or `LD_LIBRARY_PATH`.
 
 ## Transform pixels
 
@@ -20,11 +28,20 @@ fn first_pixel(cards: &[[u8; 80]]) -> Result<[f64; 2], Box<dyn std::error::Error
 }
 ```
 
-Pixels are always `[axis_1, axis_2]`, with `[1.0, 1.0]` at the first pixel center in FITS convention. World coordinates are `[longitude_deg, latitude_deg]` in the header's frame even if the header lists latitude first or uses another angular unit. For an equatorial WCS this is `[RA_deg, Dec_deg]`. `ctype` returns the longitude and latitude axis types and `radesys` identifies the equatorial frame when applicable. Retain the input header for further frame metadata, such as `EQUINOX` for FK4 or FK5.
+Pixels are always `[axis_1, axis_2]`, with `[1.0, 1.0]` at the first pixel center in FITS convention. World coordinates are `[longitude_deg, latitude_deg]` in the header's frame even if the header lists latitude first or uses another angular unit. For an equatorial WCS this is `[RA_deg, Dec_deg]`. `ctype` returns the longitude and latitude axis types. `radesys` returns WCSLIB's reference system for equatorial or ecliptic axes when applicable. Retain the input header for further frame metadata, such as `EQUINOX` for FK4 or FK5.
 
 Each batch returns one result per input. Invalid rows carry their WCSLIB status bits in FITS axis order or an error for non-finite coordinates or out-of-range latitude. Finite pixels outside the image can still have valid projected coordinates. Fatal WCSLIB errors carry the operation, numeric status, and library message. The parser reports the count of any rejected WCS cards as an error without changing WCSLIB's diagnostic settings.
 
-The supported scope is projected celestial image headers, primary WCS, and transformations within the input celestial frame. Distortions, `-TAB` tables, alternate WCS selection, higher-dimensional axes, FITS file I/O, header repair, and celestial frame conversion are outside the current API. Each thread can create its own handle. Host code must leave WCSLIB's process-wide configuration unchanged while it is in use.
+Pass multiple positions as a single slice. The wrapper transforms large inputs
+in bounded chunks and preserves input order.
+
+The supported scope is projected celestial image headers, primary WCS, and transformations within the input celestial frame. Distortions, `-TAB` tables, alternate WCS selection, higher-dimensional axes, FITS file I/O, header repair, and celestial frame conversion are outside the current API.
+
+The C adapter owns the WCSLIB structures and frees them when the Rust handle
+is dropped. Rust validates cards and coordinates, borrows the handle exclusively
+during each transform, and passes separate, sized scratch arrays to C. Each thread
+can create its own handle. Host code must leave WCSLIB's process-wide configuration
+unchanged while it is in use.
 
 ## Compare against direct WCSLIB
 

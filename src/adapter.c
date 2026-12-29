@@ -15,6 +15,13 @@ struct wcsr_metadata {
     int longitude_axis;
 };
 
+_Static_assert(sizeof(((struct wcsprm *)0)->ctype[0]) ==
+                   sizeof(((struct wcsr_metadata *)0)->ctype[0]),
+               "WCSLIB CTYPE string size must match adapter storage");
+_Static_assert(sizeof(((struct wcsprm *)0)->radesys) ==
+                   sizeof(((struct wcsr_metadata *)0)->radesys),
+               "WCSLIB RADESYS string size must match adapter storage");
+
 // The result is a status from this adapter. detail holds either nreject or a
 // WCSLIB status (from wcspih or wcsset, as identified by the adapter status).
 enum {

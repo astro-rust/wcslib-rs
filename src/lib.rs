@@ -161,7 +161,7 @@ impl Wcs {
         [&self.ctype[0], &self.ctype[1]]
     }
 
-    /// The equatorial reference frame (RADESYS), when applicable.
+    /// The RADESYS reference system for equatorial or ecliptic axes, when applicable.
     pub fn radesys(&self) -> Option<&str> {
         (!self.radesys.is_empty()).then_some(self.radesys.as_str())
     }

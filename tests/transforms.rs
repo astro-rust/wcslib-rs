@@ -22,7 +22,14 @@ fn near(actual: [f64; 2], expected: [f64; 2]) {
 
 #[test]
 fn tan_reference_and_rotation_use_pixel_centers() {
-    let header = TAN.replace("END", "PC1_1   =                  0.0\nPC1_2   =                 -1.0\nPC2_1   =                  1.0\nPC2_2   =                  0.0\nEND");
+    let rotation = concat!(
+        "PC1_1   =                  0.0\n",
+        "PC1_2   =                 -1.0\n",
+        "PC2_1   =                  1.0\n",
+        "PC2_2   =                  0.0\n",
+        "END",
+    );
+    let header = TAN.replace("END", rotation);
     let mut wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
     assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
     assert_eq!(wcs.radesys(), Some("ICRS"));
