@@ -1,4 +1,8 @@
 #![doc = include_str!("../README.md")]
+#![warn(missing_docs)]
+
+// Keep the native provider's WCSLIB link in the final library.
+extern crate wcslib_src as _;
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt;
@@ -21,7 +25,9 @@ pub enum PixelOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
+    /// No FITS cards were supplied.
     EmptyHeader,
+    /// The header exceeds the byte count supported by WCSLIB.
     HeaderTooLarge,
     /// Byte count of the partial final card in a contiguous header.
     TruncatedCard(usize),
@@ -29,13 +35,21 @@ pub enum Error {
     InvalidCard(usize),
     /// Number of WCS cards rejected by the strict header parser.
     RejectedWcsCards(u32),
+    /// The header contains no WCS without an alternate-letter suffix.
     NoPrimaryWcs,
+    /// The header uses an unsupported feature, with a description of the feature.
     UnsupportedHeader(&'static str),
+    /// WCSLIB returned unterminated CTYPE or RADESYS metadata.
     InvalidMetadata,
+    /// Allocation of the native WCS handle failed.
     Allocation,
+    /// WCSLIB failed to parse, initialize or transform coordinates.
     Library {
+        /// The WCSLIB function that failed.
         operation: &'static str,
+        /// The status code returned by that function.
         status: i32,
+        /// The corresponding WCSLIB message or a fallback for an unknown code.
         message: &'static str,
     },
 }
@@ -68,12 +82,17 @@ impl std::error::Error for Error {}
 /// Failure of a single input coordinate in an otherwise usable batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoordinateError {
+    /// At least one input element is NaN or infinite.
     NonFiniteInput,
+    /// An input world latitude is outside the inclusive range −90° to 90°.
     LatitudeOutOfRange,
-    /// WCSLIB's raw status bit mask, in FITS axis order in either direction.
+    /// WCSLIB rejected one or more elements of this coordinate.
     InvalidCoordinate {
+        /// Raw WCSLIB row status. Bit 0 represents FITS axis 1 and bit 1
+        /// represents FITS axis 2, even if the Rust API reorders sky axes.
         fits_axis_mask: u32,
     },
+    /// WCSLIB returned NaN or infinity without flagging the row.
     NonFiniteOutput,
 }
 
@@ -114,6 +133,11 @@ impl Wcs {
     ///
     /// Supply the header portion alone, with no trailing NUL. Standard
     /// space padding after an END card is accepted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TruncatedCard`] for an incomplete final card, or the
+    /// header or setup error from [`Self::from_fits_cards`].
     pub fn from_header_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let (cards, rest) = bytes.as_chunks::<80>();
         if !rest.is_empty() {
@@ -130,6 +154,11 @@ impl Wcs {
     /// axes must form a celestial projection. Distortions, `-TAB` lookup
     /// tables, and binary table WCS are outside the supported scope.
     /// Accepts logical cards with no END or a valid END followed by spaces.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed cards, an absent or unsupported primary
+    /// WCS, or a failure to allocate, parse or initialize the native handle.
     pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
         let cards = validate_header(cards)?;
         let count = cards.len() as c_int;
@@ -194,6 +223,12 @@ impl Wcs {
     /// World coordinates use the frame in the header. Each row has an
     /// independent result, in input order. Image dimensions do not clip the
     /// coordinates. The projection's domain still applies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] if WCSLIB fails the whole batch. Invalid
+    /// input or output coordinates are reported in the corresponding
+    /// [`CoordinateResult`].
     pub fn pixel_to_world(
         &mut self,
         pixels: &[[f64; 2]],
@@ -206,6 +241,12 @@ impl Wcs {
     ///
     /// Supply angles in the frame in the header. Each row has an independent
     /// result, in input order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] if WCSLIB fails the whole batch. Invalid
+    /// sky coordinates or transformed pixels are reported in the corresponding
+    /// [`CoordinateResult`].
     pub fn world_to_pixel(
         &mut self,
         world: &[[f64; 2]],

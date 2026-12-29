@@ -1,0 +1,11 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff"
+  },
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/wcslib-src/wcslib/C",
+    "${workspaceFolder}/wcslib-src"
+  ],
+  "C_Cpp.default.cStandard": "c11"
+}

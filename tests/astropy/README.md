@@ -1,13 +1,14 @@
 # Opt-in Astropy conformance
 
-Set up the native WCSLIB dependency as described in the crate README. With
-Astropy 8.0.3 installed locally, run from the wrapper checkout:
+With [uv](https://docs.astral.sh/uv/) installed, run from the wrapper checkout:
 
 ```sh
-ASTROPY_PYTHON=/path/to/python cargo test --locked --test astropy -- --ignored --nocapture
+uv run --locked cargo test --locked --test astropy -- --ignored --nocapture
 ```
 
-The interpreter defaults to `python3`. The test uses Astropy's installed WCS
+This creates the project's Python 3.15 environment with Astropy 8.0.3. To use
+another environment, run Cargo directly and set `ASTROPY_PYTHON` to its Python
+executable. The test uses Astropy's installed WCS
 test data. If your installation omits it, set `ASTROPY_FIXTURES_CHECKOUT` to a
 local Astropy 8.0.3 source checkout. The test downloads no data. Cargo's normal
 test run skips it.

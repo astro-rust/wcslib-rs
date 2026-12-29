@@ -1,0 +1,24 @@
+{
+  "configurations": [
+    {
+      "name": "Linux",
+      "defines": ["WCSLIB_TLS=_Thread_local"]
+    },
+    {
+      "name": "Mac",
+      "defines": ["WCSLIB_TLS=_Thread_local"]
+    },
+    {
+      "name": "Win32",
+      "defines": [
+        "WCSLIB_TLS=__declspec(thread)",
+        "_CRT_DECLARE_NONSTDC_NAMES=0",
+        "NO_OLDNAMES",
+        "YY_NO_UNISTD_H",
+        "read=_read",
+        "fileno=_fileno"
+      ]
+    }
+  ],
+  "version": 4
+}

@@ -7,7 +7,30 @@ publish = false
 license = "MIT OR Apache-2.0"
 description = "Safe Rust bindings for two-dimensional celestial FITS WCS"
 repository = "https://github.com/astro-rust/wcslib_rust"
+include = [
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+    "/README.md",
+    "/benchmarks/direct.c",
+    "/build.rs",
+    "/examples/**",
+    "/scripts/check-browser.sh",
+    "/src/**",
+    "/tests/astropy/README.md",
+    "/tests/astropy/main.rs",
+    "/tests/astropy/reference.py",
+    "/tests/transforms.rs",
+]
+
+[workspace]
+members = ["wcslib-src"]
+
+[features]
+default = ["bundled"]
+bundled = ["wcslib-src/bundled"]
+
+[dependencies]
+wcslib-src = { version = "=8.10.0", path = "wcslib-src", default-features = false }
 
 [build-dependencies]
 cc = "1"
-pkg-config = "0.3"

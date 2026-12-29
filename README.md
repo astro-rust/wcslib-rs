@@ -2,11 +2,29 @@
 
 Safe Rust access to [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) for two-dimensional celestial FITS images. A `Wcs` owns the initialized primary WCS of an image header and transforms batches in either direction.
 
+Run the [pixel-to-sky example](https://github.com/astro-rust/wcslib_rust/blob/main/examples/pixel_to_sky.rs)
+with `cargo run --locked --example pixel_to_sky`. It prints ICRS coordinates
+for a few pixels and shows a recoverable row error.
+
 ## Native build
 
-The native build requires Rust 1.88 or later, a C compiler, `pkg-config`, and
-the WCSLIB development headers and shared library (8.10 or later).
-WCSLIB 8.10 is tested on macOS and Linux.
+The default build uses Rust 1.88 or later and a C11 compiler. It builds
+WCSLIB 8.10 from source using `cc` and the generated scanners shipped with
+the release. On Windows, use the Visual Studio C++ Build Tools and a Windows
+SDK for the MSVC Rust target. A Git checkout needs its source submodule:
+
+```sh
+git submodule update --init
+cargo test --locked
+```
+
+The Cargo archive for `wcslib-src` includes the C sources. Cargo builds them
+without downloading WCSLIB or running Flex or configure. For editor setup and
+the development environment, see the [contribution guide](https://github.com/astro-rust/wcslib_rust/blob/main/CONTRIBUTING.md).
+
+### System WCSLIB
+
+Disable default features to use WCSLIB 8.10 or later found by `pkg-config`.
 
 On macOS, install the [Homebrew WCSLIB formula](https://formulae.brew.sh/formula/wcslib)
 and `pkgconf`. On Linux, use a WCSLIB development package at 8.10 or later or
@@ -15,17 +33,20 @@ build from the [release source](https://github.com/astro-rust/wcslib-mirror/tree
 ```sh
 brew install wcslib pkgconf
 pkg-config --modversion wcslib
-cargo test --locked
+cargo test --locked --no-default-features
 ```
 
 For a custom installation, add its `lib/pkgconfig` directory to `PKG_CONFIG_PATH` and
 make the shared library visible to the runtime loader. On macOS with rustup, use
-`DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test`
+`DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test --no-default-features`
 if the installation is outside the default library paths. On Linux, use the loader's
 configured paths or `LD_LIBRARY_PATH`.
 
+Cargo unifies features across dependency paths. A system build needs every
+dependent crate to leave the `bundled` feature disabled.
+
 The [docs.rs build](https://docs.rs/about/builds) renders the API with `DOCS_RS=1`.
-Running examples and doctests requires the native library.
+Running examples and doctests builds or links WCSLIB normally.
 
 ## Transform pixels
 
@@ -119,56 +140,46 @@ unchanged while it is in use.
 
 ## Compare against Astropy
 
-With Python and Astropy installed, run the opt-in native test to compare both
-transform directions with Astropy's WCS test data.
+Run the opt-in native comparison with Astropy's WCS test data. The locked
+[uv](https://docs.astral.sh/uv/) environment for Python checks uses Python 3.15.
 
 ```sh
-cargo test --locked --test astropy -- --ignored --nocapture
+uv run --locked cargo test --locked --test astropy -- --ignored --nocapture
 ```
 
 See `tests/astropy/README.md` for the interpreter and fixture options.
 
 ## Browser check with Emscripten
 
-The browser example uses Rust's `wasm32-unknown-emscripten` target with a static
-WCSLIB 8.10 library. The tested browser toolchain uses Rust 1.101.0,
+The browser example uses Rust's `wasm32-unknown-emscripten` target and the
+bundled WCSLIB 8.10 library. The tested browser toolchain uses Rust 1.101.0,
 Emscripten 5.0.3 and Node.js 24.19.0. Use a matching [Rust and Emscripten toolchain](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-emscripten.html)
 and a browser with [Wasm exception handling](https://emscripten.org/docs/porting/setjmp-longjmp.html#webassembly-exception-handling-based-setjmp-longjmp-support).
 The page runs a single-threaded Rust example through Emscripten's loader. The
 crate exposes a Rust API. JavaScript bindings are outside the current scope.
 
-Provide a [WCSLIB 8.10](https://github.com/astro-rust/wcslib-mirror/tree/v8.10)
-source archive or a local Git checkout with the `v8.10` tag. The script builds
-the C library in a fresh directory, runs the example in Node and prints a
+The script builds the bundled source, runs the example in Node and prints a
 loopback server command. The page checks the analytic TAN result for 1,025
 distinct positions, their inverse transforms and the order of valid and
 invalid SIN rows. The native integration tests exercise the same cases.
-
-Run from the wrapper checkout with GNU Make and `pkg-config` installed.
 
 ```sh
 source /path/to/emsdk/emsdk_env.sh
 rustup target add wasm32-unknown-emscripten
 WORK_DIR="$(mktemp -d)"
-bash scripts/check-browser.sh /path/to/wcslib-8.10.tar.gz "$WORK_DIR"
+bash scripts/check-browser.sh "$WORK_DIR"
 ```
 
 Run the printed server command and open `http://127.0.0.1:8765/` to see the
 numeric sample and pass status. Set `CARGO_TARGET_DIR` before running the script
 to reuse an external Cargo build cache.
 
-To run the integration tests under Node, set `PREFIX` to the static WCSLIB
-prefix printed by the script. WCSLIB's C parser and the final link use the same
-Wasm `setjmp`/`longjmp` mode.
+To run the integration tests under Node, use the same Wasm `setjmp`/`longjmp`
+mode for the C parser and the final link.
 
 ```sh
-PREFIX=/path/to/printed/prefix
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-"$WORK_DIR/cargo-emscripten"}"
 export EMCC_CFLAGS=-sSUPPORT_LONGJMP=wasm
-export PKG_CONFIG_ALLOW_CROSS_wasm32_unknown_emscripten=1
-export PKG_CONFIG_PATH_wasm32_unknown_emscripten=
-export PKG_CONFIG_LIBDIR_wasm32_unknown_emscripten="$PREFIX/lib/pkgconfig"
-export PKG_CONFIG_SYSROOT_DIR_wasm32_unknown_emscripten=/
 export CC_wasm32_unknown_emscripten=emcc AR_wasm32_unknown_emscripten=emar
 export CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER=emcc
 export CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUNNER=node
@@ -179,15 +190,28 @@ cargo test --locked --release --test transforms --target wasm32-unknown-emscript
 
 Run the separate-thread test with the native build.
 
+## Time the Rust wrapper
+
+Run the TAN benchmark with bundled WCSLIB on Linux, macOS or Windows.
+
+```sh
+cargo run --locked --release --example throughput
+```
+
 ## Compare against direct WCSLIB
 
-Run from the repository root using the same shared library for C and Rust. The two programs time setup separately, then time forward and inverse transforms on the same TAN header and pixels. The C program reuses preallocated arrays and uses one WCSLIB call per batch. Rust timings include safe API costs, including output allocation, finite-coordinate checks and bounded chunks. The last four columns give the same sample from both transforms for checking agreement.
+This optional POSIX benchmark requires a system WCSLIB installation. Use
+the same shared library for both programs. They time setup separately, then
+forward and inverse transforms on the same TAN pixels. Direct C reuses
+its arrays and makes one WCSLIB call per batch. The Rust wrapper allocates
+results, checks coordinates and uses bounded chunks. Compare the last four
+columns to check the sample coordinates.
 
 ```sh
 pkg-config --modversion wcslib
 cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o /tmp/wcs-direct
 /tmp/wcs-direct
-cargo run --release --example throughput
+cargo run --release --no-default-features --example throughput
 ```
 
 ## License
@@ -199,8 +223,11 @@ license, at your option.
 
 ### WCSLIB distribution
 
-WCSLIB is installed separately and is licensed by Mark Calabretta under [LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0.html). For redistribution of combined binaries, consult the GNU LGPL's [Combined Works provisions](https://www.gnu.org/licenses/lgpl-3.0.html#section4) for notices, license copies and relinking or shared library requirements. The [WCSLIB release mirror](https://github.com/astro-rust/wcslib-mirror/tree/v8.10) provides the matching source and license notices for 8.10.
-
-The local browser check links WCSLIB into its Wasm binary. For redistribution of
-a static build, see [LGPL section 4(d)(0)](https://www.gnu.org/licenses/lgpl-3.0.html#section4)
-for the source and application code needed to relink with a modified library.
+WCSLIB is copyright Mark Calabretta and licensed under
+[LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0.html). The source
+crate carries the [WCSLIB 8.10 release source](https://github.com/astro-rust/wcslib-mirror/tree/v8.10)
+used by the bundled build, with its licence notices. The bundled build
+links WCSLIB statically, including in Wasm. Before redistributing a combined
+binary, see [LGPL section 4](https://www.gnu.org/licenses/lgpl-3.0.html#section4)
+for the notices and the materials needed to relink with a modified library,
+or the shared library requirements for a system build.
