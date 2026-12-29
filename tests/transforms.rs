@@ -28,6 +28,24 @@ fn reversed_celestial_axes_and_radian_units() {
 }
 
 #[test]
+fn metadata_handles_full_length_and_empty_strings() {
+    // An 80-byte FITS card has room for 68 characters inside its quotes.
+    let name = "A".repeat(68);
+    let header = TAN.replace("RADESYS = 'ICRS'", &format!("RADESYS = '{name}'"));
+    let wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
+    assert_eq!(wcs.radesys(), Some(name.as_str()));
+    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+
+    let galactic = TAN
+        .replace("RA---TAN", "GLON-TAN")
+        .replace("DEC--TAN", "GLAT-TAN")
+        .replace("RADESYS = 'ICRS'\n", "");
+    let wcs = Wcs::from_fits_cards(&cards(&galactic)).unwrap();
+    assert_eq!(wcs.radesys(), None);
+    assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
+}
+
+#[test]
 fn bad_pixels_and_world_rows_preserve_order_across_chunks() {
     wcs_checks::check_sin_invalid_rows();
 }

@@ -34,8 +34,25 @@ enum {
     WCSR_DISTORTION,
     WCSR_TABLE,
     WCSR_SETUP,
-    WCSR_NON_CELESTIAL
+    WCSR_NON_CELESTIAL,
+    WCSR_METADATA
 };
+
+static size_t field_length(const char *text, size_t size)
+{
+    const char *end = memchr(text, '\0', size);
+    return end != NULL ? (size_t)(end - text) : size;
+}
+
+static int copy_field(unsigned char *output, const char *text, size_t size)
+{
+    size_t length = field_length(text, size);
+    if (length == size) {
+        return 0;
+    }
+    memcpy(output, text, length + 1);
+    return 1;
+}
 
 void wcsr_free(struct wcsr_handle *handle)
 {
@@ -79,7 +96,10 @@ static int prepare(struct wcsr_handle *handle, char *header, int count,
     }
     for (int axis = 0; axis < 2; ++axis) {
         const char *ctype = wcs->ctype[axis];
-        size_t length = strlen(ctype);
+        size_t length = field_length(ctype, sizeof(wcs->ctype[axis]));
+        if (length == sizeof(wcs->ctype[axis])) {
+            return WCSR_METADATA;
+        }
         while (length > 0 && ctype[length - 1] == ' ') {
             --length;
         }
@@ -109,11 +129,11 @@ static int prepare(struct wcsr_handle *handle, char *header, int count,
         return WCSR_DISTORTION;
     }
     metadata->longitude_axis = wcs->lng;
-    // The Rust caller zero-initializes the destination arrays. Copy only the
-    // initialized, null-terminated strings from WCSLIB.
-    memcpy(metadata->ctype[0], wcs->ctype[wcs->lng], strlen(wcs->ctype[wcs->lng]));
-    memcpy(metadata->ctype[1], wcs->ctype[wcs->lat], strlen(wcs->ctype[wcs->lat]));
-    memcpy(metadata->radesys, wcs->radesys, strlen(wcs->radesys));
+    if (!copy_field(metadata->ctype[0], wcs->ctype[wcs->lng], sizeof(metadata->ctype[0])) ||
+        !copy_field(metadata->ctype[1], wcs->ctype[wcs->lat], sizeof(metadata->ctype[1])) ||
+        !copy_field(metadata->radesys, wcs->radesys, sizeof(metadata->radesys))) {
+        return WCSR_METADATA;
+    }
     return WCSR_OK;
 }
 

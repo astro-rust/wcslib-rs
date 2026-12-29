@@ -30,6 +30,7 @@ pub enum Error {
     RejectedWcsCards(u32),
     NoPrimaryWcs,
     UnsupportedHeader(&'static str),
+    InvalidMetadata,
     Allocation,
     Library {
         operation: &'static str,
@@ -50,6 +51,7 @@ impl fmt::Display for Error {
             Self::RejectedWcsCards(count) => write!(f, "WCSLIB rejected {count} FITS WCS cards"),
             Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
             Self::UnsupportedHeader(reason) => write!(f, "unsupported FITS WCS: {reason}"),
+            Self::InvalidMetadata => f.write_str("WCSLIB returned unterminated header metadata"),
             Self::Allocation => f.write_str("could not allocate WCS handle"),
             Self::Library {
                 operation,
@@ -165,6 +167,7 @@ impl Wcs {
                     "expected a projected celestial pair",
                 ));
             }
+            10 => return Err(Error::InvalidMetadata),
             _ => unreachable!("unknown adapter status {status}"),
         }
         Ok(Self {
