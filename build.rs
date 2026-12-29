@@ -1,8 +1,9 @@
 fn main() {
     println!("cargo::rerun-if-changed=src/adapter.c");
+    let static_wcslib = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "emscripten");
     let configure = || {
         let mut config = pkg_config::Config::new();
-        config.atleast_version("8.10").statik(false);
+        config.atleast_version("8.10").statik(static_wcslib);
         config
     };
     let library = configure()

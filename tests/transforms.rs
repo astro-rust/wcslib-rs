@@ -1,49 +1,12 @@
-use wcslib_rust::{CoordinateError, Error, PixelOrigin, Wcs};
+#[path = "../examples/wcs_checks/mod.rs"]
+mod wcs_checks;
 
-const TAN: &str = include_str!("../examples/tan.hdr");
-const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
-const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
-
-fn card(line: &str) -> [u8; 80] {
-    let mut card = [b' '; 80];
-    card[..line.len()].copy_from_slice(line.as_bytes());
-    card
-}
-
-fn cards(image_header: &str) -> Vec<[u8; 80]> {
-    image_header.lines().map(card).collect()
-}
-
-fn near(actual: [f64; 2], expected: [f64; 2]) {
-    for (a, e) in actual.into_iter().zip(expected) {
-        assert!((a - e).abs() < 1e-10, "expected {e}, got {a}");
-    }
-}
+use wcs_checks::{FITS, TAN, ZERO, cards, near};
+use wcslib_rust::{Error, Wcs};
 
 #[test]
 fn tan_reference_and_rotation_use_pixel_centers() {
-    let rotation = concat!(
-        "PC1_1   =                  0.0\n",
-        "PC1_2   =                 -1.0\n",
-        "PC2_1   =                  1.0\n",
-        "PC2_2   =                  0.0\n",
-        "END",
-    );
-    let header = TAN.replace("END", rotation);
-    let mut wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
-    assert_eq!(wcs.radesys(), Some("ICRS"));
-    let center = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
-    near(center[0].unwrap(), [83.0, 22.0]);
-    let off_center = wcs.pixel_to_world(&[[137.5, 127.5]], ZERO).unwrap();
-    // The chosen PC maps this 10-pixel X offset onto +0.25 degrees of
-    // projection-plane Y. The TAN angular offset is atan(Y in radians).
-    let projected = [83.0, 22.0 + 0.25_f64.to_radians().atan().to_degrees()];
-    near(off_center[0].unwrap(), projected);
-    near(
-        wcs.world_to_pixel(&[projected], ZERO).unwrap()[0].unwrap(),
-        [137.5, 127.5],
-    );
+    wcs_checks::check_tan_rotation();
 }
 
 #[test]
@@ -66,33 +29,7 @@ fn reversed_celestial_axes_and_radian_units() {
 
 #[test]
 fn bad_pixels_and_world_rows_preserve_order_across_chunks() {
-    let header = TAN.replace("TAN", "SIN");
-    let mut wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
-    let mut input = vec![[128.5, 128.5]; 2051];
-    input[1023] = [f64::NAN, 1.0];
-    input[1024] = [12_000.0, 128.5];
-    input[2048..].fill([f64::INFINITY, 0.0]);
-    let rows = wcs.pixel_to_world(&input, FITS).unwrap();
-    assert_eq!(rows.len(), input.len());
-    near(rows[0].unwrap(), [83.0, 22.0]);
-    assert_eq!(rows[1023], Err(CoordinateError::NonFiniteInput));
-    assert_eq!(
-        rows[1024],
-        Err(CoordinateError::InvalidCoordinate { fits_axis_mask: 3 })
-    );
-    near(rows[1025].unwrap(), [83.0, 22.0]);
-    assert_eq!(rows[2048..], [Err(CoordinateError::NonFiniteInput); 3]);
-
-    let world = wcs
-        .world_to_pixel(&[[263.0, -22.0], [83.0, 91.0], [83.0, 22.0]], ZERO)
-        .unwrap();
-    assert_eq!(
-        world[0],
-        Err(CoordinateError::InvalidCoordinate { fits_axis_mask: 3 })
-    );
-    assert_eq!(world[1], Err(CoordinateError::LatitudeOutOfRange));
-    near(world[2].unwrap(), [127.5, 127.5]);
-    assert!(wcs.pixel_to_world(&[], ZERO).unwrap().is_empty());
+    wcs_checks::check_sin_invalid_rows();
 }
 
 #[test]
