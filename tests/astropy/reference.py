@@ -23,17 +23,18 @@ def emit_batch(
         print(*point, *want, mask)
 
 
-def emit_case(name: str, raw: bytes, is_map: bool) -> None:
+def emit_case(name: str, raw: bytes, is_map: bool, key: str = " ") -> None:
     raw = raw.rstrip(b"\r\n")
     raw += b" " * (-len(raw) % 80)
     header = Header.fromstring(raw.decode("ascii"), sep="")
-    transform = wcs.WCS(header, fix=False, relax=False, key=" ").wcs
+    transform = wcs.WCS(header, fix=False, relax=False, key=key).wcs
     order = [transform.lng, transform.lat]
     if transform.naxis != 2 or set(order) != {0, 1}:
         raise ValueError(f"{name}: expected a two-axis celestial WCS")
     print(
         name,
         int(is_map),
+        key.strip() or "-",
         *(transform.ctype[i] for i in order),
         transform.radesys or "-",
     )
@@ -105,6 +106,12 @@ def main() -> None:
     )
     raw = xph.tostring(sep="", endcard=True, padding=True).encode("ascii")
     emit_case("synthetic-xph.hdr", raw, is_map=False)
+
+    alternate = Path(__file__).resolve().parents[2] / "examples" / "alternate.hdr"
+    records = alternate.read_bytes().splitlines()
+    raw = b"".join(record.ljust(80) for record in records)
+    raw += b" " * (-len(raw) % 2880)
+    emit_case(alternate.name, raw, is_map=False, key="A")
 
 
 if __name__ == "__main__":

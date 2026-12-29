@@ -5,7 +5,7 @@
 
 struct wcsr_handle {
     struct wcsprm *all;
-    struct wcsprm *primary;
+    struct wcsprm *selected;
     int count;
 };
 
@@ -29,7 +29,7 @@ enum {
     WCSR_ALLOC,
     WCSR_PARSE,
     WCSR_REJECTED,
-    WCSR_NO_PRIMARY,
+    WCSR_NO_WCS,
     WCSR_DIMENSION,
     WCSR_DISTORTION,
     WCSR_TABLE,
@@ -62,7 +62,7 @@ void wcsr_free(struct wcsr_handle *handle)
     free(handle);
 }
 
-static int prepare(struct wcsr_handle *handle, char *header, int count,
+static int prepare(struct wcsr_handle *handle, char *header, int count, char key,
                    struct wcsr_metadata *metadata, int *detail)
 {
     int rejected = 0;
@@ -76,14 +76,14 @@ static int prepare(struct wcsr_handle *handle, char *header, int count,
         return WCSR_REJECTED;
     }
     for (int i = 0; i < handle->count; ++i) {
-        if (handle->all[i].alt[0] == ' ') {
-            handle->primary = &handle->all[i];
+        if (handle->all[i].alt[0] == key) {
+            handle->selected = &handle->all[i];
             break;
         }
     }
-    struct wcsprm *wcs = handle->primary;
+    struct wcsprm *wcs = handle->selected;
     if (wcs == NULL) {
-        return WCSR_NO_PRIMARY;
+        return WCSR_NO_WCS;
     }
     if (wcs->naxis != 2) {
         return WCSR_DIMENSION;
@@ -137,14 +137,14 @@ static int prepare(struct wcsr_handle *handle, char *header, int count,
     return WCSR_OK;
 }
 
-int wcsr_open(char *header, int count, struct wcsr_handle **output,
+int wcsr_open(char *header, int count, char key, struct wcsr_handle **output,
               struct wcsr_metadata *metadata, int *detail)
 {
     struct wcsr_handle *handle = calloc(1, sizeof(*handle));
     if (handle == NULL) {
         return WCSR_ALLOC;
     }
-    int result = prepare(handle, header, count, metadata, detail);
+    int result = prepare(handle, header, count, key, metadata, detail);
     if (result != WCSR_OK) {
         wcsr_free(handle);
         return result;
@@ -169,11 +169,11 @@ int wcsr_transform(struct wcsr_handle *handle, int inverse, int count,
                    double *phi, double *theta, int *row_status)
 {
     if (inverse) {
-        int result = wcss2p(handle->primary, count, 2, input, phi, theta, image,
+        int result = wcss2p(handle->selected, count, 2, input, phi, theta, image,
                            output, row_status);
         return result == WCSERR_BAD_WORLD ? 0 : result;
     }
-    int result = wcsp2s(handle->primary, count, 2, input, image, phi, theta,
+    int result = wcsp2s(handle->selected, count, 2, input, image, phi, theta,
                        output, row_status);
     return result == WCSERR_BAD_PIX ? 0 : result;
 }

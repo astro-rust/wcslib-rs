@@ -8,15 +8,15 @@ for a few pixels and shows a recoverable row error.
 
 ## Scope
 
-`Wcs` reads the primary coordinate solution from a strictly parsed
-two-dimensional celestial FITS image header. It uses WCSLIB projections
-such as TAN, SIN, CAR and AIT. It transforms batches between pixels in
-FITS axis order and longitude/latitude in degrees in the header's frame.
+`Wcs` reads a primary or explicitly selected alternate coordinate solution
+from a strictly parsed two-dimensional celestial FITS image header. It uses
+WCSLIB projections such as TAN, SIN, CAR and AIT. It transforms batches between
+pixels in FITS axis order and longitude/latitude in degrees in the header's frame.
 
 The wrapper exposes the core projection step also used by Astropy WCS and
 has no Python runtime dependency. Its scope excludes distortions such as
-SIP, `-TAB` lookup tables, alternate WCS selection, higher-dimensional
-images, FITS file I/O, header repair and celestial frame conversion.
+SIP, `-TAB` lookup tables, higher-dimensional images, FITS file I/O, header
+repair and celestial frame conversion.
 [Full WCSLIB manual](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/wcslib.pdf)
 
 ## Native build
@@ -69,6 +69,16 @@ header. For contiguous header bytes, use `Wcs::from_header_bytes`. It accepts
 complete cards, including standard space padding after END. CFITSIO's
 `fits_hdr2str` can supply the logical cards. Pass only the header bytes and omit
 the trailing C string terminator.
+
+Both constructors select the primary solution. To select alternate `A`, use
+`Wcs::from_fits_cards_with_key(&cards, 'A')` or
+`Wcs::from_header_bytes_with_key(&bytes, 'A')`. Keys are a space for the
+primary and uppercase `A` through `Z` for alternates. A missing key returns
+an error. Each call parses the entire header and sets up the selected solution.
+If present, `NAXIS` and the selected solution's `WCSAXES` must be 2. Other
+solutions can declare 1 to 32 axes. Distortion locator cards anywhere in the
+header cause an error. Logical cards without `NAXIS` can describe a
+two-dimensional solution using their WCS keywords. [WCSLIB header parser](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcshdr.h#L397-L411)
 
 This example constructs a TAN header, transforms a batch and round-trips the
 two valid rows.
@@ -181,8 +191,9 @@ crate exposes a Rust API. JavaScript bindings are outside the current scope.
 
 The script builds the bundled source, runs the example in Node and prints a
 loopback server command. The page checks the analytic TAN result for 1,025
-distinct positions, their inverse transforms and the order of valid and
-invalid SIN rows. The native integration tests exercise the same cases.
+distinct positions, their inverse transforms, the order of valid and invalid
+SIN rows, and the forward and inverse transforms for a swapped-axis alternate
+solution. The native integration tests exercise the same cases.
 
 ```sh
 source /path/to/emsdk/emsdk_env.sh

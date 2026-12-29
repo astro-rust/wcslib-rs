@@ -1,6 +1,7 @@
 use wcslib_rust::{CoordinateError, PixelOrigin, Wcs};
 
 pub const TAN: &str = include_str!("../tan.hdr");
+pub const ALTERNATE: &str = include_str!("../alternate.hdr");
 pub const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 pub const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
 
@@ -93,4 +94,35 @@ pub fn check_sin_invalid_rows() {
     assert_eq!(world[1], Err(CoordinateError::LatitudeOutOfRange));
     near(world[2].unwrap(), [127.5, 127.5]);
     assert!(wcs.pixel_to_world(&[], ZERO).unwrap().is_empty());
+}
+
+pub fn check_alternate() {
+    let header = cards(ALTERNATE);
+    let mut wcs = Wcs::from_header_bytes_with_key(header.as_flattened(), 'A').unwrap();
+    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(wcs.radesys(), Some("FK5"));
+    assert_eq!(wcs.celestial_axis_indices(), [1, 0]);
+
+    // Axis 1 steps north in the tangent plane, at constant right ascension.
+    let pixels = [[64.25, 96.5], [89.25, 96.5]];
+    let expected = [
+        [210.0, -15.0],
+        [210.0, -15.0 + 2.5_f64.to_radians().atan().to_degrees()],
+    ];
+    for (row, sky) in wcs
+        .pixel_to_world(&pixels, FITS)
+        .unwrap()
+        .into_iter()
+        .zip(expected)
+    {
+        near(row.unwrap(), sky);
+    }
+    for (row, pix) in wcs
+        .world_to_pixel(&expected, FITS)
+        .unwrap()
+        .into_iter()
+        .zip(pixels)
+    {
+        near(row.unwrap(), pix);
+    }
 }

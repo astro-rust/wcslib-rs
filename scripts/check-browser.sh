@@ -65,5 +65,5 @@ fi
 cp "$artifacts/browser_smoke.js" "${wasm[@]}" "$browser/"
 cp "$repo/examples/browser_smoke.html" "$browser/index.html"
 node "$browser/browser_smoke.js" | tee "$work/node.log"
-grep -Fqx 'PASS: WCSLIB TAN round trip (1025 coordinates) and SIN row status' "$work/node.log"
+grep -Fqx 'PASS: WCSLIB TAN round trip (1025 coordinates), SIN row status and alternate A' "$work/node.log"
 printf 'Serve over loopback: python3 -m http.server 8765 --bind 127.0.0.1 --directory %q\n' "$browser"
