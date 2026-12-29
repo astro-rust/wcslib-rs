@@ -16,15 +16,72 @@ fn reversed_celestial_axes_and_radian_units() {
                   CUNIT1  = 'rad'\nCUNIT2  = 'rad'\nCDELT1  = 0.004\nCDELT2  = -0.002\nEND";
     let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
     assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    let [lon_axis, lat_axis] = wcs.celestial_axis_indices();
+    assert_eq!([lon_axis, lat_axis], [1, 0]);
     let projected = [1.2_f64.to_degrees(), (0.4 + 0.004_f64.atan()).to_degrees()];
     near(
         wcs.pixel_to_world(&[[65.5, 12.5]], FITS).unwrap()[0].unwrap(),
         projected,
     );
-    near(
-        wcs.world_to_pixel(&[projected], FITS).unwrap()[0].unwrap(),
-        [65.5, 12.5],
-    );
+    // A finite sky position behind the TAN plane reaches WCSLIB. The
+    // coupled projection flags both input world elements in FITS order.
+    let opposite = [projected[0] + 180.0, -projected[1]];
+    let rows = wcs.world_to_pixel(&[projected, opposite], FITS).unwrap();
+    near(rows[0].unwrap(), [65.5, 12.5]);
+    let Err(CoordinateError::InvalidCoordinate { fits_axis_mask }) = rows[1] else {
+        panic!(
+            "expected a WCSLIB axis mask for the antipode, got {:?}",
+            rows[1]
+        );
+    };
+    assert_eq!(fits_axis_mask, (1 << lon_axis) | (1 << lat_axis));
+}
+
+#[test]
+fn rotated_arc_with_reversed_axes_matches_spherical_offsets() {
+    let header = "NAXIS   = 2\nCTYPE1  = 'DEC--ARC'\nCTYPE2  = 'RA---ARC'\n\
+                  CRPIX1  = 17.25\nCRPIX2  = 20.75\nCRVAL1  = 25.0\nCRVAL2  = 359.8\n\
+                  CD1_1   = 0.10\nCD1_2   = 0.06\nCD2_1   = -0.04\nCD2_2   = 0.15\n\
+                  RADESYS = 'ICRS'\nLONPOLE = 180.0\nEND";
+    let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+    assert_eq!(wcs.celestial_axis_indices(), [1, 0]);
+    let offsets = [[4.0, 7.0], [-6.0, 1.0], [1.0, -5.0]];
+    let (sin_lat0, cos_lat0) = 25.0_f64.to_radians().sin_cos();
+    let sky = offsets.map(|[dx, dy]| {
+        let east = -0.04 * dx + 0.15 * dy;
+        let north = 0.10 * dx + 0.06 * dy;
+        // ARC maps distance in the plane directly to great-circle separation.
+        // Compute the sky destination from that separation and the bearing.
+        let distance = f64::hypot(east, north);
+        let (sin_r, cos_r) = distance.to_radians().sin_cos();
+        let sin_lat = sin_lat0 * cos_r + cos_lat0 * sin_r * north / distance;
+        let delta_lon = (cos_lat0 * sin_r * east / distance).atan2(cos_r - sin_lat0 * sin_lat);
+        [
+            (359.8 + delta_lon.to_degrees()).rem_euclid(360.0),
+            sin_lat.asin().to_degrees(),
+        ]
+    });
+    for (origin, shift) in [(FITS, 0.0), (ZERO, 1.0)] {
+        let pixels = offsets.map(|[dx, dy]| [17.25 + dx - shift, 20.75 + dy - shift]);
+        for (row, [lon, lat]) in wcs
+            .pixel_to_world(&pixels, origin)
+            .unwrap()
+            .into_iter()
+            .zip(sky)
+        {
+            let [actual_lon, actual_lat] = row.unwrap();
+            let delta = (actual_lon - lon + 180.0).rem_euclid(360.0) - 180.0;
+            near([delta, actual_lat], [0.0, lat]);
+        }
+        for (row, expected) in wcs
+            .world_to_pixel(&sky, origin)
+            .unwrap()
+            .into_iter()
+            .zip(pixels)
+        {
+            near(row.unwrap(), expected);
+        }
+    }
 }
 
 #[test]
@@ -43,6 +100,7 @@ fn metadata_handles_full_length_and_empty_strings() {
     let wcs = Wcs::from_fits_cards(&cards(&galactic)).unwrap();
     assert_eq!(wcs.radesys(), None);
     assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
+    assert_eq!(wcs.celestial_axis_indices(), [0, 1]);
 }
 
 #[test]

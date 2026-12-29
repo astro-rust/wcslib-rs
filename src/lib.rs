@@ -88,8 +88,10 @@ pub enum CoordinateError {
     LatitudeOutOfRange,
     /// WCSLIB rejected one or more elements of this coordinate.
     InvalidCoordinate {
-        /// Raw WCSLIB row status. Bit 0 represents FITS axis 1 and bit 1
-        /// represents FITS axis 2, even if the Rust API reorders sky axes.
+        /// Raw WCSLIB row status. Bit 0 reports FITS axis 1 and bit 1 FITS
+        /// axis 2. In pixel-to-world they flag pixel coordinate elements.
+        /// In world-to-pixel they flag world coordinate elements in the
+        /// original FITS order. A coupled celestial projection can flag both.
         fits_axis_mask: u32,
     },
     /// WCSLIB returned NaN or infinity without flagging the row.
@@ -211,6 +213,16 @@ impl Wcs {
     /// WCSLIB's CTYPEs in longitude, latitude order.
     pub fn ctype(&self) -> [&str; 2] {
         [&self.ctype[0], &self.ctype[1]]
+    }
+
+    /// Zero-based FITS axis indices for `[longitude, latitude]`, in that order.
+    ///
+    /// If `CTYPE1` is `DEC--TAN` and `CTYPE2` is `RA---TAN`, this returns
+    /// `[1, 0]`. For a raw world-to-pixel axis mask, test
+    /// `mask & (1 << index) != 0` using the index for the desired sky axis.
+    /// Pixel-to-world masks already use the input pixel order.
+    pub fn celestial_axis_indices(&self) -> [usize; 2] {
+        [self.longitude_axis, 1 - self.longitude_axis]
     }
 
     /// The RADESYS reference system for equatorial or ecliptic axes, when applicable.

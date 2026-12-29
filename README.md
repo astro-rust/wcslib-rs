@@ -21,7 +21,8 @@ images, FITS file I/O, header repair and celestial frame conversion.
 
 ## Native build
 
-The default build uses Rust 1.88 or later and a C11 compiler. It builds
+We support the [latest stable Rust](https://github.com/rust-lang/rust/releases/latest).
+The default build also needs a C11 compiler. It builds
 WCSLIB 8.10 from source using `cc` and the generated scanners shipped with
 the release. On Windows, use the Visual Studio C++ Build Tools and a Windows
 SDK for the MSVC Rust target. A Git checkout needs its source submodule:
@@ -131,11 +132,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For an equatorial WCS, the Rust result is `[RA_deg, Dec_deg]` even when the
 header lists latitude first or uses another angular unit. `ctype` gives the
-axis types in longitude and latitude order. `radesys` gives the reference
-system when applicable. Retain the header for metadata such as `EQUINOX`.
+axis types in longitude and latitude order. `celestial_axis_indices()` gives
+both zero-based FITS axis indices in that same order, for example `[1, 0]`
+when `CTYPE1` is declination and `CTYPE2` is right ascension. `radesys` gives
+the reference system when applicable. Retain the header for metadata such as
+`EQUINOX`.
 
-Rust reports WCSLIB row status bits in FITS axis order. Finite pixels outside
-the image can still have valid projected coordinates. A fatal WCSLIB error
+For pixel-to-world, a WCSLIB row mask refers to the input pixel axes. For
+world-to-pixel, use `celestial_axis_indices()` to interpret the mask for the
+longitude and latitude inputs. Bit 0 corresponds to FITS axis 1 and bit 1 to
+FITS axis 2. A failed celestial projection can flag both elements.
+[WCSLIB pixel-to-world status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L733-L737) ·
+[WCSLIB world-to-pixel status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L802-L806)
+
+Finite pixels outside the image can still have valid projected coordinates. A fatal WCSLIB error
 reports the operation, numeric status and library message. Strict parsing
 reports the rejected card count and leaves diagnostic configuration to the host.
 
