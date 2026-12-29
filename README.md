@@ -119,9 +119,14 @@ unchanged while it is in use.
 
 ## Compare against Astropy
 
-The [opt-in Astropy conformance test](tests/astropy/README.md) compares both
-transform directions with Astropy's installed WCS test data. It requires Python
-and Astropy only when explicitly run with the native build.
+With Python and Astropy installed, run the opt-in native test to compare both
+transform directions with Astropy's WCS test data.
+
+```sh
+cargo test --locked --test astropy -- --ignored --nocapture
+```
+
+See `tests/astropy/README.md` for the interpreter and fixture options.
 
 ## Browser check with Emscripten
 
