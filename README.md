@@ -155,6 +155,14 @@ FITS axis 2. A failed celestial projection can flag both elements.
 [WCSLIB pixel-to-world status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L733-L737) ·
 [WCSLIB world-to-pixel status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L802-L806)
 
+The bundled build uses [WCSLIB's degree functions](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcstrig.h#L47-L56)
+to preserve exact sines and cosines at multiples of 90°. For example, with
+TAN centered at (0°, 0°), both (−90°, 0°) and (270°, 0°) lie on the
+[projection horizon](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/prj.c#L1420-L1439)
+and have no finite pixel position. A system library built with the faster
+`WCSTRIG_MACRO` option can lose that exact zero when converting to radians
+and return a large finite pixel instead of flagging the row.
+
 Finite pixels outside the image can still have valid projected coordinates. A fatal WCSLIB error
 reports the operation, numeric status and library message. Strict parsing
 reports the rejected card count and leaves diagnostic configuration to the host.
@@ -191,9 +199,9 @@ crate exposes a Rust API. JavaScript bindings are outside the current scope.
 
 The script builds the bundled source, runs the example in Node and prints a
 loopback server command. The page checks the analytic TAN result for 1,025
-distinct positions, their inverse transforms, the order of valid and invalid
-SIN rows, and the forward and inverse transforms for a swapped-axis alternate
-solution. The native integration tests exercise the same cases.
+distinct positions, their inverse transforms, TAN horizon errors and the order
+of valid and invalid SIN rows. It also checks both directions for a swapped-axis
+alternate solution. The native integration tests exercise the same cases.
 
 ```sh
 source /path/to/emsdk/emsdk_env.sh
