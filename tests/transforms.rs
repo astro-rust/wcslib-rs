@@ -28,6 +28,24 @@ fn reversed_celestial_axes_and_radian_units() {
 }
 
 #[test]
+fn metadata_handles_full_length_and_empty_strings() {
+    // An 80-byte FITS card has room for 68 characters inside its quotes.
+    let name = "A".repeat(68);
+    let header = TAN.replace("RADESYS = 'ICRS'", &format!("RADESYS = '{name}'"));
+    let wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
+    assert_eq!(wcs.radesys(), Some(name.as_str()));
+    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+
+    let galactic = TAN
+        .replace("RA---TAN", "GLON-TAN")
+        .replace("DEC--TAN", "GLAT-TAN")
+        .replace("RADESYS = 'ICRS'\n", "");
+    let wcs = Wcs::from_fits_cards(&cards(&galactic)).unwrap();
+    assert_eq!(wcs.radesys(), None);
+    assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
+}
+
+#[test]
 fn bad_pixels_and_world_rows_preserve_order_across_chunks() {
     wcs_checks::check_sin_invalid_rows();
 }
@@ -45,7 +63,7 @@ fn repeated_transforms_agree_across_batch_sizes() {
         .collect::<Result<_, _>>()
         .unwrap();
 
-    for n in [0, 1, 8, 15, 16, 17, 32, 1024, 1025, 16, 1] {
+    for n in [0, 1, 8, 15, 16, 17, 32, 127, 128, 129, 1024, 1025, 16, 1] {
         let coordinates = wcs.pixel_to_world(&pixels[..n], ZERO).unwrap();
         let recovered = wcs.world_to_pixel(&world[..n], ZERO).unwrap();
         assert_eq!((coordinates.len(), recovered.len()), (n, n));
@@ -55,6 +73,51 @@ fn repeated_transforms_agree_across_batch_sizes() {
         for (row, expected) in recovered.into_iter().zip(&pixels) {
             near(row.unwrap(), *expected);
         }
+    }
+}
+
+#[test]
+fn logical_cards_and_padded_header_bytes_give_the_same_wcs() {
+    let logical = cards(TAN);
+    let mut padded = logical.clone();
+    padded.resize(2880 / 80, [b' '; 80]);
+    let from_bytes = Wcs::from_header_bytes(padded.as_flattened()).unwrap();
+    let with_endtime = cards(&TAN.replace("END", "ENDTIME =                  123\nEND"));
+    for mut wcs in [
+        Wcs::from_fits_cards(&logical).unwrap(),
+        Wcs::from_fits_cards(&logical[..logical.len() - 1]).unwrap(),
+        Wcs::from_fits_cards(&with_endtime).unwrap(),
+        from_bytes,
+    ] {
+        let rows = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
+        near(rows[0].unwrap(), [83.0, 22.0]);
+    }
+}
+
+#[test]
+fn rejects_partial_bytes_malformed_end_and_data_after_end() {
+    let logical = cards(TAN);
+    let mut bytes = logical.as_flattened().to_vec();
+    bytes.push(0);
+    assert!(matches!(
+        Wcs::from_header_bytes(&bytes),
+        Err(Error::TruncatedCard(1))
+    ));
+
+    let mut nonblank = logical.clone();
+    nonblank.extend([[b' '; 80], logical[1]]);
+    assert!(matches!(
+        Wcs::from_fits_cards(&nonblank),
+        Err(Error::InvalidCard(index)) if index == logical.len() + 1
+    ));
+
+    for text in ["END     = 42", "END=42", " END", "END COMMENT"] {
+        let mut malformed = logical.clone();
+        *malformed.last_mut().unwrap() = cards(text)[0];
+        assert!(matches!(
+            Wcs::from_fits_cards(&malformed),
+            Err(Error::InvalidCard(index)) if index == logical.len() - 1
+        ));
     }
 }
 

@@ -113,7 +113,7 @@ int main(int argc, char **argv)
     printf("parse_ns_per_header=%.1f\n", (now() - start) * 1e9 / repeats);
     puts("size repetitions forward_ns_per_row inverse_ns_per_row check_lon check_lat check_x check_y");
     struct wcsprm *wcs = open_wcs(header, cards, &count);
-    const int sizes[] = {1, 32, 1024, 100000};
+    const int sizes[] = {1, 16, 17, 32, 64, 128, 129, 1024, 1025, 100000};
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
         int size = sizes[i];
         transform(wcs, size, rows >= size ? rows / size : 1);
