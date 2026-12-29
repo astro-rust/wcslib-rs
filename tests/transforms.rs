@@ -2,7 +2,7 @@
 mod wcs_checks;
 
 use wcs_checks::{FITS, TAN, ZERO, cards, near};
-use wcslib_rust::{Error, Wcs};
+use wcslib_rust::{CoordinateError, Error, Wcs};
 
 #[test]
 fn tan_reference_and_rotation_use_pixel_centers() {
@@ -121,60 +121,150 @@ fn rejects_partial_bytes_malformed_end_and_data_after_end() {
     }
 }
 
-#[test]
-fn rejects_malformed_and_unsupported_headers() {
-    assert!(matches!(Wcs::from_fits_cards(&[]), Err(Error::EmptyHeader)));
-    let mut malformed = cards(TAN);
-    malformed[1][21] = b'\n';
-    assert!(matches!(
-        Wcs::from_fits_cards(&malformed),
-        Err(Error::InvalidCard(1))
-    ));
-    let malformed = TAN.replace("                128.5", "               'text'");
-    assert!(matches!(
-        Wcs::from_fits_cards(&cards(&malformed)),
-        Err(Error::RejectedWcsCards(2))
-    ));
+fn header_error(header: &str) -> Error {
+    Wcs::from_fits_cards(&cards(header))
+        .err()
+        .expect("header should be refused")
+}
 
-    let out_of_scope = [
-        TAN.replace(
-            "NAXIS   =                    2",
-            "NAXIS   =                    3",
-        ),
-        TAN.replace("RA---TAN", "RA").replace("DEC--TAN", "DEC"),
-        TAN.replace("END", "D2IMDIS1= 'LOOKUP'\nEND"),
-        TAN.replace("TAN", "TAN-SIP"),
-        TAN.replace("TAN", "TPV"),
-    ];
-    for header in out_of_scope {
-        assert!(matches!(
-            Wcs::from_fits_cards(&cards(&header)),
-            Err(Error::UnsupportedHeader(_))
-        ));
-    }
-    let unknown = TAN.replace("TAN", "XYZ");
+#[test]
+fn accepts_an_image_extension_and_refuses_a_table_extension() {
+    let image = TAN
+        .replace("SIMPLE  =                    T", "XTENSION= 'IMAGE   '")
+        .replace("CTYPE1", "PCOUNT  = 0\nGCOUNT  = 1\nCTYPE1");
+    let mut wcs = Wcs::from_header_bytes(cards(&image).as_flattened()).unwrap();
+    near(
+        wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
+        [83.0, 22.0],
+    );
+    let table = image.replace("IMAGE   ", "BINTABLE");
     assert!(matches!(
-        Wcs::from_fits_cards(&cards(&unknown)),
-        Err(Error::Library {
-            operation: "wcsset",
-            ..
-        })
+        header_error(&table),
+        Error::UnsupportedHeader(reason) if reason.contains("image")
     ));
 }
 
 #[test]
+fn refuses_a_third_image_or_wcs_axis() {
+    let cube = TAN
+        .replace(
+            "NAXIS   =                    2",
+            "NAXIS   =                    3",
+        )
+        .replace("CTYPE1", "NAXIS3  = 16\nCTYPE1");
+    // A header can imply a third WCS axis even for a two-axis image.
+    let spectral = TAN.replace(
+        "END",
+        "CTYPE3  = 'FREQ'\nCUNIT3  = 'Hz'\nCRVAL3  = 1.4E9\nCDELT3  = 1E6\nEND",
+    );
+    for header in [cube, spectral] {
+        assert!(matches!(
+            header_error(&header),
+            Error::UnsupportedHeader(reason) if reason.contains("two image axes")
+        ));
+    }
+}
+
+#[test]
+fn refuses_tabular_coordinates_and_image_distortions() {
+    let tabular = TAN.replace("TAN", "TAB").replace(
+        "END",
+        concat!(
+            "PS1_0   = 'WCS-TAB'\nPS2_0   = 'WCS-TAB'\n",
+            "PS1_1   = 'COORDS'\nPS2_1   = 'COORDS'\n",
+            "PV1_3   = 1\nPV2_3   = 2\nEND",
+        ),
+    );
+    assert!(matches!(
+        header_error(&tabular),
+        Error::UnsupportedHeader(reason) if reason.contains("tabular")
+    ));
+
+    for header in [
+        TAN.replace("END", "A_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1E-5\nEND"),
+        TAN.replace("END", "CPDIS1  = 'LOOKUP'\nEND"),
+        TAN.replace("END", "D2IMDIS1= 'LOOKUP'\nEND"),
+        TAN.replace("TAN", "TAN-SIP"),
+        TAN.replace("TAN", "TPV"),
+    ] {
+        assert!(matches!(
+            header_error(&header),
+            Error::UnsupportedHeader(reason) if reason.contains("distortion")
+        ));
+    }
+}
+
+#[test]
+fn malformed_header_errors_identify_the_card_or_library_call() {
+    assert!(matches!(Wcs::from_fits_cards(&[]), Err(Error::EmptyHeader)));
+    let mut malformed = cards(TAN);
+    malformed[1][21] = b'\n';
+    let error = Wcs::from_fits_cards(&malformed).err().unwrap();
+    assert_eq!(error, Error::InvalidCard(1));
+    assert!(error.to_string().contains("index 1"));
+
+    let malformed = TAN.replace("                128.5", "               'text'");
+    assert_eq!(header_error(&malformed), Error::RejectedWcsCards(2));
+
+    let linear = TAN.replace("RA---TAN", "RA").replace("DEC--TAN", "DEC");
+    assert!(matches!(header_error(&linear), Error::UnsupportedHeader(_)));
+
+    let error = header_error(&TAN.replace("TAN", "XYZ"));
+    let Error::Library {
+        operation: "wcsset",
+        status,
+        message,
+    } = error
+    else {
+        panic!("expected failed WCS setup, got {error:?}");
+    };
+    let display = error.to_string();
+    assert!(status > 0 && !message.is_empty());
+    assert!(display.contains("wcsset"));
+    assert!(display.contains(&status.to_string()));
+    assert!(display.contains(message));
+}
+
+#[test]
+fn row_errors_distinguish_bad_inputs_from_projection_domain_failures() {
+    let mut wcs = Wcs::from_fits_cards(&cards(&TAN.replace("TAN", "SIN"))).unwrap();
+    let rows = wcs
+        .world_to_pixel(&[[f64::NAN, 22.0], [83.0, 91.0], [263.0, -22.0]], ZERO)
+        .unwrap();
+    for (row, error, context) in [
+        (rows[0], CoordinateError::NonFiniteInput, "non-finite"),
+        (rows[1], CoordinateError::LatitudeOutOfRange, "90"),
+        (
+            rows[2],
+            CoordinateError::InvalidCoordinate { fits_axis_mask: 3 },
+            "0b11",
+        ),
+    ] {
+        assert_eq!(row, Err(error));
+        assert!(row.unwrap_err().to_string().contains(context));
+    }
+}
+
+#[test]
 fn selects_primary_wcs_even_when_an_alternate_is_present() {
-    let header = TAN.replace("END", "CTYPE1A = 'GLON-CAR'\nCTYPE2A = 'GLAT-CAR'\nEND");
+    let header = TAN.replace(
+        "END",
+        "WCSAXESA= 2\nCTYPE1A = 'GLON-CAR'\nCTYPE2A = 'GLAT-CAR'\nEND",
+    );
     let mut wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
     near(
         wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
         [83.0, 22.0],
     );
+    for invalid in ["0", "33", "'two'"] {
+        let malformed = header.replace("WCSAXESA= 2", &format!("WCSAXESA= {invalid}"));
+        assert!(matches!(
+            header_error(&malformed),
+            Error::UnsupportedHeader(reason) if reason.contains("alternate")
+        ));
+    }
     let alt_only = "NAXIS   = 2\nCTYPE1A = 'GLON-CAR'\nCTYPE2A = 'GLAT-CAR'\nEND";
-    assert!(matches!(
-        Wcs::from_fits_cards(&cards(alt_only)),
-        Err(Error::NoPrimaryWcs)
-    ));
+    assert_eq!(header_error(alt_only), Error::NoPrimaryWcs);
 }
 
 #[test]
