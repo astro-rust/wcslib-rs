@@ -1,10 +1,23 @@
 # wcslib_rust
 
-Safe Rust access to [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) for two-dimensional celestial FITS images. A `Wcs` owns the initialized primary WCS of an image header and transforms batches in either direction.
+Safe Rust access to [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) for celestial FITS image coordinates.
 
 Run the [pixel-to-sky example](https://github.com/astro-rust/wcslib_rust/blob/main/examples/pixel_to_sky.rs)
 with `cargo run --locked --example pixel_to_sky`. It prints ICRS coordinates
 for a few pixels and shows a recoverable row error.
+
+## Scope
+
+`Wcs` reads the primary coordinate solution from a strictly parsed
+two-dimensional celestial FITS image header. It uses WCSLIB projections
+such as TAN, SIN, CAR and AIT. It transforms batches between pixels in
+FITS axis order and longitude/latitude in degrees in the header's frame.
+
+The wrapper exposes the core projection step also used by Astropy WCS and
+has no Python runtime dependency. Its scope excludes distortions such as
+SIP, `-TAB` lookup tables, alternate WCS selection, higher-dimensional
+images, FITS file I/O, header repair and celestial frame conversion.
+[Full WCSLIB manual](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/wcslib.pdf)
 
 ## Native build
 
@@ -113,7 +126,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Astropy `WCS.wcs_pix2world` / `wcs_world2pix` | `origin=0` or `1`, `(x, y)` | FITS world-axis order and celestial degrees by default | Invalid coordinate values can be NaN. Call errors raise exceptions |
 | Astropy `pixel_to_world` / `world_to_pixel` | Zero-based `(x, y)` pixel coordinates | A `SkyCoord` for a 2D celestial WCS | Invalid values can be NaN. Call errors raise exceptions |
 
-[WCSLIB manual](https://www.atnf.csiro.au/computing/software/wcs/wcslib.pdf) ·
 [Astropy core WCS methods](https://docs.astropy.org/en/stable/api/astropy.wcs.WCS.html#astropy.wcs.WCS.wcs_pix2world) ·
 [Astropy high-level WCS API](https://docs.astropy.org/en/stable/wcs/wcsapi.html)
 
@@ -130,8 +142,6 @@ reports the rejected card count and leaves diagnostic configuration to the host.
 Pass multiple positions as a single slice. The wrapper transforms large inputs
 in bounded chunks and preserves input order.
 
-The supported scope is projected celestial image headers, primary WCS, and transformations within the input celestial frame. Distortions, `-TAB` tables, alternate WCS selection, higher-dimensional axes, FITS file I/O, header repair, and celestial frame conversion are outside the current API.
-
 The C adapter owns the WCSLIB structures and frees them when the Rust handle
 is dropped. Rust validates cards and coordinates, borrows the handle exclusively
 during each transform, and passes separate, sized scratch arrays to C. Each thread
@@ -147,7 +157,8 @@ Run the opt-in native comparison with Astropy's WCS test data. The locked
 uv run --locked cargo test --locked --test astropy -- --ignored --nocapture
 ```
 
-See `tests/astropy/README.md` for the interpreter and fixture options.
+See the [Astropy test guide](https://github.com/astro-rust/wcslib_rust/blob/main/tests/astropy/README.md)
+for the projection cases, interpreter and fixture options.
 
 ## Browser check with Emscripten
 

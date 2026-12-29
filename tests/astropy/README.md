@@ -13,13 +13,18 @@ test data. If your installation omits it, set `ASTROPY_FIXTURES_CHECKOUT` to a
 local Astropy 8.0.3 source checkout. The test downloads no data. Cargo's normal
 test run skips it.
 
-The test compares both directions and pixel origins for Astropy's 28 public
-`TestMaps` headers, the ZPN hole, the primary WCS of the two-key header and
-the locale case. It retains the original `TestMaps` decimal checks and
-compares sky positions within 1e-8 degree by angular separation, pixel
-positions within 1e-6 pixel per axis, and raw FITS-axis error bits exactly.
-The last three headers also check legal all-space padding and reject a
-nonblank FITS card after `END`.
+The test compares both directions and pixel origins on 32 headers. Astropy's
+28 public `TestMaps` inputs cover 27 distinct projection codes. A synthetic
+ICRS XPH image with off-centre samples in all four quadrants adds the last of
+[WCSLIB 8.10's 28 codes](https://github.com/astro-rust/wcslib-mirror/blob/34ff58fb8566d3b88c53661d54dbe42d51ed9752/C/prj.c#L54-L58).
+The other inputs are the ZPN hole, the primary WCS of the two-key header and
+the locale case. The four headers outside `TestMaps` also check legal
+all-space padding and reject a nonblank FITS card after `END`.
+
+The test retains Astropy's `TestMaps` decimal checks. It compares sky
+positions within 1e-8 degree by angular separation, pixel positions within
+1e-6 pixel per axis, and raw FITS-axis error bits exactly. The summary counts
+input projection codes and compared rows, including row errors.
 
 This checks the Rust wrapper against Astropy's interface. Both use WCSLIB
 for projection mathematics. The crate's separate analytic tests exercise
