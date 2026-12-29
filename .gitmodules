@@ -1,0 +1,3 @@
+[submodule "wcslib"]
+	path = wcslib-src/wcslib
+	url = https://github.com/astro-rust/wcslib-mirror.git

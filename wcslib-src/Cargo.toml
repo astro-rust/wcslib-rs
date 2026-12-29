@@ -1,0 +1,72 @@
+[package]
+name = "wcslib-src"
+version = "8.10.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+links = "wcs"
+license = "LGPL-3.0-or-later"
+description = "Native WCSLIB source and linkage for wcslib_rust"
+repository = "https://github.com/astro-rust/wcslib_rust"
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/build.rs",
+    "/src/lib.rs",
+    "/wcsconfig.h",
+    "/wcslib/C/cel.c",
+    "/wcslib/C/cel.h",
+    "/wcslib/C/dis.c",
+    "/wcslib/C/dis.h",
+    "/wcslib/C/flexed/README",
+    "/wcslib/C/flexed/wcspih.c",
+    "/wcslib/C/flexed/wcsulex.c",
+    "/wcslib/C/flexed/wcsutrn.c",
+    "/wcslib/C/lin.c",
+    "/wcslib/C/lin.h",
+    "/wcslib/C/log.c",
+    "/wcslib/C/log.h",
+    "/wcslib/C/prj.c",
+    "/wcslib/C/prj.h",
+    "/wcslib/C/spc.c",
+    "/wcslib/C/spc.h",
+    "/wcslib/C/sph.c",
+    "/wcslib/C/sph.h",
+    "/wcslib/C/spx.c",
+    "/wcslib/C/spx.h",
+    "/wcslib/C/tab.c",
+    "/wcslib/C/tab.h",
+    "/wcslib/C/wcs.c",
+    "/wcslib/C/wcs.h",
+    "/wcslib/C/wcserr.c",
+    "/wcslib/C/wcserr.h",
+    "/wcslib/C/wcshdr.c",
+    "/wcslib/C/wcshdr.h",
+    "/wcslib/C/wcslimits.h",
+    "/wcslib/C/wcsmath.h",
+    "/wcslib/C/wcspih.l",
+    "/wcslib/C/wcsprintf.c",
+    "/wcslib/C/wcsprintf.h",
+    "/wcslib/C/wcstrig.c",
+    "/wcslib/C/wcstrig.h",
+    "/wcslib/C/wcsulex.l",
+    "/wcslib/C/wcsunits.c",
+    "/wcslib/C/wcsunits.h",
+    "/wcslib/C/wcsutil.c",
+    "/wcslib/C/wcsutil.h",
+    "/wcslib/C/wcsutrn.l",
+    "/wcslib/C/wtbarr.h",
+    "/wcslib/COPYING",
+    "/wcslib/COPYING.LESSER",
+    "/wcslib/README",
+    "/wcslib/THANKS",
+    "/wcslib/wcsconfig.h.in",
+]
+
+[features]
+default = ["bundled"]
+bundled = []
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

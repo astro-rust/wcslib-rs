@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+// Keep the native provider's WCSLIB link in the final library.
+extern crate wcslib_src as _;
+
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt;
 use std::ptr::{self, NonNull};
