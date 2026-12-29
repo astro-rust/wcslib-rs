@@ -167,6 +167,18 @@ fn refuses_a_third_image_or_wcs_axis() {
 
 #[test]
 fn refuses_tabular_coordinates_and_image_distortions() {
+    // Without the PS cards, WCSLIB cannot identify the coordinate table.
+    let malformed = header_error(&TAN.replace("TAN", "TAB"));
+    let Error::Library {
+        operation: "wcspih",
+        status,
+        message,
+    } = malformed
+    else {
+        panic!("expected a table reference error from wcspih, got {malformed:?}");
+    };
+    assert!(status > 0 && message.to_ascii_lowercase().contains("tabular"));
+
     let tabular = TAN.replace("TAN", "TAB").replace(
         "END",
         concat!(
