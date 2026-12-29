@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WCSLIB Rust browser check</title>
+<h1>WCSLIB Rust browser check</h1>
+<pre id="result" data-status="running">Running WCSLIB checks…</pre>
+<script>
+  const result = document.getElementById("result");
+  function show(line) {
+    result.textContent += "\n" + line;
+    if (line.startsWith("PASS: WCSLIB")) result.dataset.status = "passed";
+  }
+  function fail(error) {
+    result.dataset.status = "failed";
+    show(String(error));
+  }
+  window.addEventListener("error", event => fail(event.message));
+  window.addEventListener("unhandledrejection", event => fail(event.reason));
+  var Module = { print: show, printErr: show, onAbort: fail };
+</script>
+<script src="browser_smoke.js"></script>

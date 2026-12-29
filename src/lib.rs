@@ -1,0 +1,429 @@
+#![doc = include_str!("../README.md")]
+
+use std::ffi::{CStr, c_char, c_int};
+use std::fmt;
+use std::ptr::{self, NonNull};
+
+const SMALL_BATCH: usize = 16;
+const CHUNK: usize = 1024;
+
+/// Coordinates of the center of the first image pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixelOrigin {
+    /// The first pixel center is `[0.0, 0.0]`.
+    ZeroBased,
+    /// The first pixel center is `[1.0, 1.0]`.
+    FitsOneBased,
+}
+
+/// A failure that prevents constructing a WCS or transforming a whole batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    EmptyHeader,
+    HeaderTooLarge,
+    /// Zero-based index of a malformed input card.
+    InvalidCard(usize),
+    /// Number of WCS cards rejected by the strict header parser.
+    RejectedWcsCards(u32),
+    NoPrimaryWcs,
+    UnsupportedHeader(&'static str),
+    Allocation,
+    Library {
+        operation: &'static str,
+        status: i32,
+        message: &'static str,
+    },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyHeader => f.write_str("FITS header has no cards"),
+            Self::HeaderTooLarge => f.write_str("FITS header exceeds the WCSLIB size limit"),
+            Self::InvalidCard(index) => write!(f, "malformed FITS card at index {index}"),
+            Self::RejectedWcsCards(count) => write!(f, "WCSLIB rejected {count} FITS WCS cards"),
+            Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
+            Self::UnsupportedHeader(reason) => write!(f, "unsupported FITS WCS: {reason}"),
+            Self::Allocation => f.write_str("could not allocate WCS handle"),
+            Self::Library {
+                operation,
+                status,
+                message,
+            } => write!(f, "WCSLIB {operation} failed ({status}): {message}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Failure of a single input coordinate in an otherwise usable batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoordinateError {
+    NonFiniteInput,
+    LatitudeOutOfRange,
+    /// WCSLIB's raw status bit mask, in FITS axis order in either direction.
+    InvalidCoordinate {
+        fits_axis_mask: u32,
+    },
+    NonFiniteOutput,
+}
+
+impl fmt::Display for CoordinateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NonFiniteInput => f.write_str("input coordinate is non-finite"),
+            Self::LatitudeOutOfRange => f.write_str("latitude is outside [-90, 90] degrees"),
+            Self::InvalidCoordinate { fits_axis_mask } => {
+                write!(
+                    f,
+                    "coordinate is invalid (FITS axis mask {fits_axis_mask:#b})"
+                )
+            }
+            Self::NonFiniteOutput => f.write_str("transformed coordinate is non-finite"),
+        }
+    }
+}
+
+impl std::error::Error for CoordinateError {}
+
+/// A transformed pair, or the failure of that row.
+pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
+
+/// An initialized primary, two-dimensional celestial FITS WCS.
+///
+/// Create a separate handle on each thread. WCSLIB's process-wide settings
+/// must remain unchanged while any host code is using the library.
+pub struct Wcs {
+    native: NonNull<ffi::Handle>,
+    longitude_axis: usize,
+    ctype: [String; 2],
+    radesys: String,
+}
+
+impl Wcs {
+    /// Parse fixed-width, space-padded, 80-byte ASCII cards from a FITS image header.
+    ///
+    /// WCSLIB parses the cards silently and strictly. A rejected WCS card
+    /// fails construction. The primary representation has no alternate
+    /// suffix. The pixel domain is a two-dimensional image, and its world
+    /// axes must form a celestial projection. Distortions, `-TAB` lookup
+    /// tables, and binary table WCS are outside the supported scope.
+    pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
+        validate_header(cards)?;
+        let count = cards.len() as c_int;
+        // wcspih accepts a writable pointer. Keep the caller's cards immutable.
+        let mut cards = cards.to_vec();
+        let mut handle = ptr::null_mut();
+        let mut metadata = ffi::Metadata {
+            ctype: [[0; 72]; 2],
+            radesys: [0; 72],
+            longitude_axis: 0,
+        };
+        let mut detail = 0;
+        // SAFETY: count fits in c_int and describes the contiguous writable
+        // cards. All output pointers refer to correctly sized local values.
+        let status = unsafe {
+            ffi::wcsr_open(
+                cards.as_mut_ptr().cast::<c_char>(),
+                count,
+                &mut handle,
+                &mut metadata,
+                &mut detail,
+            )
+        };
+        match status {
+            0 => (),
+            1 => return Err(Error::Allocation),
+            2 => return Err(library_error("wcspih", true, detail)),
+            3 => return Err(Error::RejectedWcsCards(detail as u32)),
+            4 => return Err(Error::NoPrimaryWcs),
+            5 => return Err(Error::UnsupportedHeader("expected two image axes")),
+            6 => return Err(Error::UnsupportedHeader("image distortions")),
+            7 => return Err(Error::UnsupportedHeader("tabular coordinates")),
+            8 => return Err(library_error("wcsset", false, detail)),
+            9 => {
+                return Err(Error::UnsupportedHeader(
+                    "expected a projected celestial pair",
+                ));
+            }
+            _ => unreachable!("unknown adapter status {status}"),
+        }
+        Ok(Self {
+            native: NonNull::new(handle).expect("successful adapter call returns a handle"),
+            longitude_axis: metadata.longitude_axis as usize,
+            ctype: metadata.ctype.map(metadata_string),
+            radesys: metadata_string(metadata.radesys),
+        })
+    }
+
+    /// WCSLIB's CTYPEs in longitude, latitude order.
+    pub fn ctype(&self) -> [&str; 2] {
+        [&self.ctype[0], &self.ctype[1]]
+    }
+
+    /// The RADESYS reference system for equatorial or ecliptic axes, when applicable.
+    pub fn radesys(&self) -> Option<&str> {
+        (!self.radesys.is_empty()).then_some(self.radesys.as_str())
+    }
+
+    /// Transform `[axis_1, axis_2]` pixels to `[longitude_deg, latitude_deg]`.
+    ///
+    /// World coordinates use the frame in the header. Each row has an
+    /// independent result, in input order. Image dimensions do not clip the
+    /// coordinates. The projection's domain still applies.
+    pub fn pixel_to_world(
+        &mut self,
+        pixels: &[[f64; 2]],
+        origin: PixelOrigin,
+    ) -> Result<Vec<CoordinateResult>, Error> {
+        self.transform(pixels, origin, false)
+    }
+
+    /// Transform `[longitude_deg, latitude_deg]` to `[axis_1, axis_2]` pixels.
+    ///
+    /// Supply angles in the frame in the header. Each row has an independent
+    /// result, in input order.
+    pub fn world_to_pixel(
+        &mut self,
+        world: &[[f64; 2]],
+        origin: PixelOrigin,
+    ) -> Result<Vec<CoordinateResult>, Error> {
+        self.transform(world, origin, true)
+    }
+
+    fn transform(
+        &mut self,
+        coords: &[[f64; 2]],
+        origin: PixelOrigin,
+        inverse: bool,
+    ) -> Result<Vec<CoordinateResult>, Error> {
+        if coords.is_empty() {
+            Ok(Vec::new())
+        } else if coords.len() <= SMALL_BATCH {
+            self.transform_with_capacity::<SMALL_BATCH>(coords, origin, inverse)
+        } else {
+            self.transform_with_capacity::<CHUNK>(coords, origin, inverse)
+        }
+    }
+
+    // Keep the large stack frame separate from calls using the small buffer.
+    #[inline(never)]
+    fn transform_with_capacity<const CAPACITY: usize>(
+        &mut self,
+        coords: &[[f64; 2]],
+        origin: PixelOrigin,
+        inverse: bool,
+    ) -> Result<Vec<CoordinateResult>, Error> {
+        let offset = match origin {
+            PixelOrigin::ZeroBased => 1.0,
+            PixelOrigin::FitsOneBased => 0.0,
+        };
+        let swap = self.longitude_axis == 1;
+        let mut results = Vec::with_capacity(coords.len());
+        let mut input = [[0.0; 2]; CAPACITY];
+        let mut output = [[0.0_f64; 2]; CAPACITY];
+        let mut image = [[0.0_f64; 2]; CAPACITY];
+        let mut phi = [0.0; CAPACITY];
+        let mut theta = [0.0; CAPACITY];
+        let mut row_status = [0; CAPACITY];
+        let mut skipped = [None; CAPACITY];
+
+        for chunk in coords.chunks(CAPACITY) {
+            let mut count = 0;
+            for (&[a, b], skip) in chunk.iter().zip(&mut skipped) {
+                *skip = if !a.is_finite() || !b.is_finite() {
+                    Some(CoordinateError::NonFiniteInput)
+                } else if inverse && !(-90.0..=90.0).contains(&b) {
+                    Some(CoordinateError::LatitudeOutOfRange)
+                } else {
+                    input[count] = match (inverse, swap) {
+                        (true, true) => [b, a],
+                        (true, false) => [a, b],
+                        (false, _) => [a + offset, b + offset],
+                    };
+                    count += 1;
+                    None
+                };
+            }
+            if count > 0 {
+                // SAFETY: native is owned by self and this call has exclusive
+                // access. The six disjoint contiguous arrays have at least
+                // count rows, with stride 2 for input, output and image.
+                let status = unsafe {
+                    ffi::wcsr_transform(
+                        self.native.as_ptr(),
+                        c_int::from(inverse),
+                        count as c_int,
+                        input.as_ptr().cast(),
+                        output.as_mut_ptr().cast(),
+                        image.as_mut_ptr().cast(),
+                        phi.as_mut_ptr(),
+                        theta.as_mut_ptr(),
+                        row_status.as_mut_ptr(),
+                    )
+                };
+                if status != 0 {
+                    let operation = if inverse { "wcss2p" } else { "wcsp2s" };
+                    return Err(library_error(operation, false, status));
+                }
+            }
+            let mut transformed = output[..count].iter().zip(&row_status);
+            for skip in &skipped[..chunk.len()] {
+                if let Some(error) = skip {
+                    results.push(Err(*error));
+                    continue;
+                }
+                let (&[a, b], &status) = transformed.next().expect("one output per valid input");
+                let result = if status != 0 {
+                    Err(CoordinateError::InvalidCoordinate {
+                        fits_axis_mask: status as u32,
+                    })
+                } else if !a.is_finite() || !b.is_finite() {
+                    Err(CoordinateError::NonFiniteOutput)
+                } else if inverse {
+                    Ok([a - offset, b - offset])
+                } else if swap {
+                    Ok([b, a])
+                } else {
+                    Ok([a, b])
+                };
+                results.push(result);
+            }
+        }
+        Ok(results)
+    }
+}
+
+impl Drop for Wcs {
+    fn drop(&mut self) {
+        // SAFETY: this is the only owner of the handle returned by wcsr_open.
+        unsafe { ffi::wcsr_free(self.native.as_ptr()) }
+    }
+}
+
+fn validate_header(cards: &[[u8; 80]]) -> Result<(), Error> {
+    if cards.is_empty() {
+        return Err(Error::EmptyHeader);
+    }
+    if cards.len() > (c_int::MAX as usize) / 80 {
+        return Err(Error::HeaderTooLarge);
+    }
+    for (index, card) in cards.iter().enumerate() {
+        if card.iter().any(|byte| !(b' '..=b'~').contains(byte)) {
+            return Err(Error::InvalidCard(index));
+        }
+        let card = str::from_utf8(card).expect("checked printable ASCII above");
+        let key = card[..8].trim_end();
+        let value = card[8..]
+            .strip_prefix("= ")
+            .and_then(|field| field.split('/').next());
+        match key {
+            "NAXIS" | "WCSAXES" => {
+                if value.and_then(|number| number.trim().parse::<u16>().ok()) != Some(2) {
+                    return Err(Error::UnsupportedHeader("expected two image axes"));
+                }
+            }
+            _ if key
+                .strip_prefix("WCSAXES")
+                .is_some_and(|suffix| matches!(suffix.as_bytes(), [b'A'..=b'Z'])) =>
+            {
+                // The native parser also allocates the alternate structures.
+                // Bound their dimensions by WCSLIB's supported axis limit.
+                if !value
+                    .and_then(|number| number.trim().parse::<u16>().ok())
+                    .is_some_and(|axes| (1..=32).contains(&axes))
+                {
+                    return Err(Error::UnsupportedHeader("alternate WCS axis count"));
+                }
+            }
+            "XTENSION" => {
+                if value
+                    .and_then(|v| v.trim().strip_prefix('\''))
+                    .and_then(|v| v.strip_suffix('\''))
+                    .map(str::trim_end)
+                    != Some("IMAGE")
+                {
+                    return Err(Error::UnsupportedHeader("expected a FITS image header"));
+                }
+            }
+            // Lookup distortions known under FITS Paper IV and common
+            // conventions may require external HDUs. Reject their locators
+            // even if wcspih would treat them as unrelated FITS cards.
+            "AXISCORR" | "A_ORDER" | "B_ORDER" | "AP_ORDER" | "BP_ORDER" => {
+                return Err(Error::UnsupportedHeader("image distortions"));
+            }
+            _ if [
+                "CPDIS", "CQDIS", "DP", "DQ", "D2IMDIS", "D2IM", "DET2IM", "A_", "B_", "AP_", "BP_",
+            ]
+            .iter()
+            .any(|prefix| {
+                key.strip_prefix(prefix)
+                    .is_some_and(|suffix| suffix.starts_with(|c: char| c.is_ascii_digit()))
+            }) =>
+            {
+                return Err(Error::UnsupportedHeader("image distortions"));
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
+fn metadata_string(field: [u8; 72]) -> String {
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    // FITS card validation establishes ASCII before parsing.
+    String::from_utf8_lossy(&field[..end]).trim_end().to_owned()
+}
+
+fn library_error(operation: &'static str, header_status: bool, status: c_int) -> Error {
+    // SAFETY: the adapter always returns a non-null static, NUL-terminated
+    // string (a WCSLIB status string or the adapter's default).
+    let message = unsafe { CStr::from_ptr(ffi::wcsr_message(c_int::from(header_status), status)) };
+    Error::Library {
+        operation,
+        status,
+        message: message.to_str().unwrap_or("WCSLIB error"),
+    }
+}
+
+mod ffi {
+    use std::ffi::{c_char, c_double, c_int};
+
+    #[repr(C)]
+    pub(super) struct Handle {
+        _opaque: [u8; 0],
+    }
+
+    #[repr(C)]
+    pub(super) struct Metadata {
+        pub ctype: [[u8; 72]; 2],
+        pub radesys: [u8; 72],
+        pub longitude_axis: c_int,
+    }
+
+    unsafe extern "C" {
+        pub fn wcsr_open(
+            header: *mut c_char,
+            count: c_int,
+            output: *mut *mut Handle,
+            metadata: *mut Metadata,
+            detail: *mut c_int,
+        ) -> c_int;
+
+        pub fn wcsr_free(handle: *mut Handle);
+
+        pub fn wcsr_message(header_status: c_int, status: c_int) -> *const c_char;
+
+        pub fn wcsr_transform(
+            handle: *mut Handle,
+            inverse: c_int,
+            count: c_int,
+            input: *const c_double,
+            output: *mut c_double,
+            image: *mut c_double,
+            phi: *mut c_double,
+            theta: *mut c_double,
+            row_status: *mut c_int,
+        ) -> c_int;
+    }
+}
