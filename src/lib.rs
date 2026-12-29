@@ -4,6 +4,7 @@ use std::ffi::{CStr, c_char, c_int};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
+const SMALL_BATCH: usize = 16;
 const CHUNK: usize = 1024;
 
 /// Coordinates of the center of the first image pixel.
@@ -196,21 +197,38 @@ impl Wcs {
         origin: PixelOrigin,
         inverse: bool,
     ) -> Result<Vec<CoordinateResult>, Error> {
+        if coords.is_empty() {
+            Ok(Vec::new())
+        } else if coords.len() <= SMALL_BATCH {
+            self.transform_with_capacity::<SMALL_BATCH>(coords, origin, inverse)
+        } else {
+            self.transform_with_capacity::<CHUNK>(coords, origin, inverse)
+        }
+    }
+
+    // Keep the large stack frame separate from calls using the small buffer.
+    #[inline(never)]
+    fn transform_with_capacity<const CAPACITY: usize>(
+        &mut self,
+        coords: &[[f64; 2]],
+        origin: PixelOrigin,
+        inverse: bool,
+    ) -> Result<Vec<CoordinateResult>, Error> {
         let offset = match origin {
             PixelOrigin::ZeroBased => 1.0,
             PixelOrigin::FitsOneBased => 0.0,
         };
         let swap = self.longitude_axis == 1;
         let mut results = Vec::with_capacity(coords.len());
-        let mut input = [[0.0; 2]; CHUNK];
-        let mut output = [[0.0_f64; 2]; CHUNK];
-        let mut image = [[0.0_f64; 2]; CHUNK];
-        let mut phi = [0.0; CHUNK];
-        let mut theta = [0.0; CHUNK];
-        let mut row_status = [0; CHUNK];
-        let mut skipped = [None; CHUNK];
+        let mut input = [[0.0; 2]; CAPACITY];
+        let mut output = [[0.0_f64; 2]; CAPACITY];
+        let mut image = [[0.0_f64; 2]; CAPACITY];
+        let mut phi = [0.0; CAPACITY];
+        let mut theta = [0.0; CAPACITY];
+        let mut row_status = [0; CAPACITY];
+        let mut skipped = [None; CAPACITY];
 
-        for chunk in coords.chunks(CHUNK) {
+        for chunk in coords.chunks(CAPACITY) {
             let mut count = 0;
             for (&[a, b], skip) in chunk.iter().zip(&mut skipped) {
                 *skip = if !a.is_finite() || !b.is_finite() {

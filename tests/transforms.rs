@@ -89,6 +89,32 @@ fn bad_pixels_and_world_rows_preserve_order_across_chunks() {
 }
 
 #[test]
+fn repeated_transforms_agree_across_batch_sizes() {
+    let mut wcs = Wcs::from_fits_cards(&cards(TAN)).unwrap();
+    let pixels: Vec<_> = (0..1030)
+        .map(|i| [32.0 + f64::from(i % 160), 33.0 + f64::from(i / 160)])
+        .collect();
+    let world: Vec<_> = wcs
+        .pixel_to_world(&pixels, ZERO)
+        .unwrap()
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap();
+
+    for n in [0, 1, 8, 15, 16, 17, 32, 1024, 1025, 16, 1] {
+        let coordinates = wcs.pixel_to_world(&pixels[..n], ZERO).unwrap();
+        let recovered = wcs.world_to_pixel(&world[..n], ZERO).unwrap();
+        assert_eq!((coordinates.len(), recovered.len()), (n, n));
+        for (row, expected) in coordinates.into_iter().zip(&world) {
+            near(row.unwrap(), *expected);
+        }
+        for (row, expected) in recovered.into_iter().zip(&pixels) {
+            near(row.unwrap(), *expected);
+        }
+    }
+}
+
+#[test]
 fn rejects_malformed_and_unsupported_headers() {
     assert!(matches!(Wcs::from_fits_cards(&[]), Err(Error::EmptyHeader)));
     let mut malformed = cards(TAN);

@@ -20,7 +20,7 @@ fn first_pixel(cards: &[[u8; 80]]) -> Result<[f64; 2], Box<dyn std::error::Error
 }
 ```
 
-Pixels are always `[axis_1, axis_2]`, with `[1.0, 1.0]` at the first pixel center in FITS convention. World coordinates are `[longitude_deg, latitude_deg]` in the header's frame even if the header lists latitude first or uses another angular unit. For an equatorial WCS this is `[RA_deg, Dec_deg]`. `ctype` returns the longitude and latitude axis types and `radesys` identifies the equatorial frame when applicable.
+Pixels are always `[axis_1, axis_2]`, with `[1.0, 1.0]` at the first pixel center in FITS convention. World coordinates are `[longitude_deg, latitude_deg]` in the header's frame even if the header lists latitude first or uses another angular unit. For an equatorial WCS this is `[RA_deg, Dec_deg]`. `ctype` returns the longitude and latitude axis types and `radesys` identifies the equatorial frame when applicable. Retain the input header for further frame metadata, such as `EQUINOX` for FK4 or FK5.
 
 Each batch returns one result per input. Invalid rows carry their WCSLIB status bits in FITS axis order or an error for non-finite coordinates or out-of-range latitude. Finite pixels outside the image can still have valid projected coordinates. Fatal WCSLIB errors carry the operation, numeric status, and library message. The parser reports the count of any rejected WCS cards as an error without changing WCSLIB's diagnostic settings.
 
