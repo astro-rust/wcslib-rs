@@ -33,9 +33,10 @@ fn matches_astropy_wcs() {
         };
         let is_map = kind == "1";
         let hex = lines.next().expect("hex-encoded FITS header");
-        let raw = hex
-            .as_bytes()
-            .chunks_exact(2)
+        let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+        assert!(remainder.is_empty(), "{name}: odd-length hex header");
+        let raw = pairs
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
         let mut wcs =
@@ -51,6 +52,7 @@ fn matches_astropy_wcs() {
                     lines.next().expect("batch header").split_once(' ').unwrap();
                 assert_eq!(actual_tag, tag, "{name}");
                 let count = count.parse().unwrap();
+                assert!(count > 0, "{name} {tag}: empty reference batch");
                 let mut points = Vec::with_capacity(count);
                 let mut expected = Vec::with_capacity(count);
                 for _ in 0..count {
@@ -96,8 +98,8 @@ fn matches_astropy_wcs() {
                     let actual =
                         actual.unwrap_or_else(|error| panic!("{name} {tag} row {i}: {error}"));
                     assert!(
-                        want.into_iter().all(f64::is_finite),
-                        "{name} {tag} row {i}: reference was not finite"
+                        actual.into_iter().chain(want).all(f64::is_finite),
+                        "{name} {tag} row {i}: non-finite result {actual:?} vs {want:?}"
                     );
                     let (error, tolerance) = if to_sky {
                         (sky_error_deg(actual, want), SKY_TOLERANCE_DEG)
