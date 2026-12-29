@@ -1,5 +1,11 @@
 fn main() {
     println!("cargo::rerun-if-changed=src/adapter.c");
+    println!("cargo::rerun-if-env-changed=DOCS_RS");
+    // Rustdoc can render the API without linking its C implementation.
+    if std::env::var("DOCS_RS").is_ok_and(|value| value == "1") {
+        return;
+    }
+
     let static_wcslib = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "emscripten");
     let configure = || {
         let mut config = pkg_config::Config::new();

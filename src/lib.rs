@@ -18,6 +18,7 @@ pub enum PixelOrigin {
 
 /// A failure that prevents constructing a WCS or transforming a whole batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     EmptyHeader,
     HeaderTooLarge,

@@ -8,11 +8,109 @@ Install a C compiler, `pkg-config`, and the WCSLIB development headers and share
 The crate requires WCSLIB 8.10 or later. The native build is tested on macOS and Linux
 with 8.10.
 
+On macOS, install the [Homebrew WCSLIB formula](https://formulae.brew.sh/formula/wcslib)
+and `pkgconf`. On Linux, use a WCSLIB development package at 8.10 or later or
+build from the [release source](https://github.com/astro-rust/wcslib-mirror/tree/v8.10).
+
+```sh
+brew install wcslib pkgconf
+pkg-config --modversion wcslib
+cargo test --locked
+```
+
 For a custom installation, add its `lib/pkgconfig` directory to `PKG_CONFIG_PATH` and
 make the shared library visible to the runtime loader. On macOS with rustup, use
 `DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test`
 if the installation is outside the default library paths. On Linux, use the loader's
 configured paths or `LD_LIBRARY_PATH`.
+
+The [docs.rs build](https://docs.rs/about/builds) renders the API with `DOCS_RS=1`.
+Running examples and doctests requires the native library.
+
+## Transform pixels
+
+Give `Wcs::from_fits_cards` the space-padded, 80-byte ASCII cards of a FITS image
+header. CFITSIO's `fits_hdr2str` can supply them. This example constructs a small
+TAN header, transforms a batch and round-trips the two valid rows.
+
+```rust
+use wcslib_rust::{CoordinateError, PixelOrigin, Wcs};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cards = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                  -64",
+        "NAXIS   =                    2",
+        "NAXIS1  =                   32",
+        "NAXIS2  =                   32",
+        "CTYPE1  = 'RA---TAN'",
+        "CTYPE2  = 'DEC--TAN'",
+        "CRPIX1  =                  1.0",
+        "CRPIX2  =                  1.0",
+        "CRVAL1  =                 83.0",
+        "CRVAL2  =                 22.0",
+        "CDELT1  =               -0.025",
+        "CDELT2  =                0.025",
+        "RADESYS = 'ICRS'",
+        "END",
+    ]
+    .map(|text| {
+        let mut card = [b' '; 80];
+        card[..text.len()].copy_from_slice(text.as_bytes());
+        card
+    });
+
+    let mut wcs = Wcs::from_fits_cards(&cards)?;
+    let origin = PixelOrigin::ZeroBased;
+    let pixels = [[0.0, 0.0], [0.0, 10.0], [f64::NAN, 0.0]];
+    let world = wcs.pixel_to_world(&pixels, origin)?;
+    let sky = [world[0]?, world[1]?];
+    assert!((sky[0][0] - 83.0).abs() < 1e-10);
+    assert!((sky[0][1] - 22.0).abs() < 1e-10);
+    assert_eq!(world[2], Err(CoordinateError::NonFiniteInput));
+
+    let back = wcs.world_to_pixel(&sky, origin)?;
+    for (row, &[x, y]) in back.into_iter().zip(&pixels[..2]) {
+        let [actual_x, actual_y] = row?;
+        assert!((actual_x - x).abs() < 1e-10 && (actual_y - y).abs() < 1e-10);
+    }
+    Ok(())
+}
+```
+
+### Coordinate and error conventions
+
+| Interface | First pixel center and axis order | Celestial result | Failure reporting |
+| --- | --- | --- | --- |
+| Rust wrapper | Explicit zero or one origin, `[axis_1, axis_2]` | Longitude and latitude in degrees in the header frame | One `CoordinateError` per invalid row. A call failure returns `Error` |
+| WCSLIB `wcsp2s` / `wcss2p` | One-based FITS pixels, FITS axis order | Degrees at the longitude and latitude axis indices | Per-row `stat` bit mask and integer call status |
+| Astropy `WCS.wcs_pix2world` / `wcs_world2pix` | `origin=0` or `1`, `(x, y)` | FITS world-axis order and celestial degrees by default | Invalid coordinate values can be NaN. Call errors raise exceptions |
+| Astropy `pixel_to_world` / `world_to_pixel` | Zero-based `(x, y)` pixel coordinates | A `SkyCoord` for a 2D celestial WCS | Invalid values can be NaN. Call errors raise exceptions |
+
+[WCSLIB manual](https://www.atnf.csiro.au/computing/software/wcs/wcslib.pdf) ·
+[Astropy core WCS methods](https://docs.astropy.org/en/stable/api/astropy.wcs.WCS.html#astropy.wcs.WCS.wcs_pix2world) ·
+[Astropy high-level WCS API](https://docs.astropy.org/en/stable/wcs/wcsapi.html)
+
+For an equatorial WCS, the Rust result is `[RA_deg, Dec_deg]` even when the
+header lists latitude first or uses another angular unit. `ctype` gives the
+axis types in longitude and latitude order. `radesys` gives the reference
+system when applicable. Retain the header for metadata such as `EQUINOX`.
+
+Rust reports WCSLIB row status bits in FITS axis order. Finite pixels outside
+the image can still have valid projected coordinates. A fatal WCSLIB error
+reports the operation, numeric status and library message. Strict parsing
+reports the rejected card count and leaves diagnostic configuration to the host.
+
+Pass multiple positions as a single slice. The wrapper transforms large inputs
+in bounded chunks and preserves input order.
+
+The supported scope is projected celestial image headers, primary WCS, and transformations within the input celestial frame. Distortions, `-TAB` tables, alternate WCS selection, higher-dimensional axes, FITS file I/O, header repair, and celestial frame conversion are outside the current API.
+
+The C adapter owns the WCSLIB structures and frees them when the Rust handle
+is dropped. Rust validates cards and coordinates, borrows the handle exclusively
+during each transform, and passes separate, sized scratch arrays to C. Each thread
+can create its own handle. Host code must leave WCSLIB's process-wide configuration
+unchanged while it is in use.
 
 ## Browser check with Emscripten
 
@@ -20,6 +118,8 @@ The browser example uses Rust's `wasm32-unknown-emscripten` target with a static
 WCSLIB 8.10 library. The baseline uses Rust 1.101.0, Emscripten 5.0.3 and
 Node.js 24.19.0. Use a matching [Rust and Emscripten toolchain](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-emscripten.html)
 and a browser with [Wasm exception handling](https://emscripten.org/docs/porting/setjmp-longjmp.html#webassembly-exception-handling-based-setjmp-longjmp-support).
+The page runs a single-threaded Rust example through Emscripten's loader. The
+crate exposes a Rust API. JavaScript bindings are outside the current scope.
 
 Provide a [WCSLIB 8.10](https://github.com/astro-rust/wcslib-mirror/tree/v8.10)
 source archive or a local Git checkout with the `v8.10` tag. The script builds
@@ -62,35 +162,6 @@ cargo test --locked --release --test transforms --target wasm32-unknown-emscript
 ```
 
 Run the separate-thread test with the native build.
-
-## Transform pixels
-
-Give `Wcs::from_fits_cards` the space-padded, 80-byte ASCII cards of a FITS image header. For example, CFITSIO's `fits_hdr2str` supplies these records. With cards in hand, a transform looks like this:
-
-```rust
-use wcslib_rust::{PixelOrigin, Wcs};
-
-fn first_pixel(cards: &[[u8; 80]]) -> Result<[f64; 2], Box<dyn std::error::Error>> {
-    let mut wcs = Wcs::from_fits_cards(cards)?;
-    let rows = wcs.pixel_to_world(&[[0.0, 0.0]], PixelOrigin::ZeroBased)?;
-    Ok(rows[0]?)
-}
-```
-
-Pixels are always `[axis_1, axis_2]`, with `[1.0, 1.0]` at the first pixel center in FITS convention. World coordinates are `[longitude_deg, latitude_deg]` in the header's frame even if the header lists latitude first or uses another angular unit. For an equatorial WCS this is `[RA_deg, Dec_deg]`. `ctype` returns the longitude and latitude axis types. `radesys` returns WCSLIB's reference system for equatorial or ecliptic axes when applicable. Retain the input header for further frame metadata, such as `EQUINOX` for FK4 or FK5.
-
-Each batch returns one result per input. Invalid rows carry their WCSLIB status bits in FITS axis order or an error for non-finite coordinates or out-of-range latitude. Finite pixels outside the image can still have valid projected coordinates. Fatal WCSLIB errors carry the operation, numeric status, and library message. The parser reports the count of any rejected WCS cards as an error without changing WCSLIB's diagnostic settings.
-
-Pass multiple positions as a single slice. The wrapper transforms large inputs
-in bounded chunks and preserves input order.
-
-The supported scope is projected celestial image headers, primary WCS, and transformations within the input celestial frame. Distortions, `-TAB` tables, alternate WCS selection, higher-dimensional axes, FITS file I/O, header repair, and celestial frame conversion are outside the current API.
-
-The C adapter owns the WCSLIB structures and frees them when the Rust handle
-is dropped. Rust validates cards and coordinates, borrows the handle exclusively
-during each transform, and passes separate, sized scratch arrays to C. Each thread
-can create its own handle. Host code must leave WCSLIB's process-wide configuration
-unchanged while it is in use.
 
 ## Compare against direct WCSLIB
 
