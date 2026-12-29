@@ -60,6 +60,22 @@ pub fn check_tan_rotation() -> [f64; 2] {
     world[1024]
 }
 
+#[cfg(feature = "bundled")]
+pub fn check_tan_horizon() {
+    let header = "NAXIS   = 2\nCTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n\
+                  CRPIX1  = 1.0\nCRPIX2  = 1.0\nCRVAL1  = 0.0\nCRVAL2  = 0.0\nEND";
+    let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+
+    // At 90° from the tangent point, the line of sight is parallel to the
+    // plane. The equivalent longitudes -90° and 270° must both fail.
+    let sky = [[90.0, 0.0], [-90.0, 0.0], [270.0, 0.0], [0.0, 0.0]];
+    let rows = wcs.world_to_pixel(&sky, ZERO).unwrap();
+    assert_eq!(rows.len(), sky.len());
+    let invalid = Err(CoordinateError::InvalidCoordinate { fits_axis_mask: 3 });
+    assert_eq!(rows[..3], [invalid; 3]);
+    near(rows[3].unwrap(), [0.0, 0.0]);
+}
+
 pub fn check_sin_invalid_rows() {
     let header = TAN.replace("TAN", "SIN");
     let mut wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();

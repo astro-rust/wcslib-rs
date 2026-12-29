@@ -9,6 +9,12 @@ fn tan_reference_and_rotation_use_pixel_centers() {
     wcs_checks::check_tan_rotation();
 }
 
+#[cfg(feature = "bundled")]
+#[test]
+fn tan_horizon_flags_both_axes_and_preserves_the_next_row() {
+    wcs_checks::check_tan_horizon();
+}
+
 #[test]
 fn reversed_celestial_axes_and_radian_units() {
     let header = "NAXIS   = 2\nCTYPE1  = 'DEC--TAN'\nCTYPE2  = 'RA---TAN'\n\
