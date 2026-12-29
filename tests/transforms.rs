@@ -59,6 +59,51 @@ fn repeated_transforms_agree_across_batch_sizes() {
 }
 
 #[test]
+fn logical_cards_and_padded_header_bytes_give_the_same_wcs() {
+    let logical = cards(TAN);
+    let mut padded = logical.clone();
+    padded.resize(2880 / 80, [b' '; 80]);
+    let from_bytes = Wcs::from_header_bytes(padded.as_flattened()).unwrap();
+    let with_endtime = cards(&TAN.replace("END", "ENDTIME =                  123\nEND"));
+    for mut wcs in [
+        Wcs::from_fits_cards(&logical).unwrap(),
+        Wcs::from_fits_cards(&logical[..logical.len() - 1]).unwrap(),
+        Wcs::from_fits_cards(&with_endtime).unwrap(),
+        from_bytes,
+    ] {
+        let rows = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
+        near(rows[0].unwrap(), [83.0, 22.0]);
+    }
+}
+
+#[test]
+fn rejects_partial_bytes_malformed_end_and_data_after_end() {
+    let logical = cards(TAN);
+    let mut bytes = logical.as_flattened().to_vec();
+    bytes.push(0);
+    assert!(matches!(
+        Wcs::from_header_bytes(&bytes),
+        Err(Error::TruncatedCard(1))
+    ));
+
+    let mut nonblank = logical.clone();
+    nonblank.extend([[b' '; 80], logical[1]]);
+    assert!(matches!(
+        Wcs::from_fits_cards(&nonblank),
+        Err(Error::InvalidCard(index)) if index == logical.len() + 1
+    ));
+
+    for text in ["END     = 42", "END=42", " END", "END COMMENT"] {
+        let mut malformed = logical.clone();
+        *malformed.last_mut().unwrap() = cards(text)[0];
+        assert!(matches!(
+            Wcs::from_fits_cards(&malformed),
+            Err(Error::InvalidCard(index)) if index == logical.len() - 1
+        ));
+    }
+}
+
+#[test]
 fn rejects_malformed_and_unsupported_headers() {
     assert!(matches!(Wcs::from_fits_cards(&[]), Err(Error::EmptyHeader)));
     let mut malformed = cards(TAN);

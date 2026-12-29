@@ -22,6 +22,8 @@ pub enum PixelOrigin {
 pub enum Error {
     EmptyHeader,
     HeaderTooLarge,
+    /// Byte count of the partial final card in a contiguous header.
+    TruncatedCard(usize),
     /// Zero-based index of a malformed input card.
     InvalidCard(usize),
     /// Number of WCS cards rejected by the strict header parser.
@@ -41,6 +43,9 @@ impl fmt::Display for Error {
         match self {
             Self::EmptyHeader => f.write_str("FITS header has no cards"),
             Self::HeaderTooLarge => f.write_str("FITS header exceeds the WCSLIB size limit"),
+            Self::TruncatedCard(bytes) => {
+                write!(f, "FITS header ends with {bytes} bytes of an 80-byte card")
+            }
             Self::InvalidCard(index) => write!(f, "malformed FITS card at index {index}"),
             Self::RejectedWcsCards(count) => write!(f, "WCSLIB rejected {count} FITS WCS cards"),
             Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
@@ -102,6 +107,18 @@ pub struct Wcs {
 }
 
 impl Wcs {
+    /// Parse contiguous FITS header bytes as complete 80-byte ASCII cards.
+    ///
+    /// Supply the header portion alone, with no trailing NUL. Standard
+    /// space padding after an END card is accepted.
+    pub fn from_header_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let (cards, rest) = bytes.as_chunks::<80>();
+        if !rest.is_empty() {
+            return Err(Error::TruncatedCard(rest.len()));
+        }
+        Self::from_fits_cards(cards)
+    }
+
     /// Parse fixed-width, space-padded, 80-byte ASCII cards from a FITS image header.
     ///
     /// WCSLIB parses the cards silently and strictly. A rejected WCS card
@@ -109,8 +126,9 @@ impl Wcs {
     /// suffix. The pixel domain is a two-dimensional image, and its world
     /// axes must form a celestial projection. Distortions, `-TAB` lookup
     /// tables, and binary table WCS are outside the supported scope.
+    /// Accepts logical cards with no END or a valid END followed by spaces.
     pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
-        validate_header(cards)?;
+        let cards = validate_header(cards)?;
         let count = cards.len() as c_int;
         // wcspih accepts a writable pointer. Keep the caller's cards immutable.
         let mut cards = cards.to_vec();
@@ -302,7 +320,7 @@ impl Drop for Wcs {
     }
 }
 
-fn validate_header(cards: &[[u8; 80]]) -> Result<(), Error> {
+fn validate_header(cards: &[[u8; 80]]) -> Result<&[[u8; 80]], Error> {
     if cards.is_empty() {
         return Err(Error::EmptyHeader);
     }
@@ -315,6 +333,18 @@ fn validate_header(cards: &[[u8; 80]]) -> Result<(), Error> {
         }
         let card = str::from_utf8(card).expect("checked printable ASCII above");
         let key = card[..8].trim_end();
+        if is_end_keyword(key) {
+            if !card.starts_with("END") || card.as_bytes()[3..].iter().any(|&b| b != b' ') {
+                return Err(Error::InvalidCard(index));
+            }
+            if let Some(first) = cards[index + 1..]
+                .iter()
+                .position(|card| card.iter().any(|&b| b != b' '))
+            {
+                return Err(Error::InvalidCard(index + 1 + first));
+            }
+            return Ok(&cards[..=index]);
+        }
         let value = card[8..]
             .strip_prefix("= ")
             .and_then(|field| field.split('/').next());
@@ -367,7 +397,19 @@ fn validate_header(cards: &[[u8; 80]]) -> Result<(), Error> {
             _ => (),
         }
     }
-    Ok(())
+    Ok(cards)
+}
+
+fn is_end_keyword(key: &str) -> bool {
+    let Some(suffix) = key.trim_start().strip_prefix("END") else {
+        return false;
+    };
+    // Keep distinct keywords such as ENDTIME. Let the caller reject an END
+    // with invalid placement or content, including an adjacent '='.
+    !matches!(
+        suffix.as_bytes().first().copied(),
+        Some(b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-')
+    )
 }
 
 fn metadata_string(field: [u8; 72]) -> String {

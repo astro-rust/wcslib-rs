@@ -30,8 +30,13 @@ Running examples and doctests requires the native library.
 ## Transform pixels
 
 Give `Wcs::from_fits_cards` the space-padded, 80-byte ASCII cards of a FITS image
-header. CFITSIO's `fits_hdr2str` can supply them. This example constructs a small
-TAN header, transforms a batch and round-trips the two valid rows.
+header. For contiguous header bytes, use `Wcs::from_header_bytes`. It accepts
+complete cards, including standard space padding after END. CFITSIO's
+`fits_hdr2str` can supply the logical cards. Pass only the header bytes and omit
+the trailing C string terminator.
+
+This example constructs a TAN header, transforms a batch and round-trips the
+two valid rows.
 
 ```rust
 use wcslib_rust::{CoordinateError, PixelOrigin, Wcs};
