@@ -12,6 +12,21 @@ PROVIDER = "wcslib-src"
 WRAPPER = "wcslib_rust"
 
 
+def require_clean_checkout(root: Path) -> None:
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain", "-uall", "--ignore-submodules=none"],
+        cwd=root,
+        text=True,
+    )
+    if status:
+        raise SystemExit(f"Package checks require a clean checkout:\n{status}")
+    submodules = subprocess.check_output(
+        ["git", "submodule", "status", "--recursive"], cwd=root, text=True
+    ).splitlines()
+    if not submodules or any(not line.startswith(" ") for line in submodules):
+        raise SystemExit("Check out the recorded submodule commits first.")
+
+
 def package(root: Path, target: Path, name: str, *options: str) -> Path:
     subprocess.run(
         [
@@ -19,7 +34,6 @@ def package(root: Path, target: Path, name: str, *options: str) -> Path:
             "package",
             "--offline",
             "--no-verify",
-            "--allow-dirty",
             "--target-dir",
             target,
             "-p",
@@ -40,6 +54,7 @@ def unpack(archive: Path, destination: Path) -> Path:
 
 
 def package_pair(root: Path, scratch: Path) -> tuple[Path, Path]:
+    require_clean_checkout(root)
     target = scratch / "target"
     archives = scratch / "archives"
     provider = unpack(package(root, target, PROVIDER, "--locked"), archives)

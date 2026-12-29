@@ -16,7 +16,10 @@ include = [
     "/examples/**",
     "/scripts/check-browser.sh",
     "/src/**",
-    "/tests/**",
+    "/tests/astropy/README.md",
+    "/tests/astropy/main.rs",
+    "/tests/astropy/reference.py",
+    "/tests/transforms.rs",
 ]
 
 [workspace]

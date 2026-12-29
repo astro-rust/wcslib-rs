@@ -190,9 +190,22 @@ cargo test --locked --release --test transforms --target wasm32-unknown-emscript
 
 Run the separate-thread test with the native build.
 
+## Time the Rust wrapper
+
+Run the TAN benchmark with bundled WCSLIB on Linux, macOS or Windows.
+
+```sh
+cargo run --locked --release --example throughput
+```
+
 ## Compare against direct WCSLIB
 
-Run from the repository root using the same shared library for C and Rust. The two programs time setup separately, then time forward and inverse transforms on the same TAN header and pixels. The C program reuses preallocated arrays and uses one WCSLIB call per batch. Rust timings include safe API costs, including output allocation, finite-coordinate checks and bounded chunks. The last four columns give the same sample from both transforms for checking agreement.
+This optional POSIX benchmark requires a system WCSLIB installation. Use
+the same shared library for both programs. They time setup separately, then
+forward and inverse transforms on the same TAN pixels. Direct C reuses
+its arrays and makes one WCSLIB call per batch. The Rust wrapper allocates
+results, checks coordinates and uses bounded chunks. Compare the last four
+columns to check the sample coordinates.
 
 ```sh
 pkg-config --modversion wcslib
