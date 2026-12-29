@@ -79,6 +79,10 @@ pub fn check_sin_invalid_rows() {
     near(rows[1025].unwrap(), successor);
     assert_eq!(rows[2048..], [Err(CoordinateError::NonFiniteInput); 3]);
 
+    let slice = 1008..1136;
+    let medium = wcs.pixel_to_world(&input[slice.clone()], FITS).unwrap();
+    assert_eq!(medium, rows[slice]);
+
     let world = wcs
         .world_to_pixel(&[[263.0, -22.0], [83.0, 91.0], [83.0, 22.0]], ZERO)
         .unwrap();

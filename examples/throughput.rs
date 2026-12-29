@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut wcs = Wcs::from_fits_cards(&header)?;
     let origin = PixelOrigin::FitsOneBased;
-    for size in [1, 32, 1024, 100_000] {
+    for size in [1, 16, 17, 32, 64, 128, 129, 1024, 1025, 100_000] {
         let repeats = (target_rows / size).max(1);
         let pixels: Vec<_> = (0..size)
             .map(|i| {

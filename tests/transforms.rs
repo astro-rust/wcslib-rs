@@ -63,7 +63,7 @@ fn repeated_transforms_agree_across_batch_sizes() {
         .collect::<Result<_, _>>()
         .unwrap();
 
-    for n in [0, 1, 8, 15, 16, 17, 32, 1024, 1025, 16, 1] {
+    for n in [0, 1, 8, 15, 16, 17, 32, 127, 128, 129, 1024, 1025, 16, 1] {
         let coordinates = wcs.pixel_to_world(&pixels[..n], ZERO).unwrap();
         let recovered = wcs.world_to_pixel(&world[..n], ZERO).unwrap();
         assert_eq!((coordinates.len(), recovered.len()), (n, n));

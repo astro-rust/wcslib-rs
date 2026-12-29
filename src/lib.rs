@@ -5,6 +5,7 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 
 const SMALL_BATCH: usize = 16;
+const MEDIUM_BATCH: usize = 128;
 const CHUNK: usize = 1024;
 
 /// Coordinates of the center of the first image pixel.
@@ -223,6 +224,8 @@ impl Wcs {
             Ok(Vec::new())
         } else if coords.len() <= SMALL_BATCH {
             self.transform_with_capacity::<SMALL_BATCH>(coords, origin, inverse)
+        } else if coords.len() <= MEDIUM_BATCH {
+            self.transform_with_capacity::<MEDIUM_BATCH>(coords, origin, inverse)
         } else {
             self.transform_with_capacity::<CHUNK>(coords, origin, inverse)
         }
