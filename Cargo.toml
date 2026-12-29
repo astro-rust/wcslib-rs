@@ -2,6 +2,7 @@
 name = "wcslib_rust"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 publish = false
 license = "MIT OR Apache-2.0"
 description = "Safe Rust bindings for two-dimensional celestial FITS WCS"

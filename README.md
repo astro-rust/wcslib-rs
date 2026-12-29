@@ -4,9 +4,9 @@ Safe Rust access to [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) 
 
 ## Native build
 
-Install a C compiler, `pkg-config`, and the WCSLIB development headers and shared library.
-The crate requires WCSLIB 8.10 or later. The native build is tested on macOS and Linux
-with 8.10.
+The native build requires Rust 1.88 or later, a C compiler, `pkg-config`, and
+the WCSLIB development headers and shared library (8.10 or later).
+WCSLIB 8.10 is tested on macOS and Linux.
 
 On macOS, install the [Homebrew WCSLIB formula](https://formulae.brew.sh/formula/wcslib)
 and `pkgconf`. On Linux, use a WCSLIB development package at 8.10 or later or
@@ -126,8 +126,8 @@ and Astropy only when explicitly run with the native build.
 ## Browser check with Emscripten
 
 The browser example uses Rust's `wasm32-unknown-emscripten` target with a static
-WCSLIB 8.10 library. The baseline uses Rust 1.101.0, Emscripten 5.0.3 and
-Node.js 24.19.0. Use a matching [Rust and Emscripten toolchain](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-emscripten.html)
+WCSLIB 8.10 library. The tested browser toolchain uses Rust 1.101.0,
+Emscripten 5.0.3 and Node.js 24.19.0. Use a matching [Rust and Emscripten toolchain](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-emscripten.html)
 and a browser with [Wasm exception handling](https://emscripten.org/docs/porting/setjmp-longjmp.html#webassembly-exception-handling-based-setjmp-longjmp-support).
 The page runs a single-threaded Rust example through Emscripten's loader. The
 crate exposes a Rust API. JavaScript bindings are outside the current scope.
@@ -187,7 +187,10 @@ cargo run --release --example throughput
 
 ## License
 
-The wrapper, documentation, and benchmarks are available under the [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) license, at your option.
+The wrapper, documentation, and benchmarks are available under the
+[MIT](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-MIT) or
+[Apache-2.0](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-APACHE)
+license, at your option.
 
 ### WCSLIB distribution
 
