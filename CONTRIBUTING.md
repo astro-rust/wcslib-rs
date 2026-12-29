@@ -58,6 +58,35 @@ Pyrefly. The workspace settings point C/C++ at the bundled headers and Python
 at `.venv`. If the editor remembers an older environment, use **Python:
 Select Interpreter** and choose the checkout's `.venv` after `uv sync`.
 
+## Line coverage
+
+Install [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov#installation)
+and the LLVM tools for your Rust toolchain, then measure the native transform
+tests from the checkout root.
+
+```sh
+rustup component add llvm-tools-preview
+cargo llvm-cov --locked --test transforms --text
+```
+
+For a report that also includes the opt-in Astropy comparison, use the
+locked Python environment and run both test targets.
+
+```sh
+uv run --locked cargo llvm-cov --locked --test transforms --test astropy --text -- --include-ignored
+```
+
+To include the C adapter, use Clang and LLVM tools compatible with the LLVM
+version printed by `rustc -vV`. Set `LLVM_COV` and `LLVM_PROFDATA` if you
+need to select matching tools explicitly.
+
+```sh
+CC=clang CXX=clang++ uv run --locked cargo llvm-cov --locked --include-ffi \
+  --test transforms --test astropy -- --include-ignored
+```
+
+[C and C++ coverage setup](https://github.com/taiki-e/cargo-llvm-cov#get-coverage-of-cc-code-linked-to-rust-librarybinary)
+
 ## Report a problem or open a pull request
 
 Use a small public or synthetic FITS header with the input pixels or sky
