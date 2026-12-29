@@ -194,6 +194,9 @@ impl Wcs {
     /// card fails construction even if it belongs to a different solution.
     /// The selected solution must be a two-axis celestial projection without
     /// distortions or `-TAB` lookup tables, for a two-dimensional image.
+    /// The selected `WCSAXES` count must be 2 when present. Other solutions
+    /// can declare 1 to 32 axes. Distortion locator cards are rejected across
+    /// the whole header.
     /// Logical cards may omit `NAXIS` if WCSLIB can infer two axes from the WCS
     /// keywords. Accepts cards with no `END` or a valid `END` followed by spaces.
     ///
@@ -205,7 +208,7 @@ impl Wcs {
         if !matches!(key, ' ' | 'A'..='Z') {
             return Err(Error::InvalidWcsKey(key));
         }
-        let cards = validate_header(cards)?;
+        let cards = validate_header(cards, key)?;
         let count = cards.len() as c_int;
         // wcspih accepts a writable pointer. Keep the caller's cards immutable.
         let mut cards = cards.to_vec();
@@ -425,7 +428,7 @@ impl Drop for Wcs {
     }
 }
 
-fn validate_header(cards: &[[u8; 80]]) -> Result<&[[u8; 80]], Error> {
+fn validate_header(cards: &[[u8; 80]], selected_key: char) -> Result<&[[u8; 80]], Error> {
     if cards.is_empty() {
         return Err(Error::EmptyHeader);
     }
@@ -453,25 +456,26 @@ fn validate_header(cards: &[[u8; 80]]) -> Result<&[[u8; 80]], Error> {
         let value = card[8..]
             .strip_prefix("= ")
             .and_then(|field| field.split('/').next());
+        let wcsaxes_key = key
+            .strip_prefix("WCSAXES")
+            .and_then(|suffix| match suffix.as_bytes() {
+                [] => Some(' '),
+                [letter @ b'A'..=b'Z'] => Some(char::from(*letter)),
+                _ => None,
+            });
+        if key == "NAXIS" || wcsaxes_key == Some(selected_key) {
+            if value.and_then(|number| number.trim().parse::<u16>().ok()) != Some(2) {
+                return Err(Error::UnsupportedHeader("expected two image axes"));
+            }
+        } else if wcsaxes_key.is_some()
+            && !value
+                .and_then(|number| number.trim().parse::<u16>().ok())
+                .is_some_and(|axes| (1..=32).contains(&axes))
+        {
+            // wcspih allocates all representations before we can select one.
+            return Err(Error::UnsupportedHeader("unselected WCS axis count"));
+        }
         match key {
-            "NAXIS" | "WCSAXES" => {
-                if value.and_then(|number| number.trim().parse::<u16>().ok()) != Some(2) {
-                    return Err(Error::UnsupportedHeader("expected two image axes"));
-                }
-            }
-            _ if key
-                .strip_prefix("WCSAXES")
-                .is_some_and(|suffix| matches!(suffix.as_bytes(), [b'A'..=b'Z'])) =>
-            {
-                // The native parser also allocates the alternate structures.
-                // Bound their dimensions by WCSLIB's supported axis limit.
-                if !value
-                    .and_then(|number| number.trim().parse::<u16>().ok())
-                    .is_some_and(|axes| (1..=32).contains(&axes))
-                {
-                    return Err(Error::UnsupportedHeader("alternate WCS axis count"));
-                }
-            }
             "XTENSION" => {
                 if value
                     .and_then(|v| v.trim().strip_prefix('\''))

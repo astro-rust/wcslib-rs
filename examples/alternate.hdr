@@ -3,6 +3,7 @@ BITPIX  =                  -64
 NAXIS   =                    2
 NAXIS1  =                  256
 NAXIS2  =                  256
+WCSAXES =                    2
 CTYPE1  = 'RA---TAN'
 CTYPE2  = 'DEC--TAN'
 CRPIX1  =                128.5

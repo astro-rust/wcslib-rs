@@ -75,7 +75,9 @@ Both constructors select the primary solution. To select alternate `A`, use
 `Wcs::from_header_bytes_with_key(&bytes, 'A')`. Keys are a space for the
 primary and uppercase `A` through `Z` for alternates. A missing key returns
 an error. Each call parses the entire header and sets up the selected solution.
-If present, `NAXIS` must be 2. Logical cards without `NAXIS` can describe a
+If present, `NAXIS` and the selected solution's `WCSAXES` must be 2. Other
+solutions can declare 1 to 32 axes. Distortion locator cards anywhere in the
+header cause an error. Logical cards without `NAXIS` can describe a
 two-dimensional solution using their WCS keywords. [WCSLIB header parser](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcshdr.h#L397-L411)
 
 This example constructs a TAN header, transforms a batch and round-trips the

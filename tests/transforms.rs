@@ -329,16 +329,6 @@ fn selects_primary_wcs_even_when_an_alternate_is_present() {
             [83.0, 22.0],
         );
     }
-    for invalid in ["0", "33", "'two'"] {
-        let malformed = ALTERNATE.replace(
-            "WCSAXESA=                    2",
-            &format!("WCSAXESA= {invalid}"),
-        );
-        assert!(matches!(
-            header_error(&malformed),
-            Error::UnsupportedHeader(reason) if reason.contains("alternate")
-        ));
-    }
 }
 
 #[test]
@@ -393,15 +383,39 @@ fn sets_up_only_the_selected_wcs_and_still_parses_the_whole_header() {
         assert!(Wcs::from_fits_cards_with_key(&header, valid).is_ok());
     }
 
-    let extra_axis = ALTERNATE.replace("WCSAXESA=                    2", "WCSAXESA= 3");
-    assert!(Wcs::from_fits_cards(&cards(&extra_axis)).is_ok());
-    assert_eq!(
-        Wcs::from_fits_cards_with_key(&cards(&extra_axis), 'A').err(),
-        Some(Error::UnsupportedHeader("expected two image axes")),
-    );
-
     let bad_card = ALTERNATE.replace("CRPIX1A =                64.25", "CRPIX1A = 'bad'");
     assert_eq!(header_error(&bad_card), Error::RejectedWcsCards(1));
+}
+
+#[test]
+fn checks_axis_counts_for_each_wcs_and_the_image() {
+    for (keyword, rejected, selected, pixel, sky) in [
+        ("WCSAXES ", ' ', 'A', [64.25, 96.5], [210.0, -15.0]),
+        ("WCSAXESA", 'A', ' ', [128.5, 128.5], [83.0, 22.0]),
+    ] {
+        let original = format!("{keyword}=                    2");
+        let extra_axis = cards(&ALTERNATE.replace(&original, &format!("{keyword}= 3")));
+        assert_eq!(
+            Wcs::from_fits_cards_with_key(&extra_axis, rejected).err(),
+            Some(Error::UnsupportedHeader("expected two image axes")),
+        );
+        let mut wcs = Wcs::from_fits_cards_with_key(&extra_axis, selected).unwrap();
+        near(wcs.pixel_to_world(&[pixel], FITS).unwrap()[0].unwrap(), sky);
+
+        for invalid in ["0", "33", "'two'"] {
+            let header = cards(&ALTERNATE.replace(&original, &format!("{keyword}= {invalid}")));
+            assert_eq!(
+                Wcs::from_fits_cards_with_key(&header, selected).err(),
+                Some(Error::UnsupportedHeader("unselected WCS axis count")),
+            );
+        }
+    }
+
+    let cube = cards(&ALTERNATE.replace("NAXIS   =                    2", "NAXIS   = 3"));
+    assert_eq!(
+        Wcs::from_fits_cards_with_key(&cube, 'A').err(),
+        Some(Error::UnsupportedHeader("expected two image axes")),
+    );
 }
 
 #[test]
