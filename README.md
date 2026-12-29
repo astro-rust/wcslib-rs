@@ -136,11 +136,11 @@ unchanged while it is in use.
 
 ## Compare against Astropy
 
-With Python and Astropy installed, run the opt-in native test to compare both
-transform directions with Astropy's WCS test data.
+Run the opt-in native comparison with Astropy's WCS test data. The locked
+[uv](https://docs.astral.sh/uv/) environment for Python checks uses Python 3.15.
 
 ```sh
-cargo test --locked --test astropy -- --ignored --nocapture
+uv run --locked cargo test --locked --test astropy -- --ignored --nocapture
 ```
 
 See `tests/astropy/README.md` for the interpreter and fixture options.

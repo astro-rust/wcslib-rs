@@ -3,20 +3,27 @@
 import os
 from itertools import product
 from pathlib import Path
+
 import astropy
 import numpy as np
 from astropy import wcs
 from astropy.io.fits import Header
 from astropy.wcs.wcs import WCSLIB_VERSION
+from numpy.typing import NDArray
 
 
-def emit_batch(tag, points, expected, status):
+def emit_batch(
+    tag: str,
+    points: NDArray[np.float64],
+    expected: NDArray[np.float64],
+    status: NDArray[np.int32],
+) -> None:
     print(tag, len(points))
     for point, want, mask in zip(points, expected, status, strict=True):
         print(*point, *want, mask)
 
 
-def emit_case(path, is_map):
+def emit_case(path: Path, is_map: bool) -> None:
     raw = path.read_bytes().rstrip(b"\r\n")
     raw += b" " * (-len(raw) % 80)
     header = Header.fromstring(raw.decode("ascii"), sep="")
@@ -58,7 +65,7 @@ def emit_case(path, is_map):
         emit_batch(f"w{origin}", inputs, inverse["pixcrd"], inverse["stat"])
 
 
-def main():
+def main() -> None:
     checkout = os.environ.get("ASTROPY_FIXTURES_CHECKOUT")
     data = (
         Path(checkout) / "astropy" / "wcs" / "tests" / "data"

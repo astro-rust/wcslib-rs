@@ -1,6 +1,6 @@
 #![cfg(not(target_family = "wasm"))]
 
-use std::process::Command;
+use std::{env, process::Command};
 
 use wcslib_rust::{CoordinateError, Error, PixelOrigin, Wcs};
 
@@ -10,7 +10,13 @@ const PIXEL_TOLERANCE: f64 = 1e-6;
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn matches_astropy_wcs() {
-    let python = std::env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python3".into());
+    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| {
+        if cfg!(windows) || env::var_os("VIRTUAL_ENV").is_some() {
+            "python".into()
+        } else {
+            "python3".into()
+        }
+    });
     let reference = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/reference.py");
     let output = Command::new(python)
         .arg(reference)
