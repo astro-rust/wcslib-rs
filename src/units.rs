@@ -23,7 +23,7 @@
 //!
 //! # Unit strings
 //!
-//! A unit string is printable ASCII with at most 71 characters. It may stand
+//! A unit string is printable ASCII with at most 68 characters. It may stand
 //! in square brackets, as in a FITS keyword comment: in
 //! `[km/s] Radial velocity` only `km/s` is read. An empty string is a
 //! dimensionless unit with scale 1.
@@ -34,10 +34,11 @@
 //! the coulomb instead of the ampere. Counts, pixels, beams and other
 //! FITS units are dimensions of their own, see [`Dimension`].
 //!
-//! WCSLIB 8.10 assigns `V`, `F`, `H`, `T`, `G` and `Wb` dimensions that differ
-//! from their SI definitions. Conversions between multiples of the same unit,
-//! such as `mV` to `V`, are not affected. Conversions between these units and
-//! their expansion in other units, such as `V` to `J/C`, fail.
+//! An unmodified WCSLIB 8.10, for example a system library, assigns `V`, `F`,
+//! `H`, `T`, `G` and `Wb` dimensions that differ from their SI definitions.
+//! With such a library, conversions between multiples of the same unit, such as
+//! `mV` to `V`, are not affected, but conversions to an expansion in other
+//! units, such as `V` to `J/C`, fail.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt;
@@ -111,6 +112,17 @@ impl UnitConversion {
 #[doc(alias = "wcsunits")]
 pub fn conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
     let result = raw_conversion(have, want)?;
+    #[cfg(not(wcslib_fixes))]
+    let result = with_offset_in_target_base(result, have, want)?;
+    Ok(result)
+}
+
+#[cfg(not(wcslib_fixes))]
+fn with_offset_in_target_base(
+    result: UnitConversion,
+    have: &str,
+    want: &str,
+) -> Result<UnitConversion, Error> {
     // From ln() to log() the offset must be a base 10 logarithm. Invert the
     // conversion from log() to ln() to get it.
     if result.offset != 0.0
@@ -130,7 +142,7 @@ pub fn conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
 fn raw_conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
     let have = unit_field(have)?;
     let want = unit_field(want)?;
-    ffi::init();
+    ffi::init()?;
     let mut result = UnitConversion {
         scale: 0.0,
         offset: 0.0,
@@ -211,7 +223,7 @@ impl ParsedUnit {
 #[doc(alias = "wcsulex")]
 pub fn parse(unit: &str) -> Result<ParsedUnit, Error> {
     let unit = unit_field(unit)?;
-    ffi::init();
+    ffi::init()?;
     let mut function = 0;
     let mut scale = 0.0;
     let mut exponents = [0.0; Dimension::ALL.len()];
@@ -412,7 +424,8 @@ pub struct Translation {
 /// Wraps `wcsutrne`. It knows names such as `DEG`, `degrees`, `KELVIN`,
 /// `MHZ` or `SEC`, also in compound units, and keeps everything else. The
 /// result is not checked: pass it to [`parse`] or [`conversion`].
-/// `Ohm` becomes `ohm`, which WCSLIB accepts as well.
+/// The spellings `Ohm` and `ohm` are unified to one of them, depending on the
+/// WCSLIB version. WCSLIB accepts both.
 ///
 /// ```
 /// use wcslib_rust::units::{self, AmbiguousUnits};
@@ -435,7 +448,7 @@ pub struct Translation {
 #[doc(alias = "wcsutrn")]
 pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, Error> {
     let mut field = ffi::field_from_str::<FIELD>(unit)?;
-    ffi::init();
+    ffi::init()?;
     let mut error = ShimError::new();
     // SAFETY: the field has the 72 bytes the shim asks for and is
     // NUL-terminated. A translated name is never longer than the original.
@@ -470,8 +483,15 @@ pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, E
 
 /// Check a unit string for the parser and copy it into a C character array.
 fn unit_field(unit: &str) -> Result<[c_char; FIELD], Error> {
-    let field = ffi::field_from_str(unit)?;
-    // WCSLIB reads integer exponents as C int. Decimal places are not limited.
+    #[cfg(not(wcslib_fixes))]
+    check_integers(unit)?;
+    ffi::field_from_str(unit)
+}
+
+/// Refuse integers that do not fit the C int into which WCSLIB reads
+/// exponents. Decimal places are not limited.
+#[cfg(not(wcslib_fixes))]
+fn check_integers(unit: &str) -> Result<(), Error> {
     let mut digits = 0;
     let mut previous = b' ';
     for byte in unit.bytes().take_while(|&byte| byte != b']') {
@@ -486,7 +506,7 @@ fn unit_field(unit: &str) -> Result<[c_char; FIELD], Error> {
         }
         previous = byte;
     }
-    Ok(field)
+    Ok(())
 }
 
 fn library_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {

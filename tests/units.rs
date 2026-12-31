@@ -229,7 +229,29 @@ fn invalid_units() {
         assert_eq!(error.kind, ErrorKind::InvalidUnit);
         assert_eq!((error.status, error.message.as_str()), (status, message));
     }
-    for unit in ["µm", "m\n", "m^12345678901", &"m ".repeat(36)] {
+    #[cfg(not(wcslib_fixes))]
+    assert!(matches!(
+        units::parse("m^12345678901"),
+        Err(Error::InvalidArgument(_))
+    ));
+    for unit in ["µm", "m\n", &"m ".repeat(36)] {
         assert!(matches!(units::parse(unit), Err(Error::InvalidArgument(_))));
+    }
+}
+
+/// Definitions of the derived units in the FITS standard 4.0, tables 3 and 4.
+#[cfg(wcslib_fixes)]
+#[test]
+fn electromagnetic_units() {
+    for (unit, definition, scale) in [
+        ("V", "J/C", 1.0),
+        ("F", "C/V", 1.0),
+        ("Wb", "V.s", 1.0),
+        ("T", "kg/s^2/A", 1.0),
+        ("G", "T", 1e-4),
+        ("H", "Wb/A", 1.0),
+        ("Ohm", "V/A", 1.0),
+    ] {
+        near(units::conversion(unit, definition).unwrap().scale, scale);
     }
 }
