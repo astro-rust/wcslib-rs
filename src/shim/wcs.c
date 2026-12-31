@@ -1,4 +1,4 @@
-// struct wcsprm: life cycle, header parsing, setup, transforms and the
+// struct wcsprm: life cycle, setup, transforms and the
 // keywords needed to build a WCS.
 //
 // Functions that can fail return a WCSLIB status, or WCSR_NO_MEMORY if the
@@ -145,60 +145,6 @@ int wcsr_set(struct wcsprm *wcs, struct wcsr_error *error)
 void wcsr_unset(struct wcsprm *wcs)
 {
     wcs->flag = 0;
-}
-
-// Header parsing -------------------------------------------------------------
-
-struct wcsr_list {
-    struct wcsprm *all;
-    int count;
-};
-
-void wcsr_list_free(struct wcsr_list *list)
-{
-    if (list->all != NULL) {
-        wcsvfree(&list->count, &list->all);
-    }
-    free(list);
-}
-
-// Parse count cards, which must have passed guard_cards in src/header.rs.
-// WCSLIB can edit the cards. Release the list with wcsr_list_free().
-int wcsr_parse(char *header, int count, int relax, int ctrl, int *rejected,
-               struct wcsr_list **output)
-{
-    struct wcsr_list *list = calloc(1, sizeof(*list));
-    if (list == NULL) {
-        return WCSR_NO_MEMORY;
-    }
-    int status = wcspih(header, count, relax, ctrl, rejected, &list->count, &list->all);
-    if (status) {
-        wcsr_list_free(list);
-        return status;
-    }
-    *output = list;
-    return 0;
-}
-
-int wcsr_list_count(const struct wcsr_list *list)
-{
-    return list->count;
-}
-
-// Element of the list, still owned by the list.
-struct wcsprm *wcsr_list_get(struct wcsr_list *list, int index)
-{
-    return list->all + index;
-}
-
-int wcsr_relax_strict(void)
-{
-    return WCSHDR_strict;
-}
-
-int wcsr_relax_accepts_projp(int relax)
-{
-    return (relax & WCSHDR_PROJPn) != 0;
 }
 
 // Transforms -----------------------------------------------------------------

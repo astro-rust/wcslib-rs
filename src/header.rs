@@ -1,10 +1,11 @@
-//! Reading a WCS from FITS header cards. Wraps `wcspih` of `wcshdr.h`.
+//! The calls of WCSLIB's header parsers. Wraps `wcspih` and `wcsbth` of `wcshdr.h`.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
 
 use crate::error::Error;
 use crate::ffi::{self, ShimError};
+use crate::header_parse::{Alternate, ParseFlags};
 use crate::params::WcsParams;
 use crate::wcs::Wcs;
 
@@ -12,7 +13,7 @@ use crate::wcs::Wcs;
 const CARD: usize = 80;
 
 macro_rules! header_constructors {
-    ($select:path) => {
+    ($read:path) => {
         /// Read the primary WCS from contiguous 80-byte FITS header cards.
         ///
         /// Supply the header alone, without a trailing NUL. Space padding
@@ -21,54 +22,33 @@ macro_rules! header_constructors {
         /// # Errors
         ///
         /// Returns [`Error::TruncatedCard`] for an incomplete final card, or
-        /// an error of [`Self::from_fits_cards_with_key`].
+        /// an error of [`Self::from_fits_cards`].
         #[doc(alias = "wcspih")]
         pub fn from_header_bytes(bytes: &[u8]) -> Result<Self, Error> {
-            Self::from_header_bytes_with_key(bytes, ' ')
+            Self::from_fits_cards($crate::header::split_cards(bytes)?)
         }
 
-        /// Read one WCS from contiguous 80-byte FITS header cards.
-        ///
-        /// See [`Self::from_header_bytes`] for the bytes and
-        /// [`Self::from_fits_cards_with_key`] for the key.
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error::TruncatedCard`] for an incomplete final card, or
-        /// an error of [`Self::from_fits_cards_with_key`].
-        #[doc(alias = "wcspih")]
-        pub fn from_header_bytes_with_key(bytes: &[u8], key: char) -> Result<Self, Error> {
-            Self::from_fits_cards_with_key($crate::header::split_cards(bytes)?, key)
-        }
-
-        /// Read the primary WCS from FITS header cards.
-        ///
-        /// # Errors
-        ///
-        /// See [`Self::from_fits_cards_with_key`].
-        #[doc(alias = "wcspih")]
-        pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
-            Self::from_fits_cards_with_key(cards, ' ')
-        }
-
-        /// Read one WCS from FITS header cards.
+        /// Read the primary WCS from FITS header cards. Wraps `wcspih`.
         ///
         /// Cards are printable ASCII, padded with spaces. An `END` card is
-        /// optional. The key is `' '` for the primary WCS or `'A'` to `'Z'`
-        /// for an alternate one, whose keywords have this letter as suffix.
+        /// optional.
         ///
-        /// WCSLIB reads all representations in the header strictly by the
-        /// FITS standard. A card that it rejects is an error even if it
-        /// belongs to another representation.
+        /// WCSLIB reads all representations in the header by the FITS
+        /// standard, including deprecated keywords such as `CROTAn` and
+        /// `EPOCH`. A WCS card that is not standard or invalid is an error,
+        /// even if it belongs to another representation. Use
+        /// [`WcsHeader`](crate::header_parse::WcsHeader) for alternate
+        /// representations, for stricter or more relaxed rules, and to see
+        /// which cards are rejected.
         ///
         /// # Errors
         ///
-        /// Returns an error for an invalid key, malformed or rejected cards, a
-        /// WCS that is not in the header, features that this crate does not
-        /// support, or a failure in WCSLIB.
+        /// Returns an error for malformed or rejected cards, a header
+        /// without a primary WCS, features that this crate does not support,
+        /// or a failure in WCSLIB.
         #[doc(alias = "wcspih")]
-        pub fn from_fits_cards_with_key(cards: &[[u8; 80]], key: char) -> Result<Self, Error> {
-            $select(cards, key)
+        pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
+            $read(cards)
         }
     };
 }
@@ -82,27 +62,23 @@ impl Wcs {
     header_constructors!(read_wcs);
 }
 
-fn read_params(cards: &[[u8; CARD]], key: char) -> Result<WcsParams, Error> {
-    check_key(key)?;
-    // SAFETY: the shim returns a constant.
-    let strict = unsafe { native::wcsr_relax_strict() };
-    let parsed = parse(cards, strict, 0)?;
+fn read_params(cards: &[[u8; CARD]]) -> Result<WcsParams, Error> {
+    let parsed = parse(cards, ParseFlags::REJECT.native(), 0)?;
     if parsed.rejected != 0 {
         return Err(Error::RejectedWcsCards(parsed.rejected));
     }
-    parsed.select(key)
+    let primary = (0..parsed.len())
+        .find(|&index| parsed.alternate(index) == Alternate::PRIMARY)
+        .ok_or(Error::NoPrimaryWcs)?;
+    parsed.params(primary)
 }
 
-fn read_wcs(cards: &[[u8; CARD]], key: char) -> Result<Wcs, Error> {
-    read_params(cards, key)?.set()
+fn read_wcs(cards: &[[u8; CARD]]) -> Result<Wcs, Error> {
+    read_params(cards)?.set()
 }
 
 pub(crate) fn check_key(key: char) -> Result<(), Error> {
-    if matches!(key, ' ' | 'A'..='Z') {
-        Ok(())
-    } else {
-        Err(Error::InvalidWcsKey(key))
-    }
+    Alternate::try_from(key).map(|_| ())
 }
 
 pub(crate) fn split_cards(bytes: &[u8]) -> Result<&[[u8; CARD]], Error> {
@@ -117,19 +93,29 @@ pub(crate) fn split_cards(bytes: &[u8]) -> Result<&[[u8; CARD]], Error> {
 /// All representations that WCSLIB found in a header.
 pub(crate) struct ParsedHeader {
     list: NonNull<c_void>,
+    count: usize,
     /// Number of WCS cards that WCSLIB rejected.
     pub(crate) rejected: u32,
     /// What WCSLIB reported, for a nonzero `ctrl`.
-    #[allow(dead_code, reason = "for parsing with diagnostics")]
     pub(crate) messages: String,
+    /// The cards that are left if WCSLIB removes the WCS cards, for a
+    /// negative `ctrl`.
+    pub(crate) remaining: Vec<[u8; CARD]>,
 }
+
+// SAFETY: the value owns its list, which has no tie to a thread.
+unsafe impl Send for ParsedHeader {}
 
 impl ParsedHeader {
     /// Number of representations.
     pub(crate) fn len(&self) -> usize {
-        // SAFETY: self owns the list.
-        let count = unsafe { native::wcsr_list_count(self.list.as_ptr()) };
-        usize::try_from(count).unwrap_or(0)
+        self.count
+    }
+
+    fn as_ptr(&self, index: usize) -> *const c_void {
+        assert!(index < self.count, "index of a parsed WCS");
+        // SAFETY: self owns the list and index is below its length.
+        unsafe { native::wcsr_list_get(self.list.as_ptr(), index as c_int) }
     }
 
     /// The `struct wcsprm` of one representation, owned by this list.
@@ -137,30 +123,54 @@ impl ParsedHeader {
     /// Lookup tables have to be filled here, because WCSLIB does not copy the
     /// table descriptors.
     pub(crate) fn as_mut_ptr(&mut self, index: usize) -> *mut c_void {
-        assert!(index < self.len(), "index of a parsed WCS");
-        // SAFETY: self owns the list and index is below its length.
-        unsafe { native::wcsr_list_get(self.list.as_ptr(), index as c_int) }
+        self.as_ptr(index).cast_mut()
     }
 
     /// Copy one representation out of the list.
-    pub(crate) fn params(&mut self, index: usize) -> Result<WcsParams, Error> {
+    pub(crate) fn params(&self, index: usize) -> Result<WcsParams, Error> {
         // SAFETY: the element is initialized and lives in the list.
-        unsafe { WcsParams::copy_from_ptr(self.as_mut_ptr(index)) }
+        unsafe { WcsParams::copy_from_ptr(self.as_ptr(index)) }
     }
 
-    /// Copy the representation with this key out of the list.
-    fn select(mut self, key: char) -> Result<WcsParams, Error> {
-        for index in 0..self.len() {
-            // SAFETY: the element is initialized and lives in the list.
-            let alternate = unsafe { native::wcsr_get_alt(self.as_mut_ptr(index)) };
-            if alternate == key as c_int {
-                return self.params(index);
-            }
-        }
-        Err(match key {
-            ' ' => Error::NoPrimaryWcs,
-            _ => Error::NoAlternateWcs(key),
-        })
+    pub(crate) fn alternate(&self, index: usize) -> Alternate {
+        // SAFETY: the element is initialized and lives in the list.
+        let key = unsafe { native::wcsr_get_alt(self.as_ptr(index)) };
+        u8::try_from(key)
+            .ok()
+            .and_then(|key| Alternate::try_from(char::from(key)).ok())
+            .unwrap_or_default()
+    }
+
+    /// Column number of an image array in a table, otherwise 0.
+    pub(crate) fn array_column(&self, index: usize) -> usize {
+        // SAFETY: the element is initialized and lives in the list.
+        let column = unsafe { native::wcsr_header_colnum(self.as_ptr(index)) };
+        usize::try_from(column).unwrap_or(0)
+    }
+
+    /// Column numbers of the axes of a pixel list, otherwise empty.
+    pub(crate) fn pixel_list_columns(&self, index: usize) -> Vec<usize> {
+        let wcs = self.as_ptr(index);
+        // SAFETY: the element is initialized and lives in the list.
+        let naxis = unsafe { native::wcsr_get_naxis(wcs) };
+        (0..naxis)
+            // SAFETY: as above, and the axis is below naxis.
+            .map(|axis| unsafe { native::wcsr_header_colax(wcs, axis) })
+            .filter_map(|column| usize::try_from(column).ok().filter(|&column| column > 0))
+            .collect()
+    }
+
+    /// Whether the only representation is the linear one that `wcspih` makes
+    /// up for a header with `NAXIS` and without WCS cards.
+    ///
+    /// WCSLIB marks it with a name. A header can have this name only through
+    /// a `WCSNAME` card, but then the representation is not made up.
+    fn is_made_up(&self, cards: &[[u8; CARD]]) -> bool {
+        self.count == 1
+            && !cards.iter().any(|card| keyword(card) == "WCSNAME")
+            && self
+                .params(0)
+                .is_ok_and(|params| params.wcsname() == "DEFAULTS")
     }
 }
 
@@ -181,20 +191,67 @@ pub(crate) fn parse(
 ) -> Result<ParsedHeader, Error> {
     ffi::init()?;
     let cards = check_cards(cards)?;
+    let mut parsed = run("wcspih", cards, relax, ctrl, |header, count, rejected, list| {
+        // SAFETY: count describes the writable cards, which have room for a
+        // terminator. The outputs refer to local values of the caller.
+        unsafe { native::wcsr_parse(header, count, relax, ctrl, rejected, list) }
+    })?;
+    if parsed.is_made_up(cards) {
+        parsed.count = 0;
+    }
+    Ok(parsed)
+}
+
+/// Parse the header of a binary table with WCSLIB.
+///
+/// `relax`, `ctrl`, `types` and `columns` are the arguments of `wcsbth`,
+/// where `columns` starts with the count.
+pub(crate) fn parse_table(
+    cards: &[[u8; CARD]],
+    relax: c_int,
+    ctrl: c_int,
+    types: c_int,
+    mut columns: Option<Vec<c_int>>,
+) -> Result<ParsedHeader, Error> {
+    ffi::init()?;
+    if cfg!(not(wcslib_fixes)) {
+        return Err(Error::UnsupportedHeader("binary table headers"));
+    }
+    let cards = check_cards(cards)?;
+    let columns = columns.as_mut().map_or(ptr::null_mut(), |columns| {
+        debug_assert_eq!(columns[0].unsigned_abs() as usize + 1, columns.len());
+        columns.as_mut_ptr()
+    });
+    run("wcsbth", cards, relax, ctrl, |header, count, rejected, list| {
+        // SAFETY: as in parse, and columns is null or starts with its length.
+        unsafe {
+            native::wcsr_parse_table(header, count, relax, ctrl, types, columns, rejected, list)
+        }
+    })
+}
+
+/// Guard the cards, call a parser with its header, card count and outputs, and
+/// take over the results.
+fn run(
+    function: &'static str,
+    cards: &[[u8; CARD]],
+    relax: c_int,
+    ctrl: c_int,
+    parser: impl Fn(*mut c_char, c_int, &mut c_int, &mut *mut c_void) -> c_int,
+) -> Result<ParsedHeader, Error> {
     guard_cards(cards, relax)?;
     let count = cards.len() as c_int;
-    // wcspih can edit the header. Keep the caller's cards unchanged.
-    let mut cards = cards.to_vec();
+    // The parsers can edit the header and append a NUL. Keep the caller's
+    // cards unchanged.
+    let mut header = Vec::with_capacity(cards.len() + 1);
+    header.extend_from_slice(cards);
+    header.push([0; CARD]);
     let mut rejected = 0;
     let mut list = ptr::null_mut();
-    // SAFETY: count fits in c_int and describes the writable cards. The
-    // outputs refer to local values.
-    let mut call = || unsafe {
-        native::wcsr_parse(
-            cards.as_mut_ptr().cast::<c_char>(),
+    let mut call = || {
+        parser(
+            header.as_mut_ptr().cast::<c_char>(),
             count,
-            relax,
-            ctrl,
             &mut rejected,
             &mut list,
         )
@@ -205,14 +262,26 @@ pub(crate) fn parse(
         ffi::capture(call)?
     };
     match status {
-        0 => Ok(ParsedHeader {
-            list: NonNull::new(list).ok_or(Error::Allocation)?,
-            rejected: rejected.unsigned_abs(),
-            messages,
-        }),
-        native::NO_MEMORY => Err(Error::Allocation),
-        _ => Err(ffi::wcshdr_error("wcspih", status, ShimError::new())),
+        0 => (),
+        native::NO_MEMORY => return Err(Error::Allocation),
+        _ => return Err(ffi::wcshdr_error(function, status, ShimError::new())),
     }
+    let list = NonNull::new(list).ok_or(Error::Allocation)?;
+    // SAFETY: the list was just returned by the shim.
+    let count = unsafe { native::wcsr_list_count(list.as_ptr()) };
+    if ctrl < 0 {
+        let end = header.iter().position(|card| card[0] == 0);
+        header.truncate(end.unwrap_or(header.len()));
+    } else {
+        header.clear();
+    }
+    Ok(ParsedHeader {
+        list,
+        count: usize::try_from(count).unwrap_or(0),
+        rejected: rejected.unsigned_abs(),
+        messages,
+        remaining: header,
+    })
 }
 
 /// Check the FITS card format and return the cards up to and including `END`.
@@ -395,7 +464,6 @@ mod native {
 
     unsafe extern "C" {
         pub fn wcsr_max_axes() -> c_int;
-        pub fn wcsr_relax_strict() -> c_int;
         pub fn wcsr_relax_accepts_projp(relax: c_int) -> c_int;
         pub fn wcsr_parse(
             header: *mut c_char,
@@ -405,6 +473,19 @@ mod native {
             rejected: *mut c_int,
             output: *mut *mut c_void,
         ) -> c_int;
+        pub fn wcsr_parse_table(
+            header: *mut c_char,
+            count: c_int,
+            relax: c_int,
+            ctrl: c_int,
+            types: c_int,
+            columns: *mut c_int,
+            rejected: *mut c_int,
+            output: *mut *mut c_void,
+        ) -> c_int;
+        pub fn wcsr_header_colnum(wcs: *const c_void) -> c_int;
+        pub fn wcsr_header_colax(wcs: *const c_void, axis: c_int) -> c_int;
+        pub fn wcsr_get_naxis(wcs: *const c_void) -> c_int;
         pub fn wcsr_get_alt(wcs: *const c_void) -> c_int;
         pub fn wcsr_list_count(list: *const c_void) -> c_int;
         pub fn wcsr_list_get(list: *mut c_void, index: c_int) -> *mut c_void;

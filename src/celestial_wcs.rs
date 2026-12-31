@@ -21,9 +21,11 @@ pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 /// `[longitude, latitude]` in degrees, whatever the order of the FITS axes,
 /// and every row has its own `Result`.
 ///
-/// The header constructors also refuse headers of tables and cubes, and
-/// headers with any card of a distortion convention. Create one from a
-/// [`Wcs`] with [`TryFrom`] to check only the WCS itself.
+/// The header constructors read the primary representation. They also refuse
+/// headers of tables and cubes, and headers with any card of a distortion
+/// convention. Create one from a [`Wcs`] with [`TryFrom`] to check only the
+/// WCS itself, for example for an alternate representation of a
+/// [`WcsHeader`](crate::header_parse::WcsHeader).
 #[derive(Debug, Clone)]
 pub struct CelestialWcs {
     wcs: Wcs,
@@ -225,10 +227,9 @@ impl TryFrom<Wcs> for CelestialWcs {
     }
 }
 
-fn read(cards: &[[u8; 80]], key: char) -> Result<CelestialWcs, Error> {
-    header::check_key(key)?;
-    check_header(header::check_cards(cards)?, key)?;
-    let params = WcsParams::from_fits_cards_with_key(cards, key)?;
+fn read(cards: &[[u8; 80]]) -> Result<CelestialWcs, Error> {
+    check_header(header::check_cards(cards)?)?;
+    let params = WcsParams::from_fits_cards(cards)?;
     check_features(&params)?;
     params.set()?.try_into()
 }
@@ -260,7 +261,7 @@ fn check_features(params: &WcsParams) -> Result<(), Error> {
 }
 
 /// Refuse headers that do not describe an undistorted two-dimensional image.
-fn check_header(cards: &[[u8; 80]], selected_key: char) -> Result<(), Error> {
+fn check_header(cards: &[[u8; 80]]) -> Result<(), Error> {
     for card in cards {
         let key = keyword(card);
         let axes = || plain_value(card).and_then(|number| number.parse::<u16>().ok());
@@ -271,7 +272,7 @@ fn check_header(cards: &[[u8; 80]], selected_key: char) -> Result<(), Error> {
                 [letter @ b'A'..=b'Z'] => Some(char::from(*letter)),
                 _ => None,
             });
-        if key == "NAXIS" || wcsaxes_key == Some(selected_key) {
+        if key == "NAXIS" || wcsaxes_key == Some(' ') {
             if axes() != Some(2) {
                 return Err(Error::UnsupportedHeader("expected two image axes"));
             }

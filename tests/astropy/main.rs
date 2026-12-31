@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, env, process::Command};
 
+use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::{CelestialWcs, CoordinateError, Error, PixelOrigin};
 
 const SKY_TOLERANCE_DEG: f64 = 1e-8;
@@ -59,7 +60,7 @@ fn matches_astropy_wcs() {
             .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
-        let wcs = CelestialWcs::from_header_bytes_with_key(&raw, key)
+        let wcs = alternate(&raw, key)
             .unwrap_or_else(|error| panic!("{name} WCS key {key:?}: {error}"));
         assert_eq!(wcs.ctype(), [longitude, latitude], "{name}");
         assert_eq!(wcs.radesys().unwrap_or("-"), radesys, "{name}");
@@ -192,7 +193,7 @@ fn matches_astropy_wcs() {
             let mut corrupted = raw;
             corrupted[(end + 1) * 80..(end + 1) * 80 + 7].copy_from_slice(b"COMMENT");
             assert_eq!(
-                CelestialWcs::from_header_bytes_with_key(&corrupted, key).err(),
+                alternate(&corrupted, key).err(),
                 Some(Error::InvalidCard(end + 1)),
                 "{name}: nonblank padding card"
             );
@@ -214,6 +215,12 @@ fn matches_astropy_wcs() {
         "Input coverage: {cases} headers, {} distinct projections, {compared_rows} compared rows",
         projections.len()
     );
+}
+
+fn alternate(header: &[u8], key: char) -> Result<CelestialWcs, Error> {
+    WcsHeader::parse_bytes(header, &ParseOptions::default())?
+        .wcs(key)?
+        .try_into()
 }
 
 fn max_axis_error(a: [f64; 2], b: [f64; 2]) -> f64 {
