@@ -33,6 +33,13 @@ fn invalid_elements_and_reference_values() {
     assert_eq!(x.values[4], 0.0);
     assert!(x.values[1..4].iter().all(|value| value.is_nan()));
 
+    // An invalid element far into a long batch
+    let mut long = vec![1.0; 3000];
+    long[2500] = -1.0;
+    let x = world_to_intermediate(1.0, &long).unwrap();
+    assert_eq!((x.status.iter().sum::<u32>(), x.status[2500]), (1, 1));
+    assert!(x.values[2500].is_nan());
+
     let world = intermediate_to_world(1.0, &[f64::NEG_INFINITY, 0.0]).unwrap();
     assert_eq!(world.status, [1, 0]);
 
