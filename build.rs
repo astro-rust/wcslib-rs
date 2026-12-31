@@ -1,6 +1,8 @@
 fn main() {
     println!("cargo::rerun-if-changed=src/shim");
     println!("cargo::rerun-if-env-changed=DOCS_RS");
+    // Set for a WCSLIB that validates header parameters itself.
+    println!("cargo::rustc-check-cfg=cfg(wcslib_fixes)");
     // Rustdoc can render the API without linking its C implementation.
     if std::env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;
