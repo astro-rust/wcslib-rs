@@ -1,0 +1,43 @@
+//! Logarithmic axes, with the closure test of WCSLIB's `tlog.c`.
+
+use wcslib_rust::logarithmic::{intermediate_to_world, world_to_intermediate};
+use wcslib_rust::{Error, ErrorKind};
+
+#[test]
+fn closure_of_a_logarithmic_axis() {
+    let (crval, count, tolerance) = (3.3, 10_000, 2.0e-13);
+    let step = 40.0 / f64::from(count) / 2.0;
+    let x: Vec<f64> = (0..count)
+        .map(|j| f64::from(2 * j - count) * step)
+        .collect();
+
+    let world = intermediate_to_world(crval, &x).unwrap();
+    assert!(world.all_valid());
+    for (&x, &world) in x.iter().zip(&world.values) {
+        let expected = crval * (x / crval).exp();
+        assert!((world / expected - 1.0).abs() < 1e-14);
+    }
+
+    let closure = world_to_intermediate(crval, &world.values).unwrap();
+    assert!(closure.all_valid());
+    for (&x, &closure) in x.iter().zip(&closure.values) {
+        let scale = if x == 0.0 { 1.0 } else { x };
+        assert!(((closure - x) / scale).abs() <= tolerance, "{x} {closure}");
+    }
+}
+
+#[test]
+fn invalid_elements_and_reference_values() {
+    let x = world_to_intermediate(1.0, &[1.0, -1.0, 0.0, f64::NAN, 1.0]).unwrap();
+    assert_eq!(x.status, [0, 1, 1, 1, 0]);
+    assert_eq!(x.values[4], 0.0);
+    assert!(x.values[1..4].iter().all(|value| value.is_nan()));
+
+    let Err(Error::Library(error)) = intermediate_to_world(0.0, &[1.0]) else {
+        panic!("a reference value of zero is invalid");
+    };
+    assert_eq!(error.function, "logx2s");
+    assert_eq!(error.kind, ErrorKind::InvalidParameter);
+    assert_eq!(error.status, 2);
+    assert_eq!(error.message, "Invalid log-coordinate reference value");
+}
