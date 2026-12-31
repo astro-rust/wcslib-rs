@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, env, process::Command};
 
-use wcslib_rust::{CoordinateError, Error, PixelOrigin, Wcs};
+use wcslib_rust::{CelestialWcs, CoordinateError, Error, PixelOrigin};
 
 const SKY_TOLERANCE_DEG: f64 = 1e-8;
 const PIXEL_TOLERANCE: f64 = 1e-6;
@@ -59,7 +59,7 @@ fn matches_astropy_wcs() {
             .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
-        let mut wcs = Wcs::from_header_bytes_with_key(&raw, key)
+        let mut wcs = CelestialWcs::from_header_bytes_with_key(&raw, key)
             .unwrap_or_else(|error| panic!("{name} WCS key {key:?}: {error}"));
         assert_eq!(wcs.ctype(), [longitude, latitude], "{name}");
         assert_eq!(wcs.radesys().unwrap_or("-"), radesys, "{name}");
@@ -192,7 +192,7 @@ fn matches_astropy_wcs() {
             let mut corrupted = raw;
             corrupted[(end + 1) * 80..(end + 1) * 80 + 7].copy_from_slice(b"COMMENT");
             assert_eq!(
-                Wcs::from_header_bytes_with_key(&corrupted, key).err(),
+                CelestialWcs::from_header_bytes_with_key(&corrupted, key).err(),
                 Some(Error::InvalidCard(end + 1)),
                 "{name}: nonblank padding card"
             );

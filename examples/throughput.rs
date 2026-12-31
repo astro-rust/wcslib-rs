@@ -2,7 +2,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use wcslib_rust::{PixelOrigin, Wcs};
+use wcslib_rust::{CelestialWcs, PixelOrigin};
 
 fn measure(repeats: usize, mut run: impl FnMut()) -> Duration {
     let start = Instant::now();
@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     let parse_repeats = (target_rows / 250).max(1);
     let parse = measure(parse_repeats, || {
-        black_box(Wcs::from_fits_cards(black_box(&header)).unwrap());
+        black_box(CelestialWcs::from_fits_cards(black_box(&header)).unwrap());
     });
     println!(
         "parse_ns_per_header={:.1}",
@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "size repetitions forward_ns_per_row inverse_ns_per_row check_lon check_lat check_x check_y"
     );
-    let mut wcs = Wcs::from_fits_cards(&header)?;
+    let mut wcs = CelestialWcs::from_fits_cards(&header)?;
     let origin = PixelOrigin::FitsOneBased;
     for size in [1, 16, 17, 32, 64, 128, 129, 1024, 1025, 100_000] {
         let repeats = (target_rows / size).max(1);

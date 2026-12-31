@@ -8,7 +8,7 @@ for a few pixels and shows a recoverable row error.
 
 ## Scope
 
-`Wcs` reads a primary or explicitly selected alternate coordinate solution
+`CelestialWcs` reads a primary or explicitly selected alternate coordinate solution
 from a strictly parsed two-dimensional celestial FITS image header. It uses
 WCSLIB projections such as TAN, SIN, CAR and AIT. It transforms batches between
 pixels in FITS axis order and longitude/latitude in degrees in the header's frame.
@@ -64,15 +64,15 @@ Running examples and doctests builds or links WCSLIB normally.
 
 ## Transform pixels
 
-Give `Wcs::from_fits_cards` the space-padded, 80-byte ASCII cards of a FITS image
-header. For contiguous header bytes, use `Wcs::from_header_bytes`. It accepts
+Give `CelestialWcs::from_fits_cards` the space-padded, 80-byte ASCII cards of a FITS image
+header. For contiguous header bytes, use `CelestialWcs::from_header_bytes`. It accepts
 complete cards, including standard space padding after END. CFITSIO's
 `fits_hdr2str` can supply the logical cards. Pass only the header bytes and omit
 the trailing C string terminator.
 
 Both constructors select the primary solution. To select alternate `A`, use
-`Wcs::from_fits_cards_with_key(&cards, 'A')` or
-`Wcs::from_header_bytes_with_key(&bytes, 'A')`. Keys are a space for the
+`CelestialWcs::from_fits_cards_with_key(&cards, 'A')` or
+`CelestialWcs::from_header_bytes_with_key(&bytes, 'A')`. Keys are a space for the
 primary and uppercase `A` through `Z` for alternates. A missing key returns
 an error. Each call parses the entire header and sets up the selected solution.
 If present, `NAXIS` and the selected solution's `WCSAXES` must be 2. Other
@@ -84,7 +84,7 @@ This example constructs a TAN header, transforms a batch and round-trips the
 two valid rows.
 
 ```rust
-use wcslib_rust::{CoordinateError, PixelOrigin, Wcs};
+use wcslib_rust::{CoordinateError, PixelOrigin, CelestialWcs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cards = [
@@ -110,7 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         card
     });
 
-    let mut wcs = Wcs::from_fits_cards(&cards)?;
+    let mut wcs = CelestialWcs::from_fits_cards(&cards)?;
     let origin = PixelOrigin::ZeroBased;
     let pixels = [[0.0, 0.0], [0.0, 10.0], [f64::NAN, 0.0]];
     let world = wcs.pixel_to_world(&pixels, origin)?;

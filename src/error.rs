@@ -27,8 +27,15 @@ pub enum Error {
     NoAlternateWcs(char),
     /// The header uses an unsupported feature, with a description of the feature.
     UnsupportedHeader(&'static str),
-    /// WCSLIB returned unterminated CTYPE or RADESYS metadata.
-    InvalidMetadata,
+    /// The loaded WCSLIB is older than 8.10.
+    UnsupportedLibraryVersion {
+        /// Major version number.
+        major: i32,
+        /// Minor version number.
+        minor: i32,
+        /// Patch number.
+        patch: i32,
+    },
     /// Allocation of the native WCS handle failed.
     Allocation,
     /// An argument cannot be passed to WCSLIB, with the reason.
@@ -53,7 +60,14 @@ impl fmt::Display for Error {
             }
             Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key {key:?}"),
             Self::UnsupportedHeader(reason) => write!(f, "unsupported FITS WCS: {reason}"),
-            Self::InvalidMetadata => f.write_str("WCSLIB returned unterminated header metadata"),
+            Self::UnsupportedLibraryVersion {
+                major,
+                minor,
+                patch,
+            } => write!(
+                f,
+                "WCSLIB {major}.{minor}.{patch} is loaded, 8.10 or later is required"
+            ),
             Self::Allocation => f.write_str("could not allocate WCS handle"),
             Self::InvalidArgument(reason) => write!(f, "invalid argument: {reason}"),
             Self::Library(error) => error.fmt(f),
@@ -153,36 +167,42 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    /// Map a `WCSERR_*` status of `wcs.h`.
-    pub(crate) fn from_wcs_status(status: i32) -> Self {
-        match status {
-            1 => Self::NullPointer,
-            2 => Self::Memory,
+    /// Convert an `enum wcsr_kind` of the C shim.
+    ///
+    /// The shim maps the status names of each WCSLIB header, because their
+    /// numbers can change between releases.
+    pub(crate) fn from_shim(kind: i32) -> Self {
+        match kind {
+            1 => Self::Memory,
+            2 => Self::InvalidParameter,
             3 => Self::SingularMatrix,
             4 => Self::InconsistentAxisTypes,
-            5 => Self::InvalidParameter,
-            6 => Self::InvalidTransformation,
-            7 => Self::IllConditionedTransformation,
-            8 => Self::InvalidPixel,
-            9 | 10 => Self::InvalidWorld,
-            11 => Self::NoSolution,
-            12 => Self::InvalidSubimage,
-            13 => Self::NonSeparableSubimage,
-            14 => Self::Unset,
+            5 => Self::InvalidTransformation,
+            6 => Self::IllConditionedTransformation,
+            7 => Self::InvalidPixel,
+            8 => Self::InvalidWorld,
+            9 => Self::NoSolution,
+            10 => Self::InvalidSubimage,
+            11 => Self::NonSeparableSubimage,
+            12 => Self::Unset,
+            13 => Self::InvalidUnit,
+            14 => Self::InvalidSpectral,
+            15 => Self::InvalidTable,
+            16 => Self::Distortion,
+            17 => Self::Parser,
+            18 => Self::NullPointer,
             _ => Self::Other,
         }
     }
 
-    /// Map a `WCSHDRERR_*` status of `wcshdr.h`.
+    /// Kind of a `WCSERR_*` status of `wcs.h`.
+    pub(crate) fn from_wcs_status(status: i32) -> Self {
+        Self::from_shim(crate::ffi::wcs_kind(status))
+    }
+
+    /// Kind of a `WCSHDRERR_*` status of `wcshdr.h`.
     pub(crate) fn from_wcshdr_status(status: i32) -> Self {
-        match status {
-            1 => Self::NullPointer,
-            2 => Self::Memory,
-            3 => Self::InvalidParameter,
-            4 => Self::Parser,
-            5 => Self::InvalidTable,
-            _ => Self::Other,
-        }
+        Self::from_shim(crate::ffi::wcshdr_kind(status))
     }
 }
 
