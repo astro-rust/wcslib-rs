@@ -47,7 +47,7 @@ use std::ffi::{c_char, c_int};
 
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError};
-use crate::params::{WcsParams, axis_doubles, axis_texts, check_count, slice};
+use crate::params::{WcsParams, axis_texts, check_count, slice};
 
 /// Largest number of columns of a FITS table.
 const MAX_COLUMN: usize = 999;
@@ -400,10 +400,14 @@ impl WcsParams {
         wcsr_set_cname
     );
     axis_optional_doubles!(
-        /// Random errors `CRDERi` of the world coordinates, in the header's
-        /// units `CUNITi`.
+        /// Random errors `CRDERi` of the world coordinates, in the units
+        /// `CUNITi`.
         ///
-        /// WCSLIB does not convert them when it converts the units of an axis.
+        /// [`Self::set`] converts them together with `CRVALi`.
+        #[cfg_attr(
+            not(wcslib_fixes),
+            doc = "The linked WCSLIB does not: the errors keep the unit of the header."
+        )]
         #[doc(alias = "CRDER")]
         crder,
         set_crder,
