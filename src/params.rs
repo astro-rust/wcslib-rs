@@ -414,6 +414,7 @@ impl WcsParams {
         if tabular && self.table_count() == 0 {
             return Err(Error::UnsupportedHeader("tabular coordinates"));
         }
+        crate::tabular::check_tables(&self)?;
         let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct, error is a local value.
         let status = unsafe { native::wcsr_set(self.as_mut_ptr(), &mut error) };

@@ -25,13 +25,60 @@
 //! assert!((world.coords[1] - 1.25e-6).abs() < 1e-18);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
+//!
+//! # Tables of a FITS header
+//!
+//! A FITS header with `CTYPEi = 'xxxx-TAB'` names binary tables that hold the
+//! arrays. [`WcsParams::table_requests`] lists them, any FITS reader loads
+//! them, and [`WcsParams::set_with_tables`] connects the two:
+//!
+//! ```
+//! use wcslib_rust::tabular::TableData;
+//! use wcslib_rust::{Error, PixelOrigin, WcsParams};
+//!
+//! # fn main() -> Result<(), Error> {
+//! let cards = [
+//!     "CTYPE1  = 'WAVE-TAB'",
+//!     "CRPIX1  = 1.0",
+//!     "CRVAL1  = 1.0",
+//!     "PS1_0   = 'WCS-TABLE'",
+//!     "PS1_1   = 'WAVELENGTH'",
+//! ]
+//! .map(|text| {
+//!     let mut card = [b' '; 80];
+//!     card[..text.len()].copy_from_slice(text.as_bytes());
+//!     card
+//! });
+//! # if matches!(WcsParams::from_fits_cards(&cards), Err(Error::UnsupportedHeader(_))) {
+//! #     return Ok(());
+//! # }
+//! let params = WcsParams::from_fits_cards(&cards)?;
+//! let wcs = params.set_with_tables(|request| {
+//!     assert_eq!((request.extname.as_str(), request.extver), ("WCS-TABLE", 1));
+//!     assert_eq!(request.column, "WAVELENGTH");
+//!     // Read this column with a FITS library.
+//!     Ok::<_, Error>(TableData {
+//!         values: vec![4.0e-7, 5.0e-7, 7.0e-7],
+//!         shape: vec![1, 3],
+//!     })
+//! })?;
+//! let world = wcs.pixel_to_world(&[2.5], PixelOrigin::FitsOneBased)?;
+//! assert!((world.coords[0] - 6.0e-7).abs() < 1e-18);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! With a system WCSLIB, tabular coordinates in headers are refused until a
+//! WCSLIB release checks their parameters while parsing.
 
 use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, ShimError};
+use crate::params::WcsParams;
+use crate::wcs::{Coordinates, Wcs};
 
 /// Largest number of axes of one table.
 ///
@@ -97,15 +144,6 @@ impl TableAxis {
     }
 }
 
-/// Transformed coordinates with a status per row.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Coordinates {
-    /// Values in the shape of the input. Invalid rows hold NaN.
-    pub coords: Vec<f64>,
-    /// Zero for a valid row. Otherwise a bit mask of the rejected elements.
-    pub status: Vec<u32>,
-}
-
 /// A coordinate lookup table that is ready to use. Wraps `struct tabprm`.
 ///
 /// See the [module documentation](self) for the conventions.
@@ -157,7 +195,7 @@ impl Tabular {
     #[doc(alias = "tabmem")]
     #[doc(alias = "tabset")]
     pub fn new(axes: &[TableAxis], coords: &[f64]) -> Result<Self, Error> {
-        ffi::init();
+        ffi::init()?;
         if axes.is_empty() || axes.len() > MAX_TABLE_AXES {
             return Err(Error::InvalidArgument("a table has 1 to 8 axes"));
         }
@@ -237,11 +275,20 @@ impl Tabular {
     /// Returns an error if WCSLIB cannot allocate the copy.
     #[doc(alias = "tabcpy")]
     pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns a struct that is set up.
+        unsafe { Self::copy_from_ptr(self.as_ptr(), self.width) }
+    }
+
+    /// # Safety
+    ///
+    /// `source` must point to a `struct tabprm` that is set up and maps to
+    /// row elements below `width`.
+    unsafe fn copy_from_ptr(source: *const c_void, width: usize) -> Result<Self, Error> {
         let mut output = ptr::null_mut();
         let mut error = ShimError::new();
-        // SAFETY: self owns a struct that is set up.
-        let status = unsafe { native::wcsr_tab_copy(self.as_ptr(), &mut output, &mut error) };
-        Self::adopt("tabcpy", status, output, error, self.width)
+        // SAFETY: guaranteed by the caller.
+        let status = unsafe { native::wcsr_tab_copy(source, &mut output, &mut error) };
+        Self::adopt("tabcpy", status, output, error, width)
     }
 
     fn as_ptr(&self) -> *const c_void {
@@ -313,8 +360,9 @@ impl Tabular {
 
     /// Transform world to intermediate world coordinates. Wraps `tabs2x`.
     ///
-    /// WCSLIB searches the table for the first solution. It extrapolates
-    /// beyond the first and last element of tables with one axis only.
+    /// WCSLIB searches the table for the first solution. It extrapolates only
+    /// tables with one axis, and by less than half an element if the values
+    /// of the index vector are more than 1 apart or decrease.
     ///
     /// # Errors
     ///
@@ -502,11 +550,15 @@ impl Tabular {
     }
 
     /// WCSLIB's print-out of the struct, for diagnostics. Wraps `tabprt`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] without memory for the text.
     #[doc(alias = "tabprt")]
-    #[must_use]
-    pub fn to_text(&self) -> String {
+    pub fn to_text(&self) -> Result<String, Error> {
         // SAFETY: self owns a struct that is set up.
-        ffi::capture(|| unsafe { native::wcsr_tab_print(self.as_ptr()) }).1
+        let ((), text) = ffi::capture(|| unsafe { native::wcsr_tab_print(self.as_ptr()) })?;
+        Ok(text)
     }
 }
 
@@ -570,8 +622,10 @@ fn check_index(index: &[f64]) -> Result<(), Error> {
 fn table_error(function: &'static str, status: c_int, error: ShimError) -> Error {
     // SAFETY: the shim returns a static string or null for any integer.
     let text = unsafe { ffi::status_text(native::wcsr_tab_text(status)) };
+    // SAFETY: the shim accepts any integer.
+    let kind = ErrorKind::from_shim(unsafe { native::wcsr_tab_kind(status) });
     error
-        .into_library_error(function, ErrorKind::InvalidTable, status, &text)
+        .into_library_error(function, kind, status, &text)
         .into()
 }
 
@@ -610,6 +664,369 @@ impl fmt::Debug for Tabular {
     }
 }
 
+/// The kind of array that a [`TableRequest`] asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TableArray {
+    /// The coordinate array of a table.
+    Coordinates,
+    /// The index vector of one table axis.
+    Index,
+}
+
+/// An array in a FITS binary table that a WCS with `-TAB` axes needs. Wraps
+/// `struct wtbarr`.
+///
+/// Read the cell of [`column`](Self::column) in [`row`](Self::row) of the
+/// extension with this name, version and level, convert it to `f64`, and pass
+/// it to [`WcsParams::supply_table`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[doc(alias = "wtbarr")]
+pub struct TableRequest {
+    /// `EXTNAME` of the binary table extension, from `PSi_0`.
+    pub extname: String,
+    /// `EXTVER` of the extension, from `PVi_1`.
+    pub extver: i32,
+    /// `EXTLEVEL` of the extension, from `PVi_2`.
+    pub extlevel: i32,
+    /// `TTYPEn` of the column, from `PSi_1` or `PSi_2`.
+    pub column: String,
+    /// Row of the binary table, counted from 1. Always the first.
+    pub row: usize,
+    /// The kind of array.
+    pub kind: TableArray,
+    /// FITS axis number `i` of the WCS, counted from 1. For a coordinate
+    /// array, the first axis that uses the table.
+    pub axis: usize,
+    /// Axis number of [`axis`](Self::axis) within the table, `PVi_3`, counted
+    /// from 1.
+    pub table_axis: usize,
+    /// Number of dimensions of the array: 1 for an index vector, and one more
+    /// than the number of table axes for a coordinate array.
+    pub dimensions: usize,
+    /// Zero-based number of the lookup table in the WCS.
+    pub table: usize,
+}
+
+impl fmt::Display for TableRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "column {} of {} (EXTVER {}, EXTLEVEL {}) for axis {}",
+            self.column, self.extname, self.extver, self.extlevel, self.axis
+        )
+    }
+}
+
+/// An array read from a FITS binary table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableData {
+    /// The array elements in FITS order: the first dimension varies fastest.
+    pub values: Vec<f64>,
+    /// The lengths in the order of the FITS keyword `TDIMn`, first dimension
+    /// first. This is the reverse of a NumPy shape.
+    pub shape: Vec<usize>,
+}
+
+/// # Lookup tables
+///
+/// A header with `-TAB` axes names arrays in binary table extensions of the
+/// same FITS file. This crate does not read FITS files. After parsing, load
+/// the arrays that [`Self::table_requests`] lists and pass them to
+/// [`Self::supply_table`], or do both with [`Self::set_with_tables`]. See the
+/// [module documentation](crate::tabular#tables-of-a-fits-header).
+impl WcsParams {
+    /// The arrays that are still missing, in the order to supply them. Wraps
+    /// the `wtb` member of `struct wcsprm`.
+    #[doc(alias = "wtbarr")]
+    #[doc(alias = "wtb")]
+    #[must_use]
+    pub fn table_requests(&self) -> Vec<TableRequest> {
+        // A copied struct has no wtb, so use the parameters of the axes.
+        let text = |axis: usize, index: usize| {
+            self.ps()
+                .into_iter()
+                .rfind(|card| (card.axis, card.index) == (axis, index))
+                .map_or(String::new(), |card| card.value)
+        };
+        let number = |axis: usize, index: usize| {
+            self.pv()
+                .into_iter()
+                .rfind(|card| (card.axis, card.index) == (axis, index))
+                .map_or(1, |card| (card.value + 0.5) as i32)
+        };
+        let mut requests = Vec::new();
+        for table in 0..self.table_count() {
+            let view = self.table_view(table);
+            let request = |axis: usize, table_axis: usize, kind, dimensions, column| TableRequest {
+                extname: text(axis, 0),
+                extver: number(axis, 1),
+                extlevel: number(axis, 2),
+                column,
+                row: 1,
+                kind,
+                axis,
+                table_axis,
+                dimensions,
+                table,
+            };
+            // Pairs of WCS axis and table axis, both counted from 1.
+            let mut axes: Vec<(usize, usize)> =
+                view.map.iter().map(|&axis| axis + 1).zip(1..).collect();
+            axes.sort_unstable();
+            if let Some(&(axis, table_axis)) = axes.first()
+                && !view.has_coordinates
+            {
+                let dimensions = axes.len() + 1;
+                let column = text(axis, 1);
+                requests.push(request(
+                    axis,
+                    table_axis,
+                    TableArray::Coordinates,
+                    dimensions,
+                    column,
+                ));
+            }
+            for (axis, table_axis) in axes {
+                let column = text(axis, 2);
+                if !column.is_empty() && !view.has_index[table_axis - 1] {
+                    requests.push(request(axis, table_axis, TableArray::Index, 1, column));
+                }
+            }
+        }
+        requests
+    }
+
+    /// Supply one array of [`Self::table_requests`]. WCSLIB gets a copy.
+    ///
+    /// `values` and `shape` are as in [`TableData`]. The shape of a
+    /// coordinate array is `[M, K1, ..., KM]` for `M` table axes. `[K1]` is
+    /// accepted for a table with one axis. The shape of an index vector is
+    /// the length of its table axis.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if the request does not belong to
+    /// this WCS or was supplied before, for an index vector before the
+    /// coordinate array of its table, for a wrong shape, and for values that
+    /// [`Tabular::new`] refuses. The WCS is unchanged then.
+    pub fn supply_table(
+        &mut self,
+        request: &TableRequest,
+        values: &[f64],
+        shape: &[usize],
+    ) -> Result<(), Error> {
+        if !self.table_requests().contains(request) {
+            return Err(Error::InvalidArgument(
+                "the WCS does not request this array",
+            ));
+        }
+        let view = self.table_view(request.table);
+        let mut error = ShimError::new();
+        let status = match request.kind {
+            TableArray::Coordinates => {
+                let axes = view.map.len();
+                let lengths = match shape {
+                    [_] if axes == 1 => shape,
+                    [first, lengths @ ..] if *first == axes && lengths.len() == axes => lengths,
+                    _ => {
+                        return Err(Error::InvalidArgument(
+                            "the shape of the coordinate array does not match the table axes",
+                        ));
+                    }
+                };
+                check_coordinates(axes, lengths, values)?;
+                let lengths: Vec<c_int> = lengths.iter().map(|&length| length as c_int).collect();
+                // SAFETY: the table exists and has no coordinate array yet.
+                // There is one length per table axis, and values has the
+                // number of elements they imply. The shim copies both.
+                unsafe {
+                    native::wcsr_wcs_supply_coord(
+                        self.as_mut_ptr(),
+                        request.table as c_int,
+                        lengths.as_ptr(),
+                        values.as_ptr(),
+                        &mut error,
+                    )
+                }
+            }
+            TableArray::Index => {
+                if !view.has_coordinates {
+                    return Err(Error::InvalidArgument(
+                        "supply the coordinate array of the table before its index vectors",
+                    ));
+                }
+                let axis = request.table_axis - 1;
+                if shape != [view.lengths[axis]] || values.len() != view.lengths[axis] {
+                    return Err(Error::InvalidArgument(
+                        "the length of the index vector does not match the coordinate array",
+                    ));
+                }
+                check_index(values)?;
+                // SAFETY: the table axis exists and has no index vector yet.
+                // values has its length. The shim copies the values.
+                unsafe {
+                    native::wcsr_wcs_supply_index(
+                        self.as_mut_ptr(),
+                        request.table as c_int,
+                        axis as c_int,
+                        values.as_ptr(),
+                        &mut error,
+                    )
+                }
+            }
+        };
+        match status {
+            0 => Ok(()),
+            native::NO_MEMORY => Err(Error::Allocation),
+            _ => Err(table_error("tabmem", status, error)),
+        }
+    }
+
+    /// Load all missing arrays with `load`, then [`set`](Self::set) up the WCS.
+    ///
+    /// This is the place to plug in a FITS reader. `load` can fail with its
+    /// own error type. Without `-TAB` axes it is not called.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error of `load`, or an error of
+    /// [`Self::supply_table`] or [`Self::set`].
+    #[doc(alias = "fits_read_wcstab")]
+    pub fn set_with_tables<E: From<Error>>(
+        mut self,
+        mut load: impl FnMut(&TableRequest) -> Result<TableData, E>,
+    ) -> Result<Wcs, E> {
+        for request in self.table_requests() {
+            let data = load(&request)?;
+            self.supply_table(&request, &data.values, &data.shape)?;
+        }
+        Ok(self.set()?)
+    }
+
+    /// Derive the lookup tables again after a change of `CTYPE`, `CRVAL`,
+    /// `PV` or `PS`. Wraps `wcstab`.
+    ///
+    /// Parsing a header does this already. Call it for a WCS with `-TAB` axes
+    /// that is built from scratch. All arrays have to be supplied afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] if the parameters of the `-TAB` axes are
+    /// incomplete or inconsistent, and [`Error::UnsupportedHeader`] if the
+    /// linked WCSLIB does not check them.
+    #[doc(alias = "wcstab")]
+    pub fn find_tables(&mut self) -> Result<(), Error> {
+        #[cfg(not(wcslib_fixes))]
+        return Err(Error::UnsupportedHeader("tabular coordinates"));
+        #[cfg(wcslib_fixes)]
+        {
+            let mut error = ShimError::new();
+            // SAFETY: self owns an initialized struct. The setters keep the
+            // axis numbers of the parameters in range.
+            match unsafe { native::wcsr_wcs_find_tables(self.as_mut_ptr(), &mut error) } {
+                0 => Ok(()),
+                status => Err(ffi::wcshdr_error("wcstab", status, error)),
+            }
+        }
+    }
+
+    fn table_view(&self, table: usize) -> TableView {
+        assert!(table < self.table_count(), "number of a lookup table");
+        // SAFETY: the table exists. WCSLIB allocated its map and lengths with
+        // one element per axis, and the map holds axes of the WCS.
+        unsafe {
+            let table = native::wcsr_wcs_table(self.as_ptr(), table as c_int);
+            let axes = native::wcsr_tab_axes(table) as usize;
+            let to_usize = |values: *const c_int| {
+                std::slice::from_raw_parts(values, axes)
+                    .iter()
+                    .map(|&value| value as usize)
+                    .collect()
+            };
+            TableView {
+                map: to_usize(native::wcsr_tab_map(table)),
+                lengths: to_usize(native::wcsr_tab_lengths(table)),
+                has_coordinates: !native::wcsr_tab_coord(table).is_null(),
+                has_index: (0..axes)
+                    .map(|axis| !native::wcsr_tab_index(table, axis as c_int).is_null())
+                    .collect(),
+            }
+        }
+    }
+}
+
+struct TableView {
+    map: Vec<usize>,
+    lengths: Vec<usize>,
+    has_coordinates: bool,
+    has_index: Vec<bool>,
+}
+
+/// Check that every `-TAB` axis has a complete table. For [`WcsParams::set`].
+pub(crate) fn check_tables(params: &WcsParams) -> Result<(), Error> {
+    let tables: Vec<TableView> = (0..params.table_count())
+        .map(|table| params.table_view(table))
+        .collect();
+    if tables.iter().any(|table| table.map.len() > MAX_TABLE_AXES) {
+        return Err(Error::UnsupportedHeader(
+            "lookup tables with more than 8 axes",
+        ));
+    }
+    let without_table = params.ctype().iter().enumerate().any(|(axis, ctype)| {
+        ctype.as_bytes().get(4..) == Some(b"-TAB")
+            && !tables.iter().any(|table| table.map.contains(&axis))
+    });
+    let missing: Vec<String> = params
+        .table_requests()
+        .iter()
+        .map(TableRequest::to_string)
+        .collect();
+    let message = if without_table {
+        "a -TAB axis has no lookup table, see WcsParams::find_tables".to_owned()
+    } else if missing.is_empty() {
+        return Ok(());
+    } else {
+        format!("lookup tables are not supplied: {}", missing.join(", "))
+    };
+    Err(Error::Library(LibraryError {
+        function: "wcsset",
+        kind: ErrorKind::InvalidTable,
+        status: 0,
+        message,
+    }))
+}
+
+impl Wcs {
+    /// Copies of the lookup tables of the `-TAB` axes. Wraps the `tab` member
+    /// of `struct wcsprm`.
+    ///
+    /// Row elements of these tables are the axes of the WCS.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WCSLIB cannot allocate the copies.
+    #[doc(alias = "tab")]
+    pub fn tables(&self) -> Result<Vec<Tabular>, Error> {
+        (0..self.table_count())
+            .map(|table| {
+                let width = self
+                    .table_view(table)
+                    .map
+                    .iter()
+                    .max()
+                    .map_or(0, |axis| axis + 1);
+                // SAFETY: the table exists, and wcsset has set it up.
+                unsafe {
+                    Tabular::copy_from_ptr(
+                        native::wcsr_wcs_table(self.as_ptr(), table as c_int),
+                        width,
+                    )
+                }
+            })
+            .collect()
+    }
+}
+
 mod native {
     use std::ffi::{c_char, c_double, c_int, c_void};
 
@@ -635,6 +1052,7 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_tab_free(tab: *mut c_void);
+        pub fn wcsr_tab_kind(status: c_int) -> c_int;
         pub fn wcsr_tab_text(status: c_int) -> *const c_char;
         pub fn wcsr_tab_axes(tab: *const c_void) -> c_int;
         pub fn wcsr_tab_lengths(tab: *const c_void) -> *const c_int;
@@ -656,6 +1074,23 @@ mod native {
             input: *const c_double,
             output: *mut c_double,
             row_status: *mut c_int,
+            error: *mut ShimError,
+        ) -> c_int;
+        pub fn wcsr_wcs_table(wcs: *const c_void, index: c_int) -> *const c_void;
+        #[cfg(wcslib_fixes)]
+        pub fn wcsr_wcs_find_tables(wcs: *mut c_void, error: *mut ShimError) -> c_int;
+        pub fn wcsr_wcs_supply_coord(
+            wcs: *mut c_void,
+            index: c_int,
+            lengths: *const c_int,
+            values: *const c_double,
+            error: *mut ShimError,
+        ) -> c_int;
+        pub fn wcsr_wcs_supply_index(
+            wcs: *mut c_void,
+            index: c_int,
+            axis: c_int,
+            values: *const c_double,
             error: *mut ShimError,
         ) -> c_int;
     }

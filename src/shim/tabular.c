@@ -1,4 +1,4 @@
-// tab.h: struct tabprm on its own.
+// tab.h: struct tabprm on its own, and the tables of a struct wcsprm.
 //
 // Functions that can fail return a TABERR status, or WCSR_NO_MEMORY if the
 // shim itself could not allocate.
@@ -7,12 +7,31 @@
 #include <stdlib.h>
 #include <string.h>
 #include <tab.h>
+#include <wcshdr.h>
 
 enum { WCSR_NO_MEMORY = -1 };
 
 const char *wcsr_tab_text(int status)
 {
     return status >= 0 && status <= TABERR_BAD_WORLD ? tab_errmsg[status] : NULL;
+}
+
+int wcsr_tab_kind(int status)
+{
+    switch (status) {
+    case TABERR_NULL_POINTER:
+        return WCSR_KIND_NULL_POINTER;
+    case TABERR_MEMORY:
+        return WCSR_KIND_MEMORY;
+    case TABERR_BAD_PARAMS:
+        return WCSR_KIND_INVALID_TABLE;
+    case TABERR_BAD_X:
+        return WCSR_KIND_INVALID_PIXEL;
+    case TABERR_BAD_WORLD:
+        return WCSR_KIND_INVALID_WORLD;
+    default:
+        return WCSR_KIND_OTHER;
+    }
 }
 
 void wcsr_tab_free(struct tabprm *tab)
@@ -145,4 +164,65 @@ int wcsr_tab_transform(struct tabprm *tab, int inverse, int count, int width,
         wcsr_copy_error(tab->err, error);
     }
     return status;
+}
+
+// Tables of a struct wcsprm ---------------------------------------------------
+
+// Table number index, below ntab, still owned by wcs.
+const struct tabprm *wcsr_wcs_table(const struct wcsprm *wcs, int index)
+{
+    return wcs->tab + index;
+}
+
+// Derive empty tables from the axis types and parameters.
+int wcsr_wcs_find_tables(struct wcsprm *wcs, struct wcsr_error *error)
+{
+    wcs->flag = 0;
+    int status = wcstab(wcs);
+    if (status) {
+        wcsr_copy_error(wcs->err, error);
+    }
+    return status;
+}
+
+// Hand new arrays over to WCSLIB, which frees them.
+static int take_arrays(struct wcsprm *wcs, struct tabprm *tab, struct wcsr_error *error)
+{
+    wcs->flag = 0;
+    int status = tabmem(tab);
+    if (status) {
+        wcsr_copy_error(tab->err, error);
+    }
+    return status;
+}
+
+// Give the table its coordinate array. Its members are still unset.
+int wcsr_wcs_supply_coord(struct wcsprm *wcs, int index, const int *lengths,
+                          const double *values, struct wcsr_error *error)
+{
+    struct tabprm *tab = wcs->tab + index;
+    size_t count = (size_t)tab->M;
+    for (int m = 0; m < tab->M; ++m) {
+        count *= (size_t)lengths[m];
+    }
+    double *coord = copy_doubles(values, count);
+    if (coord == NULL) {
+        return WCSR_NO_MEMORY;
+    }
+    memcpy(tab->K, lengths, (size_t)tab->M * sizeof(*lengths));
+    tab->coord = coord;
+    return take_arrays(wcs, tab, error);
+}
+
+// Give one axis of the table its index vector, of the length set before.
+int wcsr_wcs_supply_index(struct wcsprm *wcs, int index, int axis,
+                          const double *values, struct wcsr_error *error)
+{
+    struct tabprm *tab = wcs->tab + index;
+    double *vector = copy_doubles(values, (size_t)tab->K[axis]);
+    if (vector == NULL) {
+        return WCSR_NO_MEMORY;
+    }
+    tab->index[axis] = vector;
+    return take_arrays(wcs, tab, error);
 }
