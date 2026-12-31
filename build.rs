@@ -1,13 +1,17 @@
 fn main() {
     println!("cargo::rerun-if-changed=src/shim");
     println!("cargo::rerun-if-env-changed=DOCS_RS");
-    // Set for a WCSLIB that validates header parameters itself.
+    // Set for a WCSLIB that validates header parameters itself, which the
+    // build script of wcslib-src reports.
     println!("cargo::rustc-check-cfg=cfg(wcslib_fixes)");
     // Rustdoc can render the API without linking its C implementation.
     if std::env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;
     }
 
+    if std::env::var_os("DEP_WCS_FIXES").is_some() {
+        println!("cargo::rustc-cfg=wcslib_fixes");
+    }
     let includes = std::env::var_os("DEP_WCS_INCLUDE").expect("WCSLIB include paths");
     let mut shims: Vec<_> = std::fs::read_dir("src/shim")
         .expect("src/shim directory")
