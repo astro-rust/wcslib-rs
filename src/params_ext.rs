@@ -225,7 +225,7 @@ keyword_group! {
         ///
         /// The reference time is the sum of `mjdrefi` and `mjdreff`. WCSLIB
         /// splits `MJDREF` into an integer and a fraction. A set
-        /// [`Wcs`](crate::Wcs) has zero in both if no reference time is given.
+        /// [`Wcs`] has zero in both if no reference time is given.
         #[doc(alias = "MJDREFI")]
         #[doc(alias = "MJDREF")]
         #[doc(alias = "JDREF")]
