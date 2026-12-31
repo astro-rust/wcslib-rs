@@ -65,6 +65,7 @@ include = [
     "/wcslib/C/wtbarr.h",
     "/wcslib/COPYING",
     "/wcslib/COPYING.LESSER",
+    "/wcslib/FIXES.md",
     "/wcslib/README",
     "/wcslib/THANKS",
     "/wcslib/wcsconfig.h.in",
