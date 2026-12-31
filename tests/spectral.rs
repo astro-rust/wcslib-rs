@@ -3,7 +3,7 @@
 
 use wcslib_rust::spectral::{
     GrismParameters, RestValue, Spectral, SpectralAxis, SpectralType, SpectralVariable,
-    SpectralVariables, convert, translate_aips,
+    SpectralVariables, convert, convert_into, translate_aips,
 };
 use wcslib_rust::{Error, ErrorKind};
 
@@ -150,8 +150,8 @@ fn every_pair_agrees_with_all_variables_at_once() {
     let point = SpectralVariables::new(Velocity, 4.3e5, rest).unwrap();
     assert_close(point.rest_wavelength().unwrap(), C / HI, 1e-15);
     let mut derivatives = 0;
-    for from in SpectralVariable::ALL {
-        for to in SpectralVariable::ALL {
+    for &from in SpectralVariable::ALL {
+        for &to in SpectralVariable::ALL {
             let value = point.get(from).unwrap();
             assert_close(one(from, to, rest, value), point.get(to).unwrap(), 1e-11);
             // Derivatives against central differences
@@ -165,6 +165,15 @@ fn every_pair_agrees_with_all_variables_at_once() {
         }
     }
     assert_eq!(derivatives, 26);
+}
+
+#[test]
+fn derivatives_are_finite() {
+    // 1 TeV relative to the 21 cm line: the velocity rounds to -c.
+    let energy = 1.602176634e-7;
+    let point = SpectralVariables::new(Energy, energy, RestValue::Frequency(HI)).unwrap();
+    assert_eq!(point.derivative(Frequency, Velocity), None);
+    assert!(point.derivative(Frequency, VacuumWavelength).is_some());
 }
 
 #[test]
@@ -216,6 +225,42 @@ fn invalid_elements_of_a_conversion() {
         let error = library_error(convert(Frequency, AirWavelength, rest, &input));
         assert_eq!(error.function, "freqawav");
         assert_eq!(error.kind, ErrorKind::InvalidWorld);
+        let error = library_error(convert(AirWavelength, Velocity, rest, &[0.2, 0.0]));
+        assert_eq!(error.function, "awavvelo");
+
+        // Nothing in the output looks valid after an error.
+        let (mut values, mut status) = ([0.0; 2], [0; 2]);
+        let input = [6e14, 0.0];
+        convert_into(
+            Frequency,
+            AirWavelength,
+            rest,
+            &input,
+            &mut values,
+            &mut status,
+        )
+        .unwrap_err();
+        assert!(values.iter().all(|value| value.is_nan()));
+        assert_eq!(status, [1, 1]);
+    }
+
+    // Infinite input is invalid although 1 / inf is finite.
+    let infinite = convert(Frequency, VacuumWavelength, rest, &[f64::INFINITY]).unwrap();
+    assert_eq!(infinite.status, [1]);
+
+    // An invalid element far into a long batch
+    let mut long = vec![HI; 3000];
+    long[2500] = 0.0;
+    let batch = convert(Frequency, VacuumWavelength, rest, &long).unwrap();
+    assert_eq!(batch.status.iter().sum::<u32>(), 1);
+    assert_eq!(batch.status[2500], 1);
+    assert!(batch.values[2500].is_nan());
+    assert_close(batch.values[2999], C / HI, 1e-15);
+
+    for value in [0.0, -HI, f64::NAN, f64::INFINITY] {
+        let rest = RestValue::Frequency(value);
+        let result = convert(Frequency, Redshift, rest, &[HI]);
+        assert!(matches!(result, Err(Error::InvalidArgument(_))), "{value}");
     }
 
     let error = library_error(SpectralVariables::new(Frequency, 0.0, rest));
@@ -360,6 +405,49 @@ fn grism_axes_close() {
     grid.check("AWAV-GRA", RestValue::None, Some(mars));
     grid.check("VELO-GRA", RestValue::Wavelength(8500.0e-10), Some(mars));
 
+    // The grism equation of Paper III, solved for
+    // the intermediate world coordinate of the wavelengths of the axis
+    let reference = 7245.2e-10;
+    for (grating_tilt, detector_tilt) in [(0.0, 0.0), (3.0, 5.0)] {
+        let grism = GrismParameters {
+            grating_tilt,
+            detector_tilt,
+            ..mars
+        };
+        let ctype = "AWAV-GRA".parse().unwrap();
+        let axis = Spectral::with_grism(ctype, reference, RestValue::None, grism).unwrap();
+        let x = [1.0, 719.8, 1700.0].map(|pixel| 2.956e-10 * (pixel - 719.8));
+        let world = axis.intermediate_to_world(&x).unwrap();
+        if grating_tilt == 0.0 {
+            for (value, expected) in world.values.iter().zip([529.834, 724.520, 1023.926]) {
+                assert!((value * 1e9 - expected).abs() < 1e-3);
+            }
+        }
+        let sin_alpha = grism.incidence.to_radians().sin();
+        let theta = detector_tilt.to_radians();
+        let ruling = grism.ruling_density * grism.order / grating_tilt.to_radians().cos();
+        let beta = |wavelength: f64| {
+            let index = grism.refractive_index + grism.dispersion * (wavelength - reference);
+            (ruling * wavelength - index * sin_alpha).asin()
+        };
+        let scale =
+            beta(reference).cos() * theta.cos().powi(2) / (ruling - grism.dispersion * sin_alpha);
+        for (&x, &wavelength) in x.iter().zip(&world.values) {
+            let angle = beta(wavelength) - beta(reference) - theta;
+            let expected = scale * (angle.tan() + theta.tan());
+            assert!((x - expected).abs() < 1e-18, "{x:e} {expected:e}");
+        }
+    }
+    // The default parameters describe no grating.
+    let ctype = "AWAV-GRA".parse().unwrap();
+    let none = Spectral::with_grism(
+        ctype,
+        reference,
+        RestValue::None,
+        GrismParameters::default(),
+    );
+    assert!(matches!(none, Err(Error::InvalidArgument(_))));
+
     // A wavelength that the grating cannot diffract
     let ctype: SpectralType = "AWAV-GRA".parse().unwrap();
     let axis = Spectral::with_grism(ctype, 7245.2e-10, RestValue::None, mars).unwrap();
@@ -410,6 +498,11 @@ fn spectral_types() {
     let normalized = |text: &str| text.parse::<SpectralType>().unwrap().to_string();
     assert_eq!(normalized("FREQ    "), "FREQ");
     assert_eq!(normalized("AWAV-GRA"), "AWAV-GRA");
+    assert_eq!(normalized("FREQ-F2F"), "FREQ");
+    assert_eq!(normalized("WAVE-W2W"), "WAVE");
+    assert!("WAVE-F2F".parse::<SpectralType>().is_err());
+    assert_eq!("VOPT".parse::<SpectralVariable>().unwrap(), OpticalVelocity);
+    assert!("vopt".parse::<SpectralVariable>().is_err());
     assert_eq!(normalized("ENER-LOG"), "ENER-LOG");
 
     let error = library_error("ZOPT-F2V".parse::<SpectralType>());
@@ -422,7 +515,14 @@ fn spectral_types() {
     let error = library_error("RA--".parse::<SpectralType>());
     assert_eq!(error.message, "Unknown spectral type 'RA--    '");
     assert!("".parse::<SpectralType>().is_err());
-    for text in ["FREQ-XYZ", "FREQ-F3W", "FREQ-GRX", "FREQF2W", "FREQ-LOG2"] {
+    for text in [
+        "FREQ-XYZ",
+        "FREQ-F2?",
+        "FREQ-F3W",
+        "FREQ-GRX",
+        "FREQF2W",
+        "FREQ-LOG2",
+    ] {
         let result = text.parse::<SpectralType>();
         assert!(matches!(result, Err(Error::InvalidArgument(_))), "{text}");
     }
@@ -470,7 +570,7 @@ fn axis_translation() {
     assert_close(radio.cdelt, 1.0e3 / (ratio * ratio), 1e-12);
 
     let rest = RestValue::Frequency(HI);
-    for variable in SpectralVariable::ALL {
+    for &variable in SpectralVariable::ALL {
         let translated = optical.translate(variable, rest).unwrap();
         assert_eq!(translated.spectral_type.variable(), variable);
         assert_eq!(translated.spectral_type.linear_in(), Some(Frequency));
@@ -493,6 +593,19 @@ fn axis_translation() {
         error.message,
         "Missing required rest frequency or wavelength"
     );
+    // The rest wavelength, with 1.4 GHz as the reference
+    let frequency = SpectralAxis {
+        spectral_type: "FREQ".parse().unwrap(),
+        crval: 1.4e9,
+        cdelt: 1.0e4,
+    };
+    let redshift = frequency
+        .translate(Redshift, RestValue::Wavelength(0.2))
+        .unwrap();
+    assert_eq!(redshift.spectral_type.to_string(), "ZOPT-F2W");
+    assert_close(redshift.crval, C / 1.4e9 / 0.2 - 1.0, 1e-13);
+    assert_close(redshift.cdelt, -1.0e4 * C / 1.4e9 / 1.4e9 / 0.2, 1e-13);
+
     // A radio velocity of c is frequency 0, which has no wavelength.
     let limit = SpectralAxis {
         spectral_type: "VRAD".parse().unwrap(),
@@ -500,6 +613,12 @@ fn axis_translation() {
         cdelt: 1.0,
     };
     assert!(limit.translate(VacuumWavelength, rest).is_err());
+    let without_width = SpectralAxis {
+        cdelt: 0.0,
+        ..limit
+    };
+    let result = without_width.translate(VacuumWavelength, rest);
+    assert!(matches!(result, Err(Error::InvalidArgument(_))));
 }
 
 #[test]
