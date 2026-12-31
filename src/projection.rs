@@ -148,7 +148,8 @@ projection_codes! {
     /// Bonne. `PVi_1` is the standard parallel θ_1. The value 0 gives the
     /// Sanson-Flamsteed projection.
     Bon "BON" Polyconic 1..2;
-    /// Polyconic.
+    /// Polyconic. An unmodified WCSLIB 8.10 does not convert plane points on
+    /// the central meridian, `x` = 0, and they are reported as invalid.
     Pco "PCO" Polyconic 0..0;
     /// Tangential spherical cube.
     Tsc "TSC" QuadCube 0..0;
