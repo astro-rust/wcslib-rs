@@ -47,7 +47,7 @@ fn assert_near(actual: &[f64], expected: &[f64], tolerance: f64) {
 
 #[test]
 fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
-    let mut image = CelestialWcs::from_fits_cards(&cards(SKY)).unwrap();
+    let image = CelestialWcs::from_fits_cards(&cards(SKY)).unwrap();
     let sky_pixels: Vec<[f64; 2]> = (0..700)
         .map(|i| [f64::from(i % 29) * 9.0, f64::from(i / 29) * 5.0])
         .collect();
@@ -57,7 +57,7 @@ fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
         (format!("{SKY}{FREQUENCY}"), 3),
         (format!("{SKY}{FREQUENCY}{STOKES}"), 4),
     ] {
-        let mut wcs = Wcs::from_header_bytes(cards(&header).as_flattened()).unwrap();
+        let wcs = Wcs::from_header_bytes(cards(&header).as_flattened()).unwrap();
         assert_eq!(wcs.naxis(), naxis);
         assert_eq!(wcs.longitude_axis(), Some(0));
         assert_eq!(wcs.latitude_axis(), Some(1));
@@ -90,7 +90,7 @@ fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
 
 #[test]
 fn invalid_rows_hold_nan_and_keep_their_place() {
-    let mut wcs = Wcs::from_fits_cards(&cards(&format!("{SKY}{FREQUENCY}"))).unwrap();
+    let wcs = Wcs::from_fits_cards(&cards(&format!("{SKY}{FREQUENCY}"))).unwrap();
     let good = [128.5, 64.0, 3.0];
     // Rows in three chunks of the largest scratch size. Outside the sphere
     // both sky axes are invalid, NaN flags only its own axis.
@@ -163,7 +163,7 @@ fn parameters_and_header_describe_the_same_wcs() {
         .unwrap();
 
     let pixels = [1.0, 1.0, 200.0, 17.0, 64.0, 250.0];
-    let mut header = Wcs::from_fits_cards(&cards(SKY)).unwrap();
+    let header = Wcs::from_fits_cards(&cards(SKY)).unwrap();
     let expected = header.pixel_to_world(&pixels, FITS).unwrap();
     for (params, form) in [
         (pc, MatrixForm::Pc),
@@ -173,7 +173,7 @@ fn parameters_and_header_describe_the_same_wcs() {
         assert_eq!(params.matrix_form(), form);
         let wcs = params.set().unwrap();
         // A copy repeats the setup and must not change the result.
-        for mut wcs in [wcs.clone(), wcs] {
+        for wcs in [wcs.clone(), wcs] {
             let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
             assert_eq!(world.status, [0; 3]);
             assert_near(&world.coords, &expected.coords, 1e-12);
@@ -249,6 +249,13 @@ fn inconsistent_table_parameters_are_an_error() {
             })
         ));
     }
+
+    // An unterminated string continues on the next card.
+    #[cfg(not(wcslib_fixes))]
+    assert_eq!(
+        Wcs::from_fits_cards(&cards(&format!("CTYPE1  = {:>70}\nWAV-TAB'", "'"))).unwrap_err(),
+        Error::UnsupportedHeader("tabular coordinates")
+    );
 }
 
 #[test]
@@ -307,7 +314,7 @@ fn twcs_closure() {
             }),
         )
         .unwrap();
-    let mut wcs = params.set().unwrap();
+    let wcs = params.set().unwrap();
     let lng = wcs.longitude_axis().unwrap();
     let lat = wcs.latitude_axis().unwrap();
     let spec = wcs.spectral_axis().unwrap();

@@ -20,7 +20,7 @@ fn reversed_celestial_axes_and_radian_units() {
     let header = "NAXIS   = 2\nCTYPE1  = 'DEC--TAN'\nCTYPE2  = 'RA---TAN'\n\
                   CRPIX1  = 64.5\nCRPIX2  = 12.5\nCRVAL1  = 0.4\nCRVAL2  = 1.2\n\
                   CUNIT1  = 'rad'\nCUNIT2  = 'rad'\nCDELT1  = 0.004\nCDELT2  = -0.002\nEND";
-    let mut wcs = CelestialWcs::from_fits_cards(&cards(header)).unwrap();
+    let wcs = CelestialWcs::from_fits_cards(&cards(header)).unwrap();
     assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
     let [lon_axis, lat_axis] = wcs.celestial_axis_indices();
     assert_eq!([lon_axis, lat_axis], [1, 0]);
@@ -49,7 +49,7 @@ fn rotated_arc_with_reversed_axes_matches_spherical_offsets() {
                   CRPIX1  = 17.25\nCRPIX2  = 20.75\nCRVAL1  = 25.0\nCRVAL2  = 359.8\n\
                   CD1_1   = 0.10\nCD1_2   = 0.06\nCD2_1   = -0.04\nCD2_2   = 0.15\n\
                   RADESYS = 'ICRS'\nLONPOLE = 180.0\nEND";
-    let mut wcs = CelestialWcs::from_fits_cards(&cards(header)).unwrap();
+    let wcs = CelestialWcs::from_fits_cards(&cards(header)).unwrap();
     assert_eq!(wcs.celestial_axis_indices(), [1, 0]);
     let offsets = [[4.0, 7.0], [-6.0, 1.0], [1.0, -5.0]];
     let (sin_lat0, cos_lat0) = 25.0_f64.to_radians().sin_cos();
@@ -116,7 +116,7 @@ fn bad_pixels_and_world_rows_preserve_order_across_chunks() {
 
 #[test]
 fn repeated_transforms_agree_across_batch_sizes() {
-    let mut wcs = CelestialWcs::from_fits_cards(&cards(TAN)).unwrap();
+    let wcs = CelestialWcs::from_fits_cards(&cards(TAN)).unwrap();
     let pixels: Vec<_> = (0..1030)
         .map(|i| [32.0 + f64::from(i % 160), 33.0 + f64::from(i / 160)])
         .collect();
@@ -147,7 +147,7 @@ fn logical_cards_and_padded_header_bytes_give_the_same_wcs() {
     padded.resize(2880 / 80, [b' '; 80]);
     let from_bytes = CelestialWcs::from_header_bytes(padded.as_flattened()).unwrap();
     let with_endtime = cards(&TAN.replace("END", "ENDTIME =                  123\nEND"));
-    for mut wcs in [
+    for wcs in [
         CelestialWcs::from_fits_cards(&logical).unwrap(),
         CelestialWcs::from_fits_cards(&logical[..logical.len() - 1]).unwrap(),
         CelestialWcs::from_fits_cards(&with_endtime).unwrap(),
@@ -194,7 +194,7 @@ fn accepts_an_image_extension_and_refuses_a_table_extension() {
     let image = TAN
         .replace("SIMPLE  =                    T", "XTENSION= 'IMAGE   '")
         .replace("CTYPE1", "PCOUNT  = 0\nGCOUNT  = 1\nCTYPE1");
-    let mut wcs = CelestialWcs::from_header_bytes(cards(&image).as_flattened()).unwrap();
+    let wcs = CelestialWcs::from_header_bytes(cards(&image).as_flattened()).unwrap();
     near(
         wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
         [83.0, 22.0],
@@ -307,7 +307,7 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
 
 #[test]
 fn row_errors_distinguish_bad_inputs_from_projection_domain_failures() {
-    let mut wcs = CelestialWcs::from_fits_cards(&cards(&TAN.replace("TAN", "SIN"))).unwrap();
+    let wcs = CelestialWcs::from_fits_cards(&cards(&TAN.replace("TAN", "SIN"))).unwrap();
     let rows = wcs
         .world_to_pixel(&[[f64::NAN, 22.0], [83.0, 91.0], [263.0, -22.0]], ZERO)
         .unwrap();
@@ -328,7 +328,7 @@ fn row_errors_distinguish_bad_inputs_from_projection_domain_failures() {
 #[test]
 fn selects_primary_wcs_even_when_an_alternate_is_present() {
     let header = cards(ALTERNATE);
-    for mut primary in [
+    for primary in [
         CelestialWcs::from_fits_cards(&header).unwrap(),
         CelestialWcs::from_header_bytes_with_key(header.as_flattened(), ' ').unwrap(),
     ] {
@@ -372,7 +372,7 @@ fn accepts_alternate_only_logical_cards_without_naxis() {
         "END",
     );
     assert_eq!(header_error(header), Error::NoPrimaryWcs);
-    let mut wcs = CelestialWcs::from_fits_cards_with_key(&cards(header), 'Z').unwrap();
+    let wcs = CelestialWcs::from_fits_cards_with_key(&cards(header), 'Z').unwrap();
     assert_eq!(wcs.ctype(), ["GLON-CAR", "GLAT-CAR"]);
     assert_eq!(wcs.radesys(), None);
     near(
@@ -413,7 +413,7 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
             CelestialWcs::from_fits_cards_with_key(&extra_axis, rejected).err(),
             Some(Error::UnsupportedHeader("expected two image axes")),
         );
-        let mut wcs = CelestialWcs::from_fits_cards_with_key(&extra_axis, selected).unwrap();
+        let wcs = CelestialWcs::from_fits_cards_with_key(&extra_axis, selected).unwrap();
         near(wcs.pixel_to_world(&[pixel], FITS).unwrap()[0].unwrap(), sky);
 
         for invalid in ["0", "33", "'two'"] {
@@ -439,7 +439,7 @@ fn separate_handles_can_be_constructed_and_used_on_separate_threads() {
         let workers: Vec<_> = (0..4)
             .map(|_| {
                 scope.spawn(|| {
-                    let mut wcs = CelestialWcs::from_fits_cards(&header).unwrap();
+                    let wcs = CelestialWcs::from_fits_cards(&header).unwrap();
                     let world = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
                     near(world[0].unwrap(), [83.0, 22.0]);
                 })

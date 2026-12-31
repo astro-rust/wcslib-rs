@@ -110,7 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         card
     });
 
-    let mut wcs = CelestialWcs::from_fits_cards(&cards)?;
+    let wcs = CelestialWcs::from_fits_cards(&cards)?;
     let origin = PixelOrigin::ZeroBased;
     let pixels = [[0.0, 0.0], [0.0, 10.0], [f64::NAN, 0.0]];
     let world = wcs.pixel_to_world(&pixels, origin)?;
@@ -171,9 +171,9 @@ Pass multiple positions as a single slice. The wrapper transforms large inputs
 in bounded chunks and preserves input order.
 
 The C shim owns the WCSLIB structures and frees them when the Rust handle
-is dropped. Rust validates cards and coordinates, borrows the handle exclusively
-during each transform, and passes separate, sized scratch arrays to C. Each thread
-can create its own handle. Host code must leave WCSLIB's process-wide configuration
+is dropped. Rust validates cards and coordinates, keeps each handle on one thread
+at a time, and passes separate, sized scratch arrays to C. Each thread can create
+or clone its own handle. Host code must leave WCSLIB's process-wide configuration
 unchanged while it is in use.
 
 ## Compare against Astropy

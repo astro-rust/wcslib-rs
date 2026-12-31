@@ -288,22 +288,26 @@ pub(crate) fn guard_cards(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Erro
 fn guard_conventions(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
     // SAFETY: the shim accepts any integer.
     let accepts_projp = unsafe { native::wcsr_relax_accepts_projp(relax) } != 0;
+    // An unterminated string continues on the next card for the parser.
+    let mut open = false;
     for card in cards {
         let key = keyword(card);
-        if matches!(key, "COMMENT" | "HISTORY") {
+        let continued = open;
+        open = false;
+        if !continued && matches!(key, "COMMENT" | "HISTORY") {
             continue;
         }
-        if text_contains(card, "-TAB") {
+        open = card.iter().filter(|&&byte| byte == b'\'').count() % 2 == 1;
+        let quoted = |text| text_contains(card, text, continued);
+        if quoted("-TAB") {
             return Err(Error::UnsupportedHeader("tabular coordinates"));
         }
         if accepts_projp && starts_with_number(key, "PROJP") {
             return Err(Error::UnsupportedHeader("PROJPn parameters"));
         }
         // CTYPEia, and TCTYPn or iCTYPn of a table.
-        let names_distortion = key.contains("CTY")
-            && ["-TPV", "-TPU", "-TNX", "-ZPX"]
-                .iter()
-                .any(|code| text_contains(card, code));
+        let names_distortion = (continued || key.contains("CTY"))
+            && ["-TPV", "-TPU", "-TNX", "-ZPX"].into_iter().any(quoted);
         if names_distortion || is_distortion_keyword(key) {
             return Err(Error::UnsupportedHeader("image distortions"));
         }
@@ -311,13 +315,14 @@ fn guard_conventions(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether a quoted value of the card contains `text`.
+/// Whether a quoted value of the card contains `text`. In a card that
+/// continues a string, the whole card counts as quoted.
 #[cfg(not(wcslib_fixes))]
-fn text_contains(card: &[u8; CARD], text: &str) -> bool {
+fn text_contains(card: &[u8; CARD], text: &str, continued: bool) -> bool {
     let mut quotes = 0;
     card.iter().enumerate().any(|(index, &byte)| {
         quotes += usize::from(byte == b'\'');
-        quotes % 2 == 1 && card[index..].starts_with(text.as_bytes())
+        (continued || quotes % 2 == 1) && card[index..].starts_with(text.as_bytes())
     })
 }
 

@@ -59,7 +59,7 @@ fn matches_astropy_wcs() {
             .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
-        let mut wcs = CelestialWcs::from_header_bytes_with_key(&raw, key)
+        let wcs = CelestialWcs::from_header_bytes_with_key(&raw, key)
             .unwrap_or_else(|error| panic!("{name} WCS key {key:?}: {error}"));
         assert_eq!(wcs.ctype(), [longitude, latitude], "{name}");
         assert_eq!(wcs.radesys().unwrap_or("-"), radesys, "{name}");

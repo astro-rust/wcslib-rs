@@ -5,7 +5,7 @@ use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ops::Deref;
 
-use crate::error::Error;
+use crate::error::{CoordinateError, Error};
 use crate::ffi::{self, ShimError};
 use crate::params::{WcsParams, slice};
 
@@ -42,6 +42,13 @@ pub struct Coordinates {
     pub status: Vec<u32>,
 }
 
+impl Coordinates {
+    /// Iterate over the rows, with an error for each invalid one.
+    pub fn rows(&self) -> impl Iterator<Item = Result<&[f64], CoordinateError>> {
+        rows(&self.coords, &self.status)
+    }
+}
+
 /// Transformed coordinates with WCSLIB's intermediate results.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoordinateSteps {
@@ -56,6 +63,30 @@ pub struct CoordinateSteps {
     pub theta: Vec<f64>,
     /// As [`Coordinates::status`].
     pub status: Vec<u32>,
+}
+
+impl CoordinateSteps {
+    /// Iterate over the rows of `coords`, with an error for each invalid one.
+    pub fn rows(&self) -> impl Iterator<Item = Result<&[f64], CoordinateError>> {
+        rows(&self.coords, &self.status)
+    }
+}
+
+fn rows<'a>(
+    coords: &'a [f64],
+    status: &'a [u32],
+) -> impl Iterator<Item = Result<&'a [f64], CoordinateError>> {
+    let naxis = coords.len().checked_div(status.len()).unwrap_or(0).max(1);
+    coords
+        .chunks_exact(naxis)
+        .zip(status)
+        .map(|(row, &status)| match status {
+            0 if row.iter().all(|value| value.is_finite()) => Ok(row),
+            0 => Err(CoordinateError::NonFiniteOutput),
+            _ => Err(CoordinateError::InvalidCoordinate {
+                fits_axis_mask: status,
+            }),
+        })
 }
 
 /// Caller-owned output of a transform with WCSLIB's intermediate results.
@@ -95,8 +126,9 @@ pub(crate) enum Direction {
 /// To change a value, go back with [`Wcs::into_params`] or
 /// [`Wcs::to_params`] and call [`WcsParams::set`] again.
 ///
-/// A value can move to another thread. Each thread needs its own, because
-/// WCSLIB writes to the struct when it transforms. Use [`Clone`] to share.
+/// A value can move to another thread, but not be shared by threads, because
+/// WCSLIB writes to its internals when it transforms. Give each thread a
+/// [`Clone`].
 ///
 /// ```
 /// use wcslib_rust::{PixelOrigin, Wcs};
@@ -115,7 +147,7 @@ pub(crate) enum Direction {
 ///     card[..text.len()].copy_from_slice(text.as_bytes());
 ///     card
 /// });
-/// let mut wcs = Wcs::from_fits_cards(&cards)?;
+/// let wcs = Wcs::from_fits_cards(&cards)?;
 /// assert_eq!(wcs.naxis(), 3);
 /// assert_eq!(wcs.spectral_axis(), Some(2));
 /// assert_eq!(wcs.cunit(), ["deg", "deg", "Hz"]);
@@ -171,9 +203,14 @@ impl Wcs {
         Self::from_set_params(unsafe { WcsParams::from_ptr(native) })
     }
 
-    /// The `struct wcsprm` for WCSLIB calls that keep it set up.
-    pub(crate) fn as_mut_ptr(&mut self) -> *mut c_void {
-        self.params.0.as_mut_ptr()
+    /// The `struct wcsprm` for WCSLIB calls that keep it set up and change
+    /// neither keyword values nor derived values.
+    ///
+    /// Such calls can write `err` and scratch members. This is sound behind
+    /// `&self` because the type is not `Sync` and no Rust reference points to
+    /// those members.
+    pub(crate) fn as_call_ptr(&self) -> *mut c_void {
+        self.params.0.as_ptr().cast_mut()
     }
 
     /// Give up the setup to change keyword values.
@@ -261,7 +298,7 @@ impl Wcs {
     /// coordinates are reported in [`Coordinates::status`].
     #[doc(alias = "wcsp2s")]
     pub fn pixel_to_world(
-        &mut self,
+        &self,
         pixels: &[f64],
         origin: PixelOrigin,
     ) -> Result<Coordinates, Error> {
@@ -277,11 +314,7 @@ impl Wcs {
     ///
     /// As for [`Self::pixel_to_world`].
     #[doc(alias = "wcss2p")]
-    pub fn world_to_pixel(
-        &mut self,
-        world: &[f64],
-        origin: PixelOrigin,
-    ) -> Result<Coordinates, Error> {
+    pub fn world_to_pixel(&self, world: &[f64], origin: PixelOrigin) -> Result<Coordinates, Error> {
         self.allocate(world, origin, Direction::WorldToPixel)
     }
 
@@ -296,7 +329,7 @@ impl Wcs {
     /// output slice has the wrong length.
     #[doc(alias = "wcsp2s")]
     pub fn pixel_to_world_into(
-        &mut self,
+        &self,
         pixels: &[f64],
         origin: PixelOrigin,
         world: &mut [f64],
@@ -312,7 +345,7 @@ impl Wcs {
     /// As for [`Self::pixel_to_world_into`].
     #[doc(alias = "wcss2p")]
     pub fn world_to_pixel_into(
-        &mut self,
+        &self,
         world: &[f64],
         origin: PixelOrigin,
         pixels: &mut [f64],
@@ -328,7 +361,7 @@ impl Wcs {
     /// As for [`Self::pixel_to_world`].
     #[doc(alias = "wcsp2s")]
     pub fn pixel_to_world_steps(
-        &mut self,
+        &self,
         pixels: &[f64],
         origin: PixelOrigin,
     ) -> Result<CoordinateSteps, Error> {
@@ -342,7 +375,7 @@ impl Wcs {
     /// As for [`Self::pixel_to_world`].
     #[doc(alias = "wcss2p")]
     pub fn world_to_pixel_steps(
-        &mut self,
+        &self,
         world: &[f64],
         origin: PixelOrigin,
     ) -> Result<CoordinateSteps, Error> {
@@ -356,7 +389,7 @@ impl Wcs {
     /// As for [`Self::pixel_to_world_into`].
     #[doc(alias = "wcsp2s")]
     pub fn pixel_to_world_steps_into(
-        &mut self,
+        &self,
         pixels: &[f64],
         origin: PixelOrigin,
         output: CoordinateStepsMut<'_>,
@@ -371,7 +404,7 @@ impl Wcs {
     /// As for [`Self::pixel_to_world_into`].
     #[doc(alias = "wcss2p")]
     pub fn world_to_pixel_steps_into(
-        &mut self,
+        &self,
         world: &[f64],
         origin: PixelOrigin,
         output: CoordinateStepsMut<'_>,
@@ -380,7 +413,7 @@ impl Wcs {
     }
 
     fn allocate(
-        &mut self,
+        &self,
         input: &[f64],
         origin: PixelOrigin,
         direction: Direction,
@@ -395,7 +428,7 @@ impl Wcs {
     }
 
     fn allocate_steps(
-        &mut self,
+        &self,
         input: &[f64],
         origin: PixelOrigin,
         direction: Direction,
@@ -420,7 +453,7 @@ impl Wcs {
     }
 
     fn transform_steps(
-        &mut self,
+        &self,
         input: &[f64],
         origin: PixelOrigin,
         direction: Direction,
@@ -442,7 +475,7 @@ impl Wcs {
     }
 
     fn transform(
-        &mut self,
+        &self,
         input: &[f64],
         origin: PixelOrigin,
         direction: Direction,
@@ -486,7 +519,7 @@ impl Wcs {
 
     // Keep the large stack frame separate from calls using the small buffer.
     #[inline(never)]
-    fn transform_chunks<const SIZE: usize>(&mut self, batch: Batch<'_>) -> Result<(), Error> {
+    fn transform_chunks<const SIZE: usize>(&self, batch: Batch<'_>) -> Result<(), Error> {
         let naxis = self.naxis();
         let inverse = batch.direction == Direction::WorldToPixel;
         let mut finite = [0.0; SIZE];
@@ -583,7 +616,7 @@ impl Wcs {
     /// values of rows with a nonzero status are undefined.
     #[allow(clippy::too_many_arguments, reason = "mirrors the WCSLIB function")]
     pub(crate) fn call(
-        &mut self,
+        &self,
         direction: Direction,
         input: &[f64],
         output: &mut [f64],
@@ -604,11 +637,12 @@ impl Wcs {
             .map_err(|_| Error::InvalidArgument("too many coordinates for one call"))?;
         let inverse = direction == Direction::WorldToPixel;
         let mut error = ShimError::new();
-        // SAFETY: the struct is set up and borrowed exclusively. The lengths
-        // are checked above. u32 and c_int have the same layout.
+        // SAFETY: the struct is set up, used by this thread alone and not
+        // changed beyond err. The lengths are checked above. u32 and c_int
+        // have the same layout.
         let result = unsafe {
             native::wcsr_transform(
-                self.as_mut_ptr(),
+                self.as_call_ptr(),
                 c_int::from(inverse),
                 count,
                 input.as_ptr(),

@@ -215,10 +215,11 @@ pub enum CoordinateError {
     LatitudeOutOfRange,
     /// WCSLIB rejected one or more elements of this coordinate.
     InvalidCoordinate {
-        /// Raw WCSLIB row status. Bit 0 reports FITS axis 1 and bit 1 FITS
-        /// axis 2. In pixel-to-world they flag pixel coordinate elements.
-        /// In world-to-pixel they flag world coordinate elements in the
-        /// original FITS order. A coupled celestial projection can flag both.
+        /// Raw WCSLIB row status. Bit 0 reports FITS axis 1, bit 1 FITS
+        /// axis 2 and so on. In pixel-to-world they flag pixel coordinate
+        /// elements. In world-to-pixel they flag world coordinate elements in
+        /// the original FITS order. A coupled celestial projection flags both
+        /// of its axes.
         fits_axis_mask: u32,
     },
     /// WCSLIB returned NaN or infinity without flagging the row.

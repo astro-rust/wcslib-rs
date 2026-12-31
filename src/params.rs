@@ -288,7 +288,7 @@ pub struct PsCard {
 /// params.set_crpix(&[1.0, 1.0])?;
 /// params.set_crval(&[83.0, 22.0])?;
 /// params.set_cdelt(&[-0.025, 0.025])?;
-/// let mut wcs = params.set()?;
+/// let wcs = params.set()?;
 /// let world = wcs.pixel_to_world(&[0.0, 0.0], PixelOrigin::ZeroBased)?;
 /// assert_eq!(world.status, [0]);
 /// assert!((world.coords[0] - 83.0).abs() < 1e-10);

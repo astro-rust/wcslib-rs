@@ -72,7 +72,7 @@ impl CelestialWcs {
     /// [`CoordinateResult`].
     #[doc(alias = "wcsp2s")]
     pub fn pixel_to_world(
-        &mut self,
+        &self,
         pixels: &[[f64; 2]],
         origin: PixelOrigin,
     ) -> Result<Vec<CoordinateResult>, Error> {
@@ -91,7 +91,7 @@ impl CelestialWcs {
     /// [`CoordinateResult`].
     #[doc(alias = "wcss2p")]
     pub fn world_to_pixel(
-        &mut self,
+        &self,
         world: &[[f64; 2]],
         origin: PixelOrigin,
     ) -> Result<Vec<CoordinateResult>, Error> {
@@ -99,7 +99,7 @@ impl CelestialWcs {
     }
 
     fn transform(
-        &mut self,
+        &self,
         coords: &[[f64; 2]],
         origin: PixelOrigin,
         inverse: bool,
@@ -118,7 +118,7 @@ impl CelestialWcs {
     // Keep the large stack frame separate from calls using the small buffer.
     #[inline(never)]
     fn transform_with_capacity<const CAPACITY: usize>(
-        &mut self,
+        &self,
         coords: &[[f64; 2]],
         origin: PixelOrigin,
         inverse: bool,

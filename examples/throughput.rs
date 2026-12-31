@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "size repetitions forward_ns_per_row inverse_ns_per_row check_lon check_lat check_x check_y"
     );
-    let mut wcs = CelestialWcs::from_fits_cards(&header)?;
+    let wcs = CelestialWcs::from_fits_cards(&header)?;
     let origin = PixelOrigin::FitsOneBased;
     for size in [1, 16, 17, 32, 64, 128, 129, 1024, 1025, 100_000] {
         let repeats = (target_rows / size).max(1);
