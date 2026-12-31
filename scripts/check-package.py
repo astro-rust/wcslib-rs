@@ -61,9 +61,13 @@ def package_pair(root: Path, scratch: Path) -> tuple[Path, Path]:
     required = (
         "COPYING",
         "COPYING.LESSER",
+        "C/fitshdr.l",
+        "C/wcsbth.l",
         "C/wcspih.l",
         "C/wcsulex.l",
         "C/wcsutrn.l",
+        "C/flexed/fitshdr.c",
+        "C/flexed/wcsbth.c",
         "C/flexed/wcspih.c",
         "C/flexed/wcsulex.c",
         "C/flexed/wcsutrn.c",

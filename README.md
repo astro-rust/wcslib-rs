@@ -170,7 +170,7 @@ reports the rejected card count and leaves diagnostic configuration to the host.
 Pass multiple positions as a single slice. The wrapper transforms large inputs
 in bounded chunks and preserves input order.
 
-The C adapter owns the WCSLIB structures and frees them when the Rust handle
+The C shim owns the WCSLIB structures and frees them when the Rust handle
 is dropped. Rust validates cards and coordinates, borrows the handle exclusively
 during each transform, and passes separate, sized scratch arrays to C. Each thread
 can create its own handle. Host code must leave WCSLIB's process-wide configuration

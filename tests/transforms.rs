@@ -2,7 +2,7 @@
 mod wcs_checks;
 
 use wcs_checks::{ALTERNATE, FITS, TAN, ZERO, cards, near};
-use wcslib_rust::{CoordinateError, Error, Wcs};
+use wcslib_rust::{CoordinateError, Error, ErrorKind, LibraryError, Wcs};
 
 #[test]
 fn tan_reference_and_rotation_use_pixel_centers() {
@@ -233,11 +233,12 @@ fn refuses_a_third_image_or_wcs_axis() {
 fn refuses_tabular_coordinates_and_image_distortions() {
     // Without the PS cards, WCSLIB cannot identify the coordinate table.
     let malformed = header_error(&TAN.replace("TAN", "TAB"));
-    let Error::Library {
-        operation: "wcspih",
+    let Error::Library(LibraryError {
+        function: "wcspih",
+        kind: ErrorKind::InvalidTable,
         status,
-        message,
-    } = malformed
+        ref message,
+    }) = malformed
     else {
         panic!("expected a table reference error from wcspih, got {malformed:?}");
     };
@@ -286,11 +287,12 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
     assert!(matches!(header_error(&linear), Error::UnsupportedHeader(_)));
 
     let error = header_error(&TAN.replace("TAN", "XYZ"));
-    let Error::Library {
-        operation: "wcsset",
+    let Error::Library(LibraryError {
+        function: "wcsset",
         status,
-        message,
-    } = error
+        ref message,
+        ..
+    }) = error
     else {
         panic!("expected failed WCS setup, got {error:?}");
     };
@@ -298,7 +300,7 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
     assert!(status > 0 && !message.is_empty());
     assert!(display.contains("wcsset"));
     assert!(display.contains(&status.to_string()));
-    assert!(display.contains(message));
+    assert!(display.contains(message.as_str()));
 }
 
 #[test]
@@ -381,10 +383,10 @@ fn sets_up_only_the_selected_wcs_and_still_parses_the_whole_header() {
         let header = cards(&header);
         assert!(matches!(
             Wcs::from_fits_cards_with_key(&header, invalid),
-            Err(Error::Library {
-                operation: "wcsset",
+            Err(Error::Library(LibraryError {
+                function: "wcsset",
                 ..
-            }),
+            })),
         ));
         assert!(Wcs::from_fits_cards_with_key(&header, valid).is_ok());
     }

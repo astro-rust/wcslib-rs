@@ -78,7 +78,7 @@ locked Python environment and run both test targets.
 uv run --locked cargo llvm-cov --locked --test transforms --test astropy --text -- --include-ignored
 ```
 
-To include the C adapter, use Clang and LLVM tools compatible with the LLVM
+To include the C shim, use Clang and LLVM tools compatible with the LLVM
 version printed by `rustc -vV`. Set `LLVM_COV` and `LLVM_PROFDATA` if you
 need to select matching tools explicitly.
 

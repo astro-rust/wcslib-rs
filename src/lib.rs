@@ -4,9 +4,28 @@
 // Keep the native provider's WCSLIB link in the final library.
 extern crate wcslib_src as _;
 
-use std::ffi::{CStr, c_char, c_int};
-use std::fmt;
+mod error;
+#[allow(dead_code, reason = "shared helpers that the modules start to use")]
+mod ffi;
+
+pub mod celestial;
+pub mod distortion;
+pub mod fix;
+pub mod header_parse;
+pub mod header_write;
+pub mod linear;
+pub mod ops;
+pub mod params_ext;
+pub mod projection;
+pub mod spectral;
+pub mod sphere;
+pub mod tabular;
+pub mod units;
+
+use std::ffi::{c_char, c_int};
 use std::ptr::{self, NonNull};
+
+pub use error::{CoordinateError, Error, ErrorKind, LibraryError};
 
 const SMALL_BATCH: usize = 16;
 const MEDIUM_BATCH: usize = 128;
@@ -21,109 +40,6 @@ pub enum PixelOrigin {
     FitsOneBased,
 }
 
-/// A failure that prevents constructing a WCS or transforming a whole batch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Error {
-    /// No FITS cards were supplied.
-    EmptyHeader,
-    /// The header exceeds the byte count supported by WCSLIB.
-    HeaderTooLarge,
-    /// Byte count of the partial final card in a contiguous header.
-    TruncatedCard(usize),
-    /// Zero-based index of a malformed input card.
-    InvalidCard(usize),
-    /// Number of WCS cards rejected by the strict header parser.
-    RejectedWcsCards(u32),
-    /// The header contains no WCS without an alternate-letter suffix.
-    NoPrimaryWcs,
-    /// The key is neither a space nor an uppercase ASCII letter.
-    InvalidWcsKey(char),
-    /// The header contains no WCS for the requested alternate key.
-    NoAlternateWcs(char),
-    /// The header uses an unsupported feature, with a description of the feature.
-    UnsupportedHeader(&'static str),
-    /// WCSLIB returned unterminated CTYPE or RADESYS metadata.
-    InvalidMetadata,
-    /// Allocation of the native WCS handle failed.
-    Allocation,
-    /// WCSLIB failed to parse, initialize or transform coordinates.
-    Library {
-        /// The WCSLIB function that failed.
-        operation: &'static str,
-        /// The status code returned by that function.
-        status: i32,
-        /// The corresponding WCSLIB message or a fallback for an unknown code.
-        message: &'static str,
-    },
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyHeader => f.write_str("FITS header has no cards"),
-            Self::HeaderTooLarge => f.write_str("FITS header exceeds the WCSLIB size limit"),
-            Self::TruncatedCard(bytes) => {
-                write!(f, "FITS header ends with {bytes} bytes of an 80-byte card")
-            }
-            Self::InvalidCard(index) => write!(f, "malformed FITS card at index {index}"),
-            Self::RejectedWcsCards(count) => write!(f, "WCSLIB rejected {count} FITS WCS cards"),
-            Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
-            Self::InvalidWcsKey(key) => {
-                write!(f, "invalid FITS WCS key {key:?}. Use a space or A–Z")
-            }
-            Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key {key:?}"),
-            Self::UnsupportedHeader(reason) => write!(f, "unsupported FITS WCS: {reason}"),
-            Self::InvalidMetadata => f.write_str("WCSLIB returned unterminated header metadata"),
-            Self::Allocation => f.write_str("could not allocate WCS handle"),
-            Self::Library {
-                operation,
-                status,
-                message,
-            } => write!(f, "WCSLIB {operation} failed ({status}): {message}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-/// Failure of a single input coordinate in an otherwise usable batch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CoordinateError {
-    /// At least one input element is NaN or infinite.
-    NonFiniteInput,
-    /// An input world latitude is outside the inclusive range −90° to 90°.
-    LatitudeOutOfRange,
-    /// WCSLIB rejected one or more elements of this coordinate.
-    InvalidCoordinate {
-        /// Raw WCSLIB row status. Bit 0 reports FITS axis 1 and bit 1 FITS
-        /// axis 2. In pixel-to-world they flag pixel coordinate elements.
-        /// In world-to-pixel they flag world coordinate elements in the
-        /// original FITS order. A coupled celestial projection can flag both.
-        fits_axis_mask: u32,
-    },
-    /// WCSLIB returned NaN or infinity without flagging the row.
-    NonFiniteOutput,
-}
-
-impl fmt::Display for CoordinateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NonFiniteInput => f.write_str("input coordinate is non-finite"),
-            Self::LatitudeOutOfRange => f.write_str("latitude is outside [-90, 90] degrees"),
-            Self::InvalidCoordinate { fits_axis_mask } => {
-                write!(
-                    f,
-                    "coordinate is invalid (FITS axis mask {fits_axis_mask:#b})"
-                )
-            }
-            Self::NonFiniteOutput => f.write_str("transformed coordinate is non-finite"),
-        }
-    }
-}
-
-impl std::error::Error for CoordinateError {}
-
 /// A transformed pair, or the failure of that row.
 pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 
@@ -132,7 +48,7 @@ pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 /// Create a separate handle on each thread. WCSLIB's process-wide settings
 /// must remain unchanged while any host code is using the library.
 pub struct Wcs {
-    native: NonNull<ffi::Handle>,
+    native: NonNull<native::Handle>,
     longitude_axis: usize,
     ctype: [String; 2],
     radesys: String,
@@ -209,11 +125,12 @@ impl Wcs {
             return Err(Error::InvalidWcsKey(key));
         }
         let cards = validate_header(cards, key)?;
+        ffi::init();
         let count = cards.len() as c_int;
         // wcspih accepts a writable pointer. Keep the caller's cards immutable.
         let mut cards = cards.to_vec();
         let mut handle = ptr::null_mut();
-        let mut metadata = ffi::Metadata {
+        let mut metadata = native::Metadata {
             ctype: [[0; 72]; 2],
             radesys: [0; 72],
             longitude_axis: 0,
@@ -223,7 +140,7 @@ impl Wcs {
         // cards. The validated ASCII key fits in c_char and all output
         // pointers refer to correctly sized local values.
         let status = unsafe {
-            ffi::wcsr_open(
+            native::wcsr_open(
                 cards.as_mut_ptr().cast::<c_char>(),
                 count,
                 key as c_char,
@@ -249,10 +166,10 @@ impl Wcs {
                 ));
             }
             10 => return Err(Error::InvalidMetadata),
-            _ => unreachable!("unknown adapter status {status}"),
+            _ => unreachable!("unknown shim status {status}"),
         }
         Ok(Self {
-            native: NonNull::new(handle).expect("successful adapter call returns a handle"),
+            native: NonNull::new(handle).expect("successful shim call returns a handle"),
             longitude_axis: metadata.longitude_axis as usize,
             ctype: metadata.ctype.map(metadata_string),
             radesys: metadata_string(metadata.radesys),
@@ -377,7 +294,7 @@ impl Wcs {
                 // access. The six disjoint contiguous arrays have at least
                 // count rows, with stride 2 for input, output and image.
                 let status = unsafe {
-                    ffi::wcsr_transform(
+                    native::wcsr_transform(
                         self.native.as_ptr(),
                         c_int::from(inverse),
                         count as c_int,
@@ -424,7 +341,7 @@ impl Wcs {
 impl Drop for Wcs {
     fn drop(&mut self) {
         // SAFETY: this is the only owner of the handle returned by wcsr_open.
-        unsafe { ffi::wcsr_free(self.native.as_ptr()) }
+        unsafe { native::wcsr_free(self.native.as_ptr()) }
     }
 }
 
@@ -527,18 +444,21 @@ fn metadata_string(field: [u8; 72]) -> String {
     String::from_utf8_lossy(&field[..end]).trim_end().to_owned()
 }
 
-fn library_error(operation: &'static str, header_status: bool, status: c_int) -> Error {
-    // SAFETY: the adapter always returns a non-null static, NUL-terminated
-    // string (a WCSLIB status string or the adapter's default).
-    let message = unsafe { CStr::from_ptr(ffi::wcsr_message(c_int::from(header_status), status)) };
-    Error::Library {
-        operation,
-        status,
-        message: message.to_str().unwrap_or("WCSLIB error"),
-    }
+fn library_error(function: &'static str, header_status: bool, status: c_int) -> Error {
+    // SAFETY: the shim returns a static, NUL-terminated string.
+    let text =
+        unsafe { ffi::status_text(native::wcsr_message(c_int::from(header_status), status)) };
+    let kind = if header_status {
+        ErrorKind::from_wcshdr_status(status)
+    } else {
+        ErrorKind::from_wcs_status(status)
+    };
+    ffi::ShimError::new()
+        .into_library_error(function, kind, status, &text)
+        .into()
 }
 
-mod ffi {
+mod native {
     use std::ffi::{c_char, c_double, c_int};
 
     #[repr(C)]
