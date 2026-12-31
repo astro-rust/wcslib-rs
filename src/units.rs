@@ -111,8 +111,8 @@ impl UnitConversion {
 #[doc(alias = "wcsunits")]
 pub fn conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
     let result = raw_conversion(have, want)?;
-    // Between ln() and log() the offset must be in the logarithm of the target.
-    // Take it from the inverse conversion, which is exact in both directions.
+    // From ln() to log() the offset must be a base 10 logarithm. Invert the
+    // conversion from log() to ln() to get it.
     if result.offset != 0.0
         && parse(have)?.function == Some(UnitFunction::Ln)
         && parse(want)?.function == Some(UnitFunction::Log10)
@@ -412,6 +412,7 @@ pub struct Translation {
 /// Wraps `wcsutrne`. It knows names such as `DEG`, `degrees`, `KELVIN`,
 /// `MHZ` or `SEC`, also in compound units, and keeps everything else. The
 /// result is not checked: pass it to [`parse`] or [`conversion`].
+/// `Ohm` becomes `ohm`, which WCSLIB accepts as well.
 ///
 /// ```
 /// use wcslib_rust::units::{self, AmbiguousUnits};
