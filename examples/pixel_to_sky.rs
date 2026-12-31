@@ -1,6 +1,6 @@
 //! Convert example TAN image pixels to ICRS right ascension and declination.
 
-use wcslib_rust::{PixelOrigin, Wcs};
+use wcslib_rust::{CelestialWcs, PixelOrigin};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The sample lists one FITS card per line. Pad each card to 80 bytes.
@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(card)
         })
         .collect::<Result<Vec<_>, &str>>()?;
-    let mut wcs = Wcs::from_fits_cards(&cards)?;
+    let wcs = CelestialWcs::from_fits_cards(&cards)?;
 
     let pixels = [
         [127.5, 127.5], // Reference point at FITS CRPIX = (128.5, 128.5).

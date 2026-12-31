@@ -1,7 +1,8 @@
 #include "wcsr.h"
 
-#include <string.h>
-#include <wcs.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wcsmath.h>
 #include <wcsprintf.h>
 
 void wcsr_init(void)
@@ -39,12 +40,29 @@ void wcsr_copy_error(const struct wcserr *err, struct wcsr_error *output)
     wcsr_copy_text(output->message, err->msg, sizeof(output->message));
 }
 
-int wcsr_capture_begin(void)
+char *wcsr_capture(void (*call)(void *), void *data)
 {
-    return wcsprintf_set(NULL);
+    if (wcsprintf_set(NULL)) {
+        return NULL;
+    }
+    call(data);
+    const char *buffer = wcsprintf_buf();
+    size_t size = buffer != NULL ? strlen(buffer) + 1 : 1;
+    char *text = malloc(size);
+    if (text != NULL) {
+        wcsr_copy_text(text, buffer, size);
+    }
+    // Release the buffer of this thread.
+    wcsprintf_set(stdout);
+    return text;
 }
 
-const char *wcsr_capture_text(void)
+void wcsr_free_text(char *text)
 {
-    return wcsprintf_buf();
+    free(text);
+}
+
+double wcsr_undefined(void)
+{
+    return UNDEFINED;
 }
