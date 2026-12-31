@@ -46,19 +46,19 @@ const char *wcsr_cel_text(int status)
                : NULL;
 }
 
-// 1 for bad projection parameters, 2 for an invalid and 3 for an
-// ill-conditioned transformation, 0 for any other status.
-int wcsr_cel_failure(int status)
+int wcsr_cel_kind(int status)
 {
     switch (status) {
+    case CELERR_NULL_POINTER:
+        return WCSR_KIND_NULL_POINTER;
     case CELERR_BAD_PARAM:
-        return 1;
+        return WCSR_KIND_INVALID_PARAMETER;
     case CELERR_BAD_COORD_TRANS:
-        return 2;
+        return WCSR_KIND_INVALID_TRANSFORMATION;
     case CELERR_ILL_COORD_TRANS:
-        return 3;
+        return WCSR_KIND_ILL_CONDITIONED_TRANSFORMATION;
     default:
-        return 0;
+        return WCSR_KIND_OTHER;
     }
 }
 

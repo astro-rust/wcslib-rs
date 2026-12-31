@@ -43,9 +43,16 @@ const char *wcsr_prj_text(int status)
                : NULL;
 }
 
-int wcsr_prj_is_bad_parameter(int status)
+int wcsr_prj_kind(int status)
 {
-    return status == PRJERR_BAD_PARAM;
+    switch (status) {
+    case PRJERR_NULL_POINTER:
+        return WCSR_KIND_NULL_POINTER;
+    case PRJERR_BAD_PARAM:
+        return WCSR_KIND_INVALID_PARAMETER;
+    default:
+        return WCSR_KIND_OTHER;
+    }
 }
 
 void wcsr_prj_store(struct prjprm *projection,

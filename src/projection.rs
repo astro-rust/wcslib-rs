@@ -17,14 +17,14 @@
 //! assert_eq!(projection.name(), "gnomonic");
 //!
 //! // The native pole is the tangent point. One degree away from it:
-//! let (plane, status) = projection.native_to_plane(&[[90.0, 89.0]])?;
-//! assert_eq!(status, [0]);
-//! assert!((plane[0][0] - 1.0_f64.to_radians().tan().to_degrees()).abs() < 1e-12);
+//! let plane = projection.native_to_plane(&[[90.0, 89.0]])?;
+//! assert_eq!(plane.status, [0]);
+//! assert!((plane.coords[0][0] - 1.0_f64.to_radians().tan().to_degrees()).abs() < 1e-12);
 //!
 //! // The other hemisphere has no image in a gnomonic projection.
-//! let (plane, status) = projection.native_to_plane(&[[0.0, -10.0]])?;
-//! assert_eq!(status, [1]);
-//! assert!(plane[0][0].is_nan());
+//! let plane = projection.native_to_plane(&[[0.0, -10.0]])?;
+//! assert_eq!(plane.status, [1]);
+//! assert!(plane.coords[0][0].is_nan());
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -335,7 +335,7 @@ impl ProjectionBuilder {
     #[doc(alias = "prjini")]
     #[doc(alias = "prjset")]
     pub fn build(&self) -> Result<Projection, Error> {
-        ffi::init();
+        ffi::init()?;
         let settings = self.settings()?;
         let mut status = 0;
         let mut error = ShimError::new();
@@ -403,6 +403,24 @@ impl ProjectionBuilder {
             settings.fiducial_given = 1;
         }
         Ok(settings)
+    }
+}
+
+/// Transformed points with a status for each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Points {
+    /// Pairs in the order of the input. Invalid points hold NaN.
+    pub coords: Vec<[f64; 2]>,
+    /// 0 for a valid point, 1 for an invalid one.
+    pub status: Vec<u32>,
+}
+
+impl Points {
+    fn new(len: usize) -> Self {
+        Self {
+            coords: vec![[0.0; 2]; len],
+            status: vec![0; len],
+        }
     }
 }
 
@@ -600,19 +618,15 @@ impl Projection {
     /// Convert plane coordinates `[x, y]` to native `[phi, theta]` in degrees.
     /// Wraps `prjx2s`.
     ///
-    /// The second vector holds a status per point: 0 if it is valid. An
-    /// invalid point has status 1 and NaN coordinates.
-    ///
     /// # Errors
     ///
     /// Returns [`Error::Library`] if the projection cannot be inverted at
     /// all, which happens for `ZPN` with a constant polynomial.
     #[doc(alias = "prjx2s")]
-    pub fn plane_to_native(&self, plane: &[[f64; 2]]) -> Result<(Vec<[f64; 2]>, Vec<u32>), Error> {
-        let mut native = vec![[0.0; 2]; plane.len()];
-        let mut status = vec![0; plane.len()];
-        self.plane_to_native_into(plane, &mut native, &mut status)?;
-        Ok((native, status))
+    pub fn plane_to_native(&self, plane: &[[f64; 2]]) -> Result<Points, Error> {
+        let mut points = Points::new(plane.len());
+        self.plane_to_native_into(plane, &mut points.coords, &mut points.status)?;
+        Ok(points)
     }
 
     /// [`Self::plane_to_native`] into existing storage.
@@ -633,18 +647,16 @@ impl Projection {
     /// Wraps `prjs2x`.
     ///
     /// Any longitude is accepted. WCSLIB does not check that the latitude is
-    /// within ±90 degrees. The status is the same as in
-    /// [`Self::plane_to_native`].
+    /// within ±90 degrees.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call.
     #[doc(alias = "prjs2x")]
-    pub fn native_to_plane(&self, native: &[[f64; 2]]) -> Result<(Vec<[f64; 2]>, Vec<u32>), Error> {
-        let mut plane = vec![[0.0; 2]; native.len()];
-        let mut status = vec![0; native.len()];
-        self.native_to_plane_into(native, &mut plane, &mut status)?;
-        Ok((plane, status))
+    pub fn native_to_plane(&self, native: &[[f64; 2]]) -> Result<Points, Error> {
+        let mut points = Points::new(native.len());
+        self.native_to_plane_into(native, &mut points.coords, &mut points.status)?;
+        Ok(points)
     }
 
     /// [`Self::native_to_plane`] into existing storage.
@@ -720,7 +732,7 @@ impl Projection {
     #[doc(alias = "prjprt")]
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: the projection is valid, and capture holds the print lock.
-        let (_, text) = ffi::capture(|| unsafe { native::wcsr_prj_print(self.native.as_ptr()) });
+        let (_, text) = ffi::capture(|| unsafe { native::wcsr_prj_print(self.native.as_ptr()) })?;
         Ok(text)
     }
 }
@@ -781,16 +793,11 @@ pub(crate) fn finite_points(input: &[[f64; 2]], points: &mut [[f64; 2]; CHUNK]) 
 
 fn library_error(function: &'static str, status: c_int, error: ShimError) -> Error {
     // SAFETY: both functions accept any status and the text is static.
-    let (bad_parameter, text) = unsafe {
+    let (kind, text) = unsafe {
         (
-            native::wcsr_prj_is_bad_parameter(status) != 0,
+            ErrorKind::from_shim(native::wcsr_prj_kind(status)),
             ffi::status_text(native::wcsr_prj_text(status)),
         )
-    };
-    let kind = if bad_parameter {
-        ErrorKind::InvalidParameter
-    } else {
-        ErrorKind::Other
     };
     error
         .into_library_error(function, kind, status, &text)
@@ -874,7 +881,7 @@ pub(crate) mod native {
         #[cfg(test)]
         pub fn wcsr_prj_code(index: c_int) -> *const c_char;
         pub fn wcsr_prj_text(status: c_int) -> *const c_char;
-        pub fn wcsr_prj_is_bad_parameter(status: c_int) -> c_int;
+        pub fn wcsr_prj_kind(status: c_int) -> c_int;
         pub fn wcsr_prj_new(
             settings: *const Settings,
             status: *mut c_int,

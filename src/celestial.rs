@@ -20,8 +20,8 @@
 //!
 //! let points = celestial.plane_to_sky(&[[0.0, 0.0], [0.0, 1.0]])?;
 //! assert_eq!(points.status, [0, 0]);
-//! assert!((points.sky[0][0] - 83.6).abs() < 1e-12);
-//! assert!((points.sky[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
+//! assert!((points.coords[0][0] - 83.6).abs() < 1e-12);
+//! assert!((points.coords[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 
@@ -134,7 +134,7 @@ impl CelestialBuilder {
     #[doc(alias = "celini")]
     #[doc(alias = "celset")]
     pub fn build(&self) -> Result<Celestial, Error> {
-        ffi::init();
+        ffi::init()?;
         let projection = self.projection.settings()?;
         let settings = self.settings()?;
         let mut status = 0;
@@ -201,26 +201,26 @@ impl CelestialBuilder {
     }
 }
 
-/// Result of [`Celestial::plane_to_sky`], one row per input point.
+/// Transformed points with their native coordinates and a status for each.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SkyPoints {
-    /// Celestial `[longitude, latitude]`, NaN for invalid points.
-    pub sky: Vec<[f64; 2]>,
-    /// Native `[phi, theta]`, NaN for invalid points.
+pub struct CelestialPoints {
+    /// Pairs in the order of the input, `[longitude, latitude]` on the sky or
+    /// `[x, y]` in the plane. Invalid points hold NaN.
+    pub coords: Vec<[f64; 2]>,
+    /// Native `[phi, theta]` of the points. Invalid points hold NaN.
     pub native: Vec<[f64; 2]>,
     /// 0 for a valid point, 1 for an invalid one.
     pub status: Vec<u32>,
 }
 
-/// Result of [`Celestial::sky_to_plane`], one row per input point.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlanePoints {
-    /// Plane coordinates `[x, y]`, NaN for invalid points.
-    pub plane: Vec<[f64; 2]>,
-    /// Native `[phi, theta]`, NaN for invalid points.
-    pub native: Vec<[f64; 2]>,
-    /// 0 for a valid point, 1 for an invalid one.
-    pub status: Vec<u32>,
+impl CelestialPoints {
+    fn new(len: usize) -> Self {
+        Self {
+            coords: vec![[0.0; 2]; len],
+            native: vec![[0.0; 2]; len],
+            status: vec![0; len],
+        }
+    }
 }
 
 /// A celestial coordinate transformation that is ready to use.
@@ -344,17 +344,13 @@ impl Celestial {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
-    /// points are reported in [`SkyPoints::status`].
+    /// points are reported in [`CelestialPoints::status`].
     #[doc(alias = "celx2s")]
-    pub fn plane_to_sky(&self, plane: &[[f64; 2]]) -> Result<SkyPoints, Error> {
-        let mut points = SkyPoints {
-            sky: vec![[0.0; 2]; plane.len()],
-            native: vec![[0.0; 2]; plane.len()],
-            status: vec![0; plane.len()],
-        };
+    pub fn plane_to_sky(&self, plane: &[[f64; 2]]) -> Result<CelestialPoints, Error> {
+        let mut points = CelestialPoints::new(plane.len());
         self.plane_to_sky_into(
             plane,
-            &mut points.sky,
+            &mut points.coords,
             &mut points.native,
             &mut points.status,
         )?;
@@ -384,17 +380,13 @@ impl Celestial {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
-    /// points are reported in [`PlanePoints::status`].
+    /// points are reported in [`CelestialPoints::status`].
     #[doc(alias = "cels2x")]
-    pub fn sky_to_plane(&self, sky: &[[f64; 2]]) -> Result<PlanePoints, Error> {
-        let mut points = PlanePoints {
-            plane: vec![[0.0; 2]; sky.len()],
-            native: vec![[0.0; 2]; sky.len()],
-            status: vec![0; sky.len()],
-        };
+    pub fn sky_to_plane(&self, sky: &[[f64; 2]]) -> Result<CelestialPoints, Error> {
+        let mut points = CelestialPoints::new(sky.len());
         self.sky_to_plane_into(
             sky,
-            &mut points.plane,
+            &mut points.coords,
             &mut points.native,
             &mut points.status,
         )?;
@@ -487,7 +479,7 @@ impl Celestial {
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: the transformation is valid, and capture holds the print
         // lock.
-        let (_, text) = ffi::capture(|| unsafe { native::wcsr_cel_print(self.native.as_ptr()) });
+        let (_, text) = ffi::capture(|| unsafe { native::wcsr_cel_print(self.native.as_ptr()) })?;
         Ok(text)
     }
 }
@@ -529,17 +521,11 @@ impl fmt::Debug for Celestial {
 
 fn library_error(function: &'static str, status: c_int, error: ShimError) -> Error {
     // SAFETY: both functions accept any status and the text is static.
-    let (failure, text) = unsafe {
+    let (kind, text) = unsafe {
         (
-            native::wcsr_cel_failure(status),
+            ErrorKind::from_shim(native::wcsr_cel_kind(status)),
             ffi::status_text(native::wcsr_cel_text(status)),
         )
-    };
-    let kind = match failure {
-        1 => ErrorKind::InvalidParameter,
-        2 => ErrorKind::InvalidTransformation,
-        3 => ErrorKind::IllConditionedTransformation,
-        _ => ErrorKind::Other,
     };
     error
         .into_library_error(function, kind, status, &text)
@@ -594,7 +580,7 @@ mod native {
 
     unsafe extern "C" {
         pub fn wcsr_cel_text(status: c_int) -> *const c_char;
-        pub fn wcsr_cel_failure(status: c_int) -> c_int;
+        pub fn wcsr_cel_kind(status: c_int) -> c_int;
         pub fn wcsr_cel_new(
             projection: *const projection::Settings,
             settings: *const Settings,
