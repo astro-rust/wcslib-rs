@@ -128,3 +128,54 @@ AUX_DOUBLE(c_radius)
 AUX_DOUBLE(blon_obs)
 AUX_DOUBLE(blat_obs)
 AUX_DOUBLE(bdis_obs)
+
+// Values derived by wcsset() ---------------------------------------------------
+
+// char[8]
+const char *wcsr_get_lngtyp(const struct wcsprm *wcs) { return wcs->lngtyp; }
+const char *wcsr_get_lattyp(const struct wcsprm *wcs) { return wcs->lattyp; }
+
+_Static_assert(sizeof(((struct wcsprm *)0)->lngtyp) == 8, "lngtyp size");
+_Static_assert(sizeof(((struct wcsprm *)0)->lattyp) == 8, "lattyp size");
+
+// The projection, or null without celestial axes that use one.
+const struct prjprm *wcsr_get_prj(const struct wcsprm *wcs)
+{
+    return wcs->lng >= 0 && wcs->types[wcs->lng] == 2200 ? &wcs->cel.prj : NULL;
+}
+
+// Celestial values. src/params_ext.rs mirrors this layout as RawCelestial.
+struct wcsr_wcs_celestial {
+    double reference[4];
+    double fiducial[2];
+    double euler[5];
+    int offset;
+    int latpreq;
+    int isolat;
+    int reserved;
+};
+
+_Static_assert(sizeof(struct wcsr_wcs_celestial) ==
+                   11 * sizeof(double) + 4 * sizeof(int),
+               "struct wcsr_wcs_celestial must match RawCelestial in Rust");
+
+// Only for a struct with a projection.
+void wcsr_get_celestial(const struct wcsprm *wcs, struct wcsr_wcs_celestial *output)
+{
+    const struct celprm *cel = &wcs->cel;
+    memcpy(output->reference, cel->ref, sizeof(output->reference));
+    output->fiducial[0] = cel->phi0;
+    output->fiducial[1] = cel->theta0;
+    memcpy(output->euler, cel->euler, sizeof(output->euler));
+    output->offset = cel->offset;
+    output->latpreq = cel->latpreq;
+    output->isolat = cel->isolat;
+    output->reserved = 0;
+}
+
+int wcsr_get_lin_unity(const struct wcsprm *wcs) { return wcs->lin.unity; }
+int wcsr_get_lin_sequent(const struct wcsprm *wcs) { return wcs->lin.disseq != NULL; }
+
+// naxis * naxis doubles, or null if the PC matrix is the unit matrix.
+const double *wcsr_get_piximg(const struct wcsprm *wcs) { return wcs->lin.piximg; }
+const double *wcsr_get_imgpix(const struct wcsprm *wcs) { return wcs->lin.imgpix; }

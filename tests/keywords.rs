@@ -1,25 +1,19 @@
 //! Keywords that describe a WCS, against WCSLIB's test header `pih.keyrec`.
 
 mod common;
+#[path = "common/pih.rs"]
+mod pih;
 
-use common::keyrec_cards;
-use wcslib_rust::params_ext::{AuxKeywords, ObserverKeywords, SpectralFrameKeywords, TimeKeywords};
-use wcslib_rust::{Error, PixelOrigin, WcsParams};
+use pih::pih_cards;
+use wcslib_rust::celestial::LatpoleUse;
+use wcslib_rust::params_ext::{
+    AuxKeywords, LinearSetup, ObserverKeywords, SpectralFrameKeywords, TimeKeywords,
+};
+use wcslib_rust::projection::ProjectionCode;
+use wcslib_rust::{Error, MatrixForm, PixelOrigin, WcsParams};
 
-/// Read one representation of the test header without the cards that strict
-/// parsing refuses: older conventions, and the incomplete representation X.
 fn pih(key: char) -> WcsParams {
-    const REFUSED: [&str; 24] = [
-        "CROTA2", "EPOCH", "VELREF", "RESTFREQ", "PROJP0", "PROJP1", "PROJP2", "VSOURCEI",
-        "CROTA2I", "EPOCHI", "VELREFI", "LONPOLEX", "LATPOLEX", "RESTFRQX", "RESTWAVX", "WCSNAMEX",
-        "RADESYSX", "EQUINOXX", "SPECSYSX", "SSYSOBSX", "VELOSYSX", "ZSOURCEX", "SSYSSRCX",
-        "VELANGLX",
-    ];
-    let mut cards = keyrec_cards("pih.keyrec");
-    let count = cards.len();
-    cards.retain(|card| !REFUSED.contains(&str::from_utf8(&card[..8]).unwrap().trim_end()));
-    assert_eq!(cards.len(), count - REFUSED.len());
-    WcsParams::from_fits_cards_with_key(&cards, key).unwrap()
+    WcsParams::from_fits_cards_with_key(&pih_cards(), key).unwrap()
 }
 
 /// The global keywords as printed in the header.
@@ -224,10 +218,80 @@ fn an_invalid_keyword_changes_nothing() {
     assert_eq!(params.colax(), [None; 2]);
 }
 
+#[test]
+fn derived_values_describe_the_wcslib_test_header() {
+    // SZP with PV1_1 to PV1_4 and a PC matrix.
+    let wcs = pih('A').set().unwrap();
+    assert_eq!(wcs.longitude_type(), Some("RA"));
+    assert_eq!(wcs.latitude_type(), Some("DEC"));
+    let celestial = wcs.celestial_setup().unwrap();
+    assert_eq!(celestial.reference, [150.0, -30.0]);
+    assert_eq!(celestial.fiducial_point, [0.0, 90.0]);
+    assert_eq!(celestial.lonpole, 195.0);
+    // A zenithal projection has its native pole at the reference point.
+    assert_eq!(celestial.latpole, -30.0);
+    assert_eq!(celestial.latpole_use, LatpoleUse::NotRequired);
+    assert_eq!(celestial.euler_angles.native_pole_longitude(), 150.0);
+    assert_eq!(celestial.euler_angles.native_pole_colatitude(), 120.0);
+    assert_eq!(celestial.euler_angles.celestial_pole_longitude(), 195.0);
+    assert!(!celestial.has_offset && !celestial.preserves_latitude);
+    let projection = wcs.projection().unwrap().unwrap();
+    assert_eq!(projection.code(), ProjectionCode::Szp);
+    assert_eq!(projection.name(), "slant zenithal perspective");
+    assert_eq!(
+        [1, 2, 3].map(|m| projection.parameter(m)),
+        [Some(0.0), Some(180.0), Some(45.0)]
+    );
+    assert_eq!(
+        wcs.spectral_type().unwrap().unwrap().to_string(),
+        "WAVE-F2W"
+    );
+
+    // ZPN with a CD matrix.
+    let wcs = pih('I').set().unwrap();
+    assert_eq!(wcs.matrix_form(), MatrixForm::Cd);
+    let projection = wcs.projection().unwrap().unwrap();
+    assert_eq!(projection.code(), ProjectionCode::Zpn);
+    assert_eq!(projection.parameter(3), Some(0.333333333));
+    let linear = wcs.linear_setup();
+    let (forward, inverse) = (&linear.pixel_to_intermediate, &linear.intermediate_to_pixel);
+    assert!(!linear.is_unity && linear.is_affine);
+    assert_eq!(forward[..2], [-0.086602540, -0.05]);
+    assert_eq!(forward[15], 0.01);
+    for i in 0..4 {
+        for j in 0..4 {
+            let product: f64 = (0..4)
+                .map(|k| forward[4 * i + k] * inverse[4 * k + j])
+                .sum();
+            let unit = f64::from(u8::from(i == j));
+            assert!((product - unit).abs() < 1e-14, "{i} {j}: {product}");
+        }
+    }
+}
+
+#[test]
+fn a_linear_wcs_has_scales_and_no_celestial_values() {
+    let mut params = WcsParams::new(2).unwrap();
+    params.set_cdelt(&[0.5, -4.0]).unwrap();
+    let wcs = params.set().unwrap();
+    assert_eq!(wcs.longitude_type(), None);
+    assert_eq!(wcs.celestial_setup(), None);
+    assert!(wcs.projection().unwrap().is_none());
+    assert_eq!(wcs.spectral_type(), Ok(None));
+    assert_eq!(
+        wcs.linear_setup(),
+        LinearSetup {
+            pixel_to_intermediate: vec![0.5, 0.0, 0.0, -4.0],
+            intermediate_to_pixel: vec![2.0, 0.0, 0.0, -0.25],
+            is_unity: true,
+            is_affine: true,
+        }
+    );
+}
+
 /// Both need a fix of WCSLIB 8.10.
 #[cfg(wcslib_fixes)]
 #[test]
-#[ignore = "needs the fixes of the keywords branch in the WCSLIB submodule"]
 fn reads_jdref_and_converts_the_errors_of_an_axis() {
     let header = "\
 CTYPE1  = 'FREQ'
