@@ -17,6 +17,8 @@
 
 ## Coverage
 
+Measured at commit `38e986a` with the bundled WCSLIB.
+
 | Code | Lines | Functions |
 | --- | ---: | ---: |
 | Rust | 6106 of 6245 (98%) | 1058 of 1078 (98%) |
