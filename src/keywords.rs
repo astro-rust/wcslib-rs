@@ -58,7 +58,8 @@ use crate::params::{Keyword, WcsParams, axis_texts, check_count, check_stored, k
 
 /// The form in which the linear transformation is given.
 ///
-/// See `altlin` in `wcs.h`.
+/// In a header with both `PCi_j` and `CDi_j`, WCSLIB uses `PCi_j` with
+/// `CDELTi` and ignores `CDi_j`. See `altlin` in `wcs.h`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum MatrixForm {
     /// `PCi_j` and `CDELTi`, the default.

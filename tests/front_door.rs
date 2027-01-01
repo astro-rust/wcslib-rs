@@ -429,6 +429,16 @@ Axis 3: CTYPE 'FREQ'     CUNIT 'Hz'  CRPIX 64.5 CRVAL 1500000000.0 CDELT 1000000
 }
 
 #[test]
+fn display_shows_the_matrix_in_use() -> Result<(), Error> {
+    // When both matrices are present, PC and CDELT take precedence over CD.
+    let header = "CTYPE1  = 'LINEAR'\nCDELT1  = 2.0\nPC1_1   = 3.0\nCD1_1   = 5.0";
+    let wcs = Wcs::from_header_cards(&cards(header))?;
+    assert_eq!(wcs.pixel_to_world_one([1.0], FITS)?, [6.0]);
+    assert!(wcs.to_string().ends_with(" CDELT 2.0 PC 3.0"));
+    Ok(())
+}
+
+#[test]
 fn display_shows_the_matrix_and_a_distortion() {
     let header = "CTYPE1  = 'RA---TAN-SIP'\nCTYPE2  = 'DEC--TAN-SIP'\n\
                   CD1_1   = -0.01\nCD1_2   = 0.002\nCD2_2   = 0.01\n\
