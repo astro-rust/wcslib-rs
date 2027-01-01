@@ -88,8 +88,8 @@ pub struct Axis {
     pub ctype: String,
     /// Unit of the world coordinates. Empty if it is not given.
     ///
-    /// WCSLIB converts celestial axes to degrees and spectral axes to SI, so
-    /// this can differ from `CUNITi`.
+    /// WCSLIB converts celestial axes to degrees and spectral axes to SI,
+    /// except for `-TAB` axes, which keep the units of the table.
     pub unit: String,
     /// The axis name `CNAMEi`. Empty if it is not given.
     pub name: String,

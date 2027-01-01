@@ -499,7 +499,8 @@ impl WcsParams {
         wcsr_set_crval
     );
     axis_texts!(
-        /// Units `CUNITi` of `CRVALi`, `CDELTi` and `CDi_j`.
+        /// Units `CUNITi` of `CRVALi`, `CDELTi` and `CDi_j`. On a `-TAB` axis,
+        /// those keywords refer to indices and `CUNITi` describes the table values.
         #[doc(alias = "CUNIT")]
         cunit,
         set_cunit,

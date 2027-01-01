@@ -203,9 +203,9 @@
 //!
 //! # Load the tables of a `-TAB` axis
 //!
-//! A `-TAB` axis keeps its coordinates in a binary table of the same file. The
-//! closure gets each request and reads the column with your FITS library. It can use
-//! `?` on any error.
+//! A `-TAB` axis keeps the units of its coordinate array, here nanometers.
+//! Read the requested column from a binary table in the same FITS file.
+//! The closure can use `?` on any error.
 //!
 //! ```
 //! use wcslib::tabular::TableData;
@@ -213,6 +213,7 @@
 //!
 //! let cards = header::cards([
 //!     "CTYPE1  = 'WAVE-TAB'",
+//!     "CUNIT1  = 'nm'",
 //!     "CRVAL1  = 1.0",
 //!     "CRPIX1  = 1.0",
 //!     "PS1_0   = 'WCS-TABLE'",
@@ -222,11 +223,13 @@
 //! params.load_tables(|request| {
 //!     assert_eq!((&*request.extname, &*request.column), ("WCS-TABLE", "WAVELENGTH"));
 //!     // Lengths in the order of TDIMn, the reverse of a NumPy shape.
-//!     Ok(TableData::new([4.0e-7, 5.0e-7, 7.0e-7], [1, 3]))
+//!     Ok(TableData::new([400.0, 500.0, 700.0], [1, 3]))
 //! })?;
 //! let wcs = params.into_wcs()?;
 //! let [wavelength] = wcs.pixel_to_world_one([2.5], PixelOrigin::OneBased)?;
-//! assert!((wavelength - 6.0e-7).abs() < 1e-18);
+//! assert_eq!(wcs.cunit(), ["nm"]);
+//! assert_eq!(wavelength, 600.0); // Halfway between 500 and 700 nm.
+//! assert_eq!(wcs.world_to_pixel_one([600.0], PixelOrigin::OneBased)?, [2.5]);
 //! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
@@ -343,7 +346,7 @@
 //! | A written header | |
 //! | --- | --- |
 //! | Keeps | The transformation: numbers have 17 significant digits and read back unchanged |
-//! | Changes | Units of celestial axes to degrees and of spectral axes to SI, `CDi_j` and `CROTAi` to `PCi_j`, distortions other than SIP and TPV to `TPD` |
+//! | Changes | Celestial units to degrees and spectral units to SI (except `-TAB`), `CDi_j` and `CROTAi` to `PCi_j`, distortions other than SIP and TPV to `TPD` |
 //! | Lacks | `NAXIS`, `END` and the arrays of `-TAB` axes |
 //!
 //! # Pixel size and footprint
@@ -522,7 +525,7 @@
 //!
 //! | Trap | What happens |
 //! | --- | --- |
-//! | Units change | WCSLIB converts celestial axes to degrees and spectral axes to SI, with `CRVAL`, `CDELT` and `CD`. Other axes keep their unit. Look at [`cunit`](WcsParams::cunit) after the setup |
+//! | Units change | Check [`cunit`](WcsParams::cunit) after setup. Celestial axes use degrees and spectral axes use SI, except for `-TAB` axes. All others keep their units |
 //! | `CDELT` with TPV, TNX or ZPX | WCSLIB applies the polynomial before `CDELT`. With `CDELT` other than 1, some other programs differ. A `CD` matrix is unambiguous |
 //! | Speed with distortions | WCSLIB transforms distorted coordinates one row at a time. Expect much more time per row |
 //! | `CD` and `PC` in one header | Not allowed by the standard, but accepted. See [`MatrixForm`](crate::keywords::MatrixForm) |

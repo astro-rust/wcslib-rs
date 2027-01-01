@@ -69,7 +69,8 @@ impl WcsBuilder {
 
     /// Units `CUNITi` of `CRVALi`, `CDELTi` and `CDi_j`.
     ///
-    /// The default is degrees for celestial and SI units for spectral axes.
+    /// Celestial axes default to degrees and spectral axes to SI.
+    /// On a `-TAB` axis, give the units of the table values instead.
     #[doc(alias = "CUNIT")]
     pub fn cunit<T: AsRef<str>>(self, values: impl AsRef<[T]>) -> Self {
         self.with(|params| params.set_cunit(values.as_ref()))

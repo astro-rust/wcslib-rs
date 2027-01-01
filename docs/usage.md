@@ -112,6 +112,6 @@ Cards it cannot read are dropped and listed. Check the report, positions may mov
 | --- | --- |
 | First pixel | You say it in each call: `ZeroBased` or `OneBased`. `CRPIX` counts from 1 |
 | Axis order | `CelestialWcs`: always longitude, latitude. `Wcs`: as in the header |
-| Units | Sky in degrees, spectral axes in SI units. Others as in the header |
+| Units | Sky in degrees, spectral axes in SI units, except for `-TAB`. Table values and other axes keep their units. Check `wcs.cunit()` |
 | Many rows | `&[[f64; 2]]` for the sky, otherwise one slice, row by row |
 | Threads | Give each thread a clone: the types are `Send`, not `Sync` |
