@@ -32,18 +32,20 @@
 //! state of the C struct. `linperr` prints what [`Error`] shows. `matinv` inverts any
 //! matrix, [`Linear::inverse_matrix`] has the one in use.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_int, c_void};
 use std::fmt;
-use std::ptr::{self, NonNull};
+use std::ptr::NonNull;
 
 use crate::coordinates::{Coordinates, PixelOrigin, Status};
 use crate::distortion::{
     Distortion, DistortionParams, DistortionStatistics, Domain, Stage, sample,
 };
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, ShimError};
+use crate::error::Error;
+use crate::ffi::{self, ShimError, status_codes};
 use crate::params::slice;
 use crate::wcs::Wcs;
+
+status_codes!(CODES, wcsr_lin_kind, wcsr_lin_text);
 
 /// Rows in one call into the shim.
 const CHUNK: usize = 1024;
@@ -94,22 +96,19 @@ impl Linear {
         {
             return Err(Error::invalid("crpix, pc, cdelt", "need finite values"));
         }
-        let mut native = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: the shim copies naxis or naxis * naxis values into a new
-        // struct and stores it.
-        let status = unsafe {
+        let count = count(naxis)?;
+        // SAFETY: the slices have the naxis or naxis * naxis values that the
+        // shim copies.
+        let native = CODES.construct("linset", |output, error| unsafe {
             native::wcsr_lin_new(
-                count(naxis)?,
+                count,
                 crpix.as_ptr(),
                 pc.as_ptr(),
                 cdelt.as_ptr(),
-                &mut native,
-                &mut error,
+                output,
+                error,
             )
-        };
-        check("linset", status, error)?;
-        let native = NonNull::new(native).ok_or(Error::Allocation)?;
+        })?;
         Ok(Self { native })
     }
 
@@ -152,18 +151,16 @@ impl Linear {
                 "has a different number of axes",
             ));
         }
-        let mut error = ShimError::new();
         // SAFETY: both structs are valid and self is owned. The shim copies
         // the distortion, so each value frees its own memory.
-        let status = unsafe {
+        CODES.call("lindist", |error| unsafe {
             native::wcsr_lin_attach(
                 self.native.as_ptr(),
                 distortion.stage().sequence(),
                 distortion.as_ptr(),
-                &mut error,
+                error,
             )
-        };
-        check("lindist", status, error)?;
+        })?;
         Ok(self)
     }
 
@@ -348,10 +345,9 @@ impl Linear {
     ) -> Result<(), Error> {
         let name = if inverse { "linx2p" } else { "linp2x" };
         for_chunks(input, output, status, self.naxis(), |chunk| {
-            let mut error = ShimError::new();
             // SAFETY: the pointers are to chunk.rows rows. The value is not
             // Sync, so no other call uses the struct.
-            let result = unsafe {
+            CODES.call(name, |error| unsafe {
                 native::wcsr_lin_transform(
                     self.native.as_ptr(),
                     c_int::from(inverse),
@@ -360,10 +356,9 @@ impl Linear {
                     chunk.input,
                     chunk.output,
                     chunk.status,
-                    &mut error,
+                    error,
                 )
-            };
-            check(name, result, error)
+            })
         })
     }
 
@@ -416,12 +411,10 @@ impl Linear {
     ///
     /// `source` must point to an initialized struct.
     unsafe fn copy_from_ptr(source: *const c_void) -> Result<Self, Error> {
-        let mut native = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: guaranteed by the caller. The shim stores the copy.
-        let status = unsafe { native::wcsr_lin_copy(source, &mut native, &mut error) };
-        check("lincpy", status, error)?;
-        let native = NonNull::new(native).ok_or(Error::Allocation)?;
+        // SAFETY: guaranteed by the caller.
+        let native = CODES.construct("lincpy", |output, error| unsafe {
+            native::wcsr_lin_copy(source, output, error)
+        })?;
         Ok(Self { native })
     }
 }
@@ -483,10 +476,9 @@ pub(crate) fn warp(
         naxis_of(lin),
         origin.offset(),
         |start, end, step, output| {
-            let mut error = ShimError::new();
             // SAFETY: the callers pass a valid struct. The input arrays have
             // naxis and the output arrays naxis + 1 values.
-            let status = unsafe {
+            CODES.call("linwarp", |error| unsafe {
                 native::wcsr_lin_warp(
                     lin,
                     start.as_ptr(),
@@ -496,10 +488,9 @@ pub(crate) fn warp(
                     output.max.as_mut_ptr(),
                     output.mean.as_mut_ptr(),
                     output.rms.as_mut_ptr(),
-                    &mut error,
+                    error,
                 )
-            };
-            check("linwarp", status, error)
+            })
         },
     )
 }
@@ -588,29 +579,10 @@ pub(crate) fn for_chunks(
     Ok(())
 }
 
-/// Turn a status of `lin.h` into a result.
-fn check(function: &'static str, status: c_int, error: ShimError) -> Result<(), Error> {
-    if status == 0 {
-        return Ok(());
-    }
-    // SAFETY: the shim accepts any integer and returns a static text or null.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_lin_kind(status)),
-            ffi::status_text(native::wcsr_lin_text(status)),
-        )
-    };
-    Err(error
-        .into_library_error(function, kind, status, &text)
-        .into())
-}
-
 mod native {
-    use super::{ShimError, c_char, c_int, c_void};
+    use super::{ShimError, c_int, c_void};
 
     unsafe extern "C" {
-        pub fn wcsr_lin_kind(status: c_int) -> c_int;
-        pub fn wcsr_lin_text(status: c_int) -> *const c_char;
         pub fn wcsr_lin_new(
             naxis: c_int,
             crpix: *const f64,

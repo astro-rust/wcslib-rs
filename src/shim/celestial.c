@@ -56,6 +56,10 @@ int wcsr_cel_kind(int status)
         return WCSR_KIND_INVALID_TRANSFORMATION;
     case CELERR_ILL_COORD_TRANS:
         return WCSR_KIND_ILL_CONDITIONED_TRANSFORMATION;
+    case CELERR_BAD_PIX:
+        return WCSR_KIND_INVALID_PIXEL;
+    case CELERR_BAD_WORLD:
+        return WCSR_KIND_INVALID_WORLD;
     default:
         return WCSR_KIND_OTHER;
     }
@@ -80,16 +84,14 @@ void wcsr_cel_free(struct celprm *celestial)
     free(celestial);
 }
 
-// Create and set up a celestial transformation. Null if memory is short
-// (status 0) or if celset fails (its status, with the error record).
-struct celprm *wcsr_cel_new(const struct wcsr_prj_settings *projection,
-                            const struct wcsr_cel_settings *settings,
-                            int *status, struct wcsr_error *error)
+// Create and set up a celestial transformation.
+int wcsr_cel_new(const struct wcsr_prj_settings *projection,
+                 const struct wcsr_cel_settings *settings,
+                 struct celprm **output, struct wcsr_error *error)
 {
-    *status = CELERR_SUCCESS;
     struct celprm *celestial = calloc(1, sizeof(*celestial));
     if (celestial == NULL) {
-        return NULL;
+        return WCSR_NO_MEMORY;
     }
     celini(celestial);
     wcsr_prj_store(&celestial->prj, projection);
@@ -108,13 +110,14 @@ struct celprm *wcsr_cel_new(const struct wcsr_prj_settings *projection,
     if (settings->theta0_given) {
         celestial->theta0 = settings->theta0;
     }
-    *status = celset(celestial);
-    if (*status != CELERR_SUCCESS) {
-        copy_error(celestial, *status, error);
+    const int status = celset(celestial);
+    if (status != CELERR_SUCCESS) {
+        copy_error(celestial, status, error);
         wcsr_cel_free(celestial);
-        return NULL;
+        return status;
     }
-    return celestial;
+    *output = celestial;
+    return CELERR_SUCCESS;
 }
 
 struct celprm *wcsr_cel_copy(const struct celprm *celestial)

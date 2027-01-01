@@ -53,7 +53,7 @@
 use std::ffi::{c_char, c_int};
 
 use crate::error::Error;
-use crate::ffi::{self, FIELD, ShimError};
+use crate::ffi::{self, FIELD, WCS};
 use crate::params::{Keyword, WcsParams, axis_texts, check_count, check_stored, keyword, slice};
 
 /// The form in which the linear transformation is given.
@@ -601,12 +601,10 @@ impl WcsParams {
             unsafe { native::wcsr_detach_aux(self.as_mut_ptr()) };
             return Ok(());
         }
-        let mut error = ShimError::new();
-        // SAFETY: self owns a valid struct, error is a local value.
-        let status = unsafe { native::wcsr_attach_aux(self.as_mut_ptr(), &mut error) };
-        if status != 0 {
-            return Err(ffi::wcs_error("wcsauxi", status, error));
-        }
+        // SAFETY: self owns a valid struct, borrowed exclusively.
+        WCS.call("wcsauxi", |error| unsafe {
+            native::wcsr_attach_aux(self.as_mut_ptr(), error)
+        })?;
         keywords.write(self)
     }
 }

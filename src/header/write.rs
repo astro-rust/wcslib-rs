@@ -3,7 +3,7 @@
 use std::ptr;
 
 use crate::error::Error;
-use crate::ffi::{self, ShimError};
+use crate::ffi::{ShimError, WCS};
 use crate::flags::flags;
 use crate::wcs::Wcs;
 
@@ -221,18 +221,16 @@ impl Wcs {
         options: &WriteOptions,
         convert: impl FnOnce(&[u8]) -> T,
     ) -> Result<T, Error> {
-        let format = options.digits.map_or(Ok(0), |digits| {
-            // SAFETY: the shim accepts any integers.
-            match unsafe {
-                native::wcsr_header_write_format(digits.into(), options.exponent.into())
-            } {
-                0 => Err(Error::invalid(
-                    "significant_digits",
-                    "needs to be between 12 and 17",
-                )),
-                format => Ok(format),
-            }
-        })?;
+        let format =
+            options.digits.map_or(Ok(0), |digits| {
+                match native::wcsr_header_write_format(digits.into(), options.exponent.into()) {
+                    0 => Err(Error::invalid(
+                        "significant_digits",
+                        "needs to be between 12 and 17",
+                    )),
+                    format => Ok(format),
+                }
+            })?;
         let columns = self.pixel_list_columns();
         if self.image_array_column().is_none()
             && columns.iter().any(Option::is_some)
@@ -276,7 +274,7 @@ impl Wcs {
                 "keywords",
                 "have a text with quotes that is too long for a card",
             )),
-            _ => Err(ffi::wcs_error("wcshdo", status, error)),
+            _ => Err(WCS.error("wcshdo", status, &error).into()),
         };
         // SAFETY: cards is null or was allocated by WCSLIB.
         unsafe { native::wcsr_header_free(cards) };
@@ -319,7 +317,7 @@ mod native {
     pub const LONG_TEXT: c_int = -2;
 
     unsafe extern "C" {
-        pub fn wcsr_header_write_format(digits: c_int, exponent: c_int) -> c_int;
+        pub safe fn wcsr_header_write_format(digits: c_int, exponent: c_int) -> c_int;
         pub fn wcsr_header_write(
             wcs: *mut c_void,
             ctrl: c_int,

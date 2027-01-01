@@ -49,6 +49,10 @@ int wcsr_prj_kind(int status)
         return WCSR_KIND_NULL_POINTER;
     case PRJERR_BAD_PARAM:
         return WCSR_KIND_INVALID_PARAMETER;
+    case PRJERR_BAD_PIX:
+        return WCSR_KIND_INVALID_PIXEL;
+    case PRJERR_BAD_WORLD:
+        return WCSR_KIND_INVALID_WORLD;
     default:
         return WCSR_KIND_OTHER;
     }
@@ -78,24 +82,23 @@ void wcsr_prj_free(struct prjprm *projection)
     free(projection);
 }
 
-// Create and set up a projection. Null if memory is short (status 0) or if
-// prjset fails (its status, with the error record).
-struct prjprm *wcsr_prj_new(const struct wcsr_prj_settings *settings,
-                            int *status, struct wcsr_error *error)
+// Create and set up a projection.
+int wcsr_prj_new(const struct wcsr_prj_settings *settings,
+                 struct prjprm **output, struct wcsr_error *error)
 {
-    *status = PRJERR_SUCCESS;
     struct prjprm *projection = calloc(1, sizeof(*projection));
     if (projection == NULL) {
-        return NULL;
+        return WCSR_NO_MEMORY;
     }
     wcsr_prj_store(projection, settings);
-    *status = prjset(projection);
-    if (*status != PRJERR_SUCCESS) {
+    const int status = prjset(projection);
+    if (status != PRJERR_SUCCESS) {
         wcsr_copy_error(projection->err, error);
         wcsr_prj_free(projection);
-        return NULL;
+        return status;
     }
-    return projection;
+    *output = projection;
+    return PRJERR_SUCCESS;
 }
 
 struct prjprm *wcsr_prj_copy(const struct prjprm *projection)

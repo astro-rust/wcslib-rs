@@ -35,10 +35,9 @@ macro_rules! flags {
             $(/// The bits of WCSLIB.
             pub(crate) fn native(self) -> std::ffi::c_int {
                 unsafe extern "C" {
-                    fn $native(bits: std::ffi::c_uint) -> std::ffi::c_int;
+                    safe fn $native(bits: std::ffi::c_uint) -> std::ffi::c_int;
                 }
-                // SAFETY: the shim accepts any integer.
-                unsafe { $native(self.0) }
+                $native(self.0)
             })?
         }
 

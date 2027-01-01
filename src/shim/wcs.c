@@ -12,8 +12,6 @@
 #include <wcshdr.h>
 #include <wcslimits.h>
 
-enum { WCSR_NO_MEMORY = -1 };
-
 int wcsr_wcs_kind(int status)
 {
     switch (status) {

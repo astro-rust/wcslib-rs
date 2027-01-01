@@ -50,9 +50,9 @@ use crate::celestial_wcs::CelestialWcs;
 use crate::coordinates::{Coordinates, PixelOrigin, Points, Status};
 use crate::distortion::{Distortion, DistortionParams, Record, RecordValue};
 use crate::error::{CoordinateError, Error, Unsupported};
-use crate::ffi::ShimError;
+use crate::ffi::WCS;
 use crate::linear::Linear;
-use crate::wcs::{Wcs, check_status};
+use crate::wcs::Wcs;
 
 /// Which points [`CelestialWcs::footprint`] takes as the corners of an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -328,13 +328,11 @@ impl Wcs {
         if let Some(mut prior) = prior {
             shift(&mut prior, slices);
             let distortion = Distortion::new(&prior)?;
-            let mut error = ShimError::new();
             // SAFETY: both structs are valid, and params is exclusive. The
             // shim copies the distortion.
-            let status = unsafe {
-                native::wcsr_wcs_set_prior(params.as_mut_ptr(), distortion.as_ptr(), &mut error)
-            };
-            check_status("lindist", status, error)?;
+            WCS.call("lindist", |error| unsafe {
+                native::wcsr_wcs_set_prior(params.as_mut_ptr(), distortion.as_ptr(), error)
+            })?;
         }
         let mut wcs = params.into_wcs()?;
         wcs.set_bounds_checks(self.bounds_checks());

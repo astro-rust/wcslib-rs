@@ -638,5 +638,5 @@
 //! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | Trigonometric functions in degrees, used inside WCSLIB |
 //! | PGSBOX, Fortran wrappers, utility programs | Not part of the C library |
 
-#[allow(unused_imports, reason = "for the links")]
+#[cfg(doc)]
 use crate::{CelestialWcs, Coordinates, Error, PixelOrigin, Status, Wcs, WcsParams};

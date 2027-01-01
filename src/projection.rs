@@ -57,10 +57,12 @@ use std::ptr::NonNull;
 use std::str::FromStr;
 
 use crate::coordinates::{Points, Status};
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, ShimError};
+use crate::error::Error;
+use crate::ffi::{self, ShimError, status_codes};
 use crate::flags::flags;
 use crate::wcs::Wcs;
+
+status_codes!(CODES, wcsr_prj_kind, wcsr_prj_text);
 
 /// Number of projection parameters, `PVi_0` to `PVi_29`.
 #[doc(alias = "PVN")]
@@ -429,16 +431,13 @@ impl ProjectionBuilder {
     pub fn build(&self) -> Result<Projection, Error> {
         ffi::init()?;
         let settings = self.settings()?;
-        let mut status = 0;
-        let mut error = ShimError::new();
-        // SAFETY: the settings and outputs are valid for the call.
-        let native = unsafe { native::wcsr_prj_new(&settings, &mut status, &mut error) };
-        match NonNull::new(native) {
-            // SAFETY: the shim returned an owned projection that is set up.
-            Some(native) => unsafe { Projection::from_native(native) },
-            None if status == 0 => Err(Error::Allocation),
-            None => Err(library_error("prjset", status, error)),
-        }
+        // SAFETY: the settings have the layout and the checked values that the
+        // shim expects.
+        let native = CODES.construct("prjset", |output, error| unsafe {
+            native::wcsr_prj_new(&settings, output, error)
+        })?;
+        // SAFETY: the shim returned an owned projection that is set up.
+        unsafe { Projection::from_native(native) }
     }
 
     pub(crate) fn has_fiducial_point(&self) -> bool {
@@ -755,10 +754,11 @@ impl Projection {
         {
             let mut stat = [0; CHUNK];
             finite_points(input, &mut points);
-            let mut error = ShimError::new();
+            let function = if to_native { "prjx2s" } else { "prjs2x" };
             // SAFETY: the projection is valid, and no other thread can use it
-            // because this type is not Sync. All arrays hold at least input.len() <= CHUNK points.
-            let failure = unsafe {
+            // because this type is not Sync. All arrays hold at least
+            // input.len() <= CHUNK points.
+            CODES.call(function, |error| unsafe {
                 native::wcsr_prj_transform(
                     self.native.as_ptr(),
                     c_int::from(to_native),
@@ -766,13 +766,9 @@ impl Projection {
                     points.as_ptr().cast(),
                     output.as_mut_ptr().cast(),
                     stat.as_mut_ptr(),
-                    &mut error,
+                    error,
                 )
-            };
-            if failure != 0 {
-                let function = if to_native { "prjx2s" } else { "prjs2x" };
-                return Err(library_error(function, failure, error));
-            }
+            })?;
             for (((input, output), status), stat) in input.iter().zip(output).zip(status).zip(stat)
             {
                 *status = point_status(input, output, stat);
@@ -889,19 +885,6 @@ impl Wcs {
     }
 }
 
-fn library_error(function: &'static str, status: c_int, error: ShimError) -> Error {
-    // SAFETY: both functions accept any status and the text is static.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_prj_kind(status)),
-            ffi::status_text(native::wcsr_prj_text(status)),
-        )
-    };
-    error
-        .into_library_error(function, kind, status, &text)
-        .into()
-}
-
 /// Mirrors `struct wcsr_prj_settings` in `projection.h`.
 #[repr(C)]
 pub(crate) struct Settings {
@@ -963,7 +946,9 @@ impl Default for Info {
 }
 
 pub(crate) mod native {
-    use std::ffi::{c_char, c_double, c_int, c_void};
+    #[cfg(test)]
+    use std::ffi::c_char;
+    use std::ffi::{c_double, c_int, c_void};
 
     use super::{Info, Settings, ShimError};
 
@@ -979,13 +964,11 @@ pub(crate) mod native {
         #[cfg(test)]
         pub fn wcsr_prj_code(index: c_int) -> *const c_char;
         pub fn wcsr_get_prj(wcs: *const c_void) -> *const Projection;
-        pub fn wcsr_prj_text(status: c_int) -> *const c_char;
-        pub fn wcsr_prj_kind(status: c_int) -> c_int;
         pub fn wcsr_prj_new(
             settings: *const Settings,
-            status: *mut c_int,
+            output: *mut *mut Projection,
             error: *mut ShimError,
-        ) -> *mut Projection;
+        ) -> c_int;
         pub fn wcsr_prj_copy(projection: *const Projection) -> *mut Projection;
         pub fn wcsr_prj_free(projection: *mut Projection);
         pub fn wcsr_prj_info(projection: *const Projection, info: *mut Info);
@@ -1014,7 +997,7 @@ mod tests {
         // SAFETY: the shim returns static strings for indices below the count.
         let codes: Vec<String> = unsafe {
             (0..native::wcsr_prj_code_count())
-                .map(|index| ffi::status_text(native::wcsr_prj_code(index)))
+                .map(|index| ffi::text_or(native::wcsr_prj_code(index), ""))
                 .collect()
         };
         assert_eq!(

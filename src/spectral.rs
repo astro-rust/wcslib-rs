@@ -89,9 +89,12 @@ use std::ptr::{self, NonNull};
 use std::str::FromStr;
 
 use crate::coordinates::{Coordinates, Status};
-use crate::error::{Error, ErrorKind, LibraryError};
-use crate::ffi::{self, ShimError};
+use crate::error::{Error, ErrorKind};
+use crate::ffi::{self, ShimError, status_codes};
 use crate::wcs::Wcs;
+
+status_codes!(SPX, wcsr_spx_kind, wcsr_spx_text);
+status_codes!(SPC, wcsr_spc_kind, wcsr_spc_text);
 
 /// Speed of light in m/s, as in WCSLIB.
 const C: f64 = 299_792_458.0;
@@ -557,16 +560,13 @@ impl Step {
                 stat.as_mut_ptr().cast(),
             )
         };
-        if status == 0 {
-            return Ok(());
-        }
-        // SAFETY: the shim accepts any status.
-        if ErrorKind::from_shim(unsafe { native::wcsr_spx_kind(status) }) == ErrorKind::InvalidWorld
-        {
+        // The status of each element tells which ones are invalid.
+        if status == 0 || SPX.kind(status) == ErrorKind::InvalidWorld {
             return Ok(());
         }
         let (_, _, functions) = PAIRS[self.converter / 2];
-        Err(spx_error(functions[self.converter % 2], status, ShimError::new()).into())
+        let function = functions[self.converter % 2];
+        Err(SPX.error(function, status, &ShimError::new()).into())
     }
 }
 
@@ -632,10 +632,9 @@ impl SpectralVariables {
             derivatives: [0.0; 26],
         };
         let mut available = [0; 2];
-        let mut error = ShimError::new();
         // SAFETY: code is NUL-terminated and the arrays have the sizes that
         // the shim declares.
-        let status = unsafe {
+        SPX.call("specx", |error| unsafe {
             native::wcsr_specx(
                 code.as_ptr(),
                 value,
@@ -645,12 +644,9 @@ impl SpectralVariables {
                 available.as_mut_ptr(),
                 output.values.as_mut_ptr(),
                 output.derivatives.as_mut_ptr(),
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spx_error("specx", status, error).into());
-        }
+        })?;
         if output.values.iter().any(|value| !value.is_finite()) {
             return Err(Error::invalid(
                 "value",
@@ -959,9 +955,8 @@ impl SpectralType {
             value: 0.0,
             derivative: 0.0,
         };
-        let mut error = ShimError::new();
         // SAFETY: ctype is NUL-terminated, the others are local values.
-        let status = unsafe {
+        SPC.call(function, |error| unsafe {
             call(
                 ctype.as_ptr(),
                 input,
@@ -969,12 +964,9 @@ impl SpectralType {
                 restwav,
                 &mut output.value,
                 &mut output.derivative,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spc_error(function, status, error).into());
-        }
+        })?;
         if !output.value.is_finite() || !output.derivative.is_normal() {
             return Err(NO_COUNTERPART);
         }
@@ -1049,10 +1041,9 @@ impl FromStr for SpectralType {
         let mut unit = [0; 8];
         let mut linear = 0;
         let mut rest = 0;
-        let mut error = ShimError::new();
         // SAFETY: ctype is NUL-terminated and the arrays have the sizes that
         // the shim declares.
-        let status = unsafe {
+        SPC.call("spctype", |error| unsafe {
             native::wcsr_spctype(
                 ctype.as_ptr(),
                 code.as_mut_ptr(),
@@ -1060,12 +1051,9 @@ impl FromStr for SpectralType {
                 unit.as_mut_ptr(),
                 &mut linear,
                 &mut rest,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spc_error("spctype", status, error).into());
-        }
+        })?;
         Ok(Self {
             variable: SpectralVariable::from_code(&ffi::string_from_field(&code)).ok_or(
                 Error::invalid("code", "has a spectral variable that is not supported"),
@@ -1173,10 +1161,9 @@ impl SpectralAxis {
         }
         let source = self.spectral_type.field()?;
         let (mut crval, mut cdelt) = (0.0, 0.0);
-        let mut error = ShimError::new();
         // SAFETY: both types are NUL-terminated arrays of nine characters,
         // the others are local values.
-        let status = unsafe {
+        SPC.call("spctrne", |error| unsafe {
             native::wcsr_spctrne(
                 source.as_ptr(),
                 self.crval,
@@ -1186,12 +1173,9 @@ impl SpectralAxis {
                 target.as_mut_ptr(),
                 &mut crval,
                 &mut cdelt,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spc_error("spctrne", status, error).into());
-        }
+        })?;
         if !crval.is_finite() || !cdelt.is_finite() || cdelt == 0.0 {
             return Err(NO_COUNTERPART);
         }
@@ -1263,17 +1247,15 @@ pub fn translate_aips(ctype: &str, velref: i32) -> Result<Option<AipsTranslation
             specsys.as_mut_ptr(),
         )
     };
-    match status {
-        native::NO_CHANGE => Ok(None),
-        0 => {
-            let specsys = ffi::string_from_field(&specsys);
-            Ok(Some(AipsTranslation {
-                spectral_type: ffi::string_from_field(&output).parse()?,
-                specsys: (!specsys.is_empty()).then_some(specsys),
-            }))
-        }
-        _ => Err(spc_error("spcaips", status, ShimError::new()).into()),
+    if status == native::NO_CHANGE {
+        return Ok(None);
     }
+    SPC.check("spcaips", status, &ShimError::new())?;
+    let specsys = ffi::string_from_field(&specsys);
+    Ok(Some(AipsTranslation {
+        spectral_type: ffi::string_from_field(&output).parse()?,
+        specsys: (!specsys.is_empty()).then_some(specsys),
+    }))
 }
 
 /// Parameters of a grism axis (`GRI` and `GRA`), the keyvalues `PVi_0` to
@@ -1418,11 +1400,9 @@ impl Spectral {
         }
         let variable = ffi::field_from_str::<5>("spectral_type", spectral_type.variable.code())?;
         let algorithm = ffi::field_from_str::<4>("spectral_type", spectral_type.algorithm.code())?;
-        let mut native = ptr::null_mut();
-        let mut error = ShimError::new();
         // SAFETY: both codes are NUL-terminated arrays of the declared sizes,
         // pv is null or points to seven values that outlive the call.
-        let status = unsafe {
+        let native = SPC.construct("spcset", |output, error| unsafe {
             native::wcsr_spc_new(
                 variable.as_ptr(),
                 algorithm.as_ptr(),
@@ -1430,15 +1410,12 @@ impl Spectral {
                 restfrq,
                 restwav,
                 pv.as_ref().map_or(ptr::null(), |pv| pv.as_ptr()),
-                &mut native,
-                &mut error,
+                output,
+                error,
             )
-        };
-        if status != 0 && status != native::NO_MEMORY {
-            return Err(spc_error("spcset", status, error).into());
-        }
+        })?;
         let axis = Self {
-            native: NonNull::new(native).ok_or(Error::Allocation)?,
+            native,
             spectral_type,
             crval,
             rest,
@@ -1571,11 +1548,10 @@ impl Spectral {
             if status == 0 {
                 return Ok(());
             }
-            // SAFETY: the shim accepts any status.
-            match ErrorKind::from_shim(unsafe { native::wcsr_spc_kind(status) }) {
+            match SPC.kind(status) {
                 // The status of each element tells which ones are invalid.
                 ErrorKind::InvalidPixel | ErrorKind::InvalidWorld => Ok(()),
-                _ => Err(spc_error(function, status, error).into()),
+                _ => SPC.check(function, status, &error),
             }
         };
         invalidate_on_error(output, status, |output, status| {
@@ -1690,28 +1666,6 @@ impl Wcs {
     }
 }
 
-fn spx_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
-    // SAFETY: the shim accepts any status and returns a static text.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_spx_kind(status)),
-            ffi::status_text(native::wcsr_spx_text(status)),
-        )
-    };
-    error.into_library_error(function, kind, status, &text)
-}
-
-fn spc_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
-    // SAFETY: the shim accepts any status and returns a static text.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_spc_kind(status)),
-            ffi::status_text(native::wcsr_spc_text(status)),
-        )
-    };
-    error.into_library_error(function, kind, status, &text)
-}
-
 mod native {
     use std::ffi::{c_char, c_double, c_int, c_void};
 
@@ -1725,8 +1679,6 @@ mod native {
 
     /// `SPCERR_NO_CHANGE`, returned by `wcsr_spcaips`.
     pub const NO_CHANGE: c_int = -1;
-    /// `WCSR_SPC_NO_MEMORY`, returned by `wcsr_spc_new`.
-    pub const NO_MEMORY: c_int = -2;
 
     pub type Transform = unsafe extern "C" fn(
         spc: *mut Spcprm,
@@ -1753,10 +1705,6 @@ mod native {
             ctype: *mut c_char,
             error: *mut ShimError,
         ) -> c_int;
-        pub fn wcsr_spx_text(status: c_int) -> *const c_char;
-        pub fn wcsr_spc_text(status: c_int) -> *const c_char;
-        pub fn wcsr_spx_kind(status: c_int) -> c_int;
-        pub fn wcsr_spc_kind(status: c_int) -> c_int;
         pub fn wcsr_specx(
             variable: *const c_char,
             value: c_double,

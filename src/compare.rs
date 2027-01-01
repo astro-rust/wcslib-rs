@@ -5,8 +5,8 @@
 use std::ffi::c_int;
 
 use crate::error::Error;
-use crate::ffi::ShimError;
-use crate::wcs::{Wcs, check_status};
+use crate::ffi::WCS;
+use crate::wcs::Wcs;
 
 /// How [`Wcs::compare`] treats the reference pixel `CRPIXj`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -98,7 +98,7 @@ impl Wcs {
         }
         let mut equal = 0;
         // SAFETY: both structs are set up and only read.
-        let status = unsafe {
+        WCS.call("wcscompare", |_| unsafe {
             native::wcsr_ops_compare(
                 self.as_ptr(),
                 other.as_ptr(),
@@ -108,8 +108,7 @@ impl Wcs {
                 tolerance,
                 &mut equal,
             )
-        };
-        check_status("wcscompare", status, ShimError::new())?;
+        })?;
         Ok(equal != 0)
     }
 }

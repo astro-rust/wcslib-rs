@@ -7,8 +7,6 @@
 #include <wcshdr.h>
 #include <wcsutil.h>
 
-enum { WCSR_NO_MEMORY = -1 };
-
 // Flags ----------------------------------------------------------------------
 
 static int flags(const int *values, size_t count, unsigned bits)

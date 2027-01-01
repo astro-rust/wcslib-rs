@@ -7,7 +7,7 @@ use std::ops::Deref;
 
 use crate::coordinates::{CoordinateSteps, CoordinateStepsMut, Coordinates, PixelOrigin, Status};
 use crate::error::Error;
-use crate::ffi::{self, ShimError};
+use crate::ffi::{self, ShimError, WCS};
 use crate::params::{WcsParams, slice};
 use crate::projection::BoundsChecks;
 
@@ -237,7 +237,7 @@ impl Wcs {
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: self owns a struct that is set up and only read.
         let (status, text) = ffi::describe(|| unsafe { native::wcsr_ops_print(self.as_ptr()) })?;
-        check_status("wcsprt", status, ShimError::new())?;
+        WCS.check("wcsprt", status, &ShimError::new())?;
         Ok(text)
     }
 
@@ -249,9 +249,7 @@ impl Wcs {
         change: impl FnOnce(*mut c_void, &mut ShimError) -> c_int,
     ) -> Result<Self, Error> {
         let mut copy = self.try_clone()?;
-        let mut error = ShimError::new();
-        let status = change(copy.as_call_ptr(), &mut error);
-        check_status(function, status, error)?;
+        WCS.call(function, |error| change(copy.as_call_ptr(), error))?;
         copy.set_bounds_checks(self.bounds_checks());
         Ok(copy)
     }
@@ -713,21 +711,7 @@ impl Wcs {
         // SAFETY: the struct is initialized, and both pointers are valid.
         unsafe { native::wcsr_last_error(self.as_ptr(), &mut error) };
         let function = if inverse { "wcss2p" } else { "wcsp2s" };
-        ffi::wcs_error(function, status, error)
-    }
-}
-
-/// Turn a status of `wcs.h`, or -1 from the shim, into a result.
-pub(crate) fn check_status(
-    function: &'static str,
-    status: c_int,
-    error: ShimError,
-) -> Result<(), Error> {
-    match status {
-        0 => Ok(()),
-        // The shim could not allocate.
-        -1 => Err(Error::Allocation),
-        _ => Err(ffi::wcs_error(function, status, error)),
+        WCS.error(function, status, &error).into()
     }
 }
 

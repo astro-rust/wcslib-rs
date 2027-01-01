@@ -29,20 +29,17 @@ const char *wcsr_dis_text(int status)
 
 void wcsr_dis_free(struct disprm *dis)
 {
-    if (dis != NULL) {
-        disfree(dis);
-        free(dis);
-    }
+    disfree(dis);
+    free(dis);
 }
 
 // Allocate parameters for naxis axes and at most records records.
 int wcsr_dis_new(int naxis, int records, struct disprm **output,
                  struct wcsr_error *error)
 {
-    *output = NULL;
     struct disprm *dis = calloc(1, sizeof(*dis));
     if (dis == NULL) {
-        return DISERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
     dis->flag = -1;
     const int status = disinit(1, naxis, dis, records);
@@ -86,16 +83,17 @@ void wcsr_dis_set_total(struct disprm *dis, double maximum)
     dis->totdis = maximum;
 }
 
-// Append a record. keyword is "DP" or "DQ", axis is zero-based.
-void wcsr_dis_add_record(struct disprm *dis, const char *keyword, int axis,
-                         const char *field, int is_float, int integer,
-                         double number)
+// Append a record. keyword is "DP" or "DQ", axis is zero-based. Rust checks
+// that the name fits: dpfill() would cut it.
+int wcsr_dis_add_record(struct disprm *dis, const char *keyword, int axis,
+                        const char *field, int is_float, int integer,
+                        double number)
 {
-    if (dis->ndp < dis->ndpmax) {
-        dpfill(dis->dp + dis->ndp, keyword, field, axis + 1, is_float, integer,
-               number);
-        ++dis->ndp;
+    if (dis->ndp >= dis->ndpmax) {
+        return DISERR_BAD_PARAM;
     }
+    struct dpkey *record = dis->dp + dis->ndp++;
+    return dpfill(record, keyword, field, axis + 1, is_float, integer, number);
 }
 
 int wcsr_dis_set(struct disprm *dis, struct wcsr_error *error)
@@ -222,7 +220,7 @@ int wcsr_wcs_set_prior(struct wcsprm *wcs, const struct disprm *source,
 {
     struct disprm *dis = calloc(1, sizeof(*dis));
     if (dis == NULL) {
-        return WCSERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
     dis->flag = -1;
     wcs->flag = 0;

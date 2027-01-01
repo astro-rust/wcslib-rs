@@ -27,9 +27,13 @@
 use std::ffi::c_int;
 
 use crate::coordinates::{Coordinates, Status};
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, ShimError};
+use crate::error::Error;
+#[cfg(doc)]
+use crate::error::ErrorKind;
+use crate::ffi::{self, status_codes};
 use crate::spectral::{invalidate_on_error, transform};
+
+status_codes!(CODES, wcsr_log_kind, wcsr_log_text);
 
 /// Convert intermediate world coordinates to coordinates on a logarithmic axis.
 ///
@@ -116,7 +120,7 @@ fn run(
 ) -> Result<(), Error> {
     let call = |input: &[f64], output: &mut [f64], stat: &mut [u32]| {
         // SAFETY: the three slices have the same length, which fits a c_int.
-        let result = unsafe {
+        CODES.call(function, |_| unsafe {
             function_ptr(
                 crval,
                 input.len() as c_int,
@@ -124,20 +128,7 @@ fn run(
                 output.as_mut_ptr(),
                 stat.as_mut_ptr().cast(),
             )
-        };
-        if result == 0 {
-            return Ok(());
-        }
-        // SAFETY: the shim accepts any status and returns a static text.
-        let (kind, text) = unsafe {
-            (
-                ErrorKind::from_shim(native::wcsr_log_kind(result)),
-                ffi::status_text(native::wcsr_log_text(result)),
-            )
-        };
-        Err(ShimError::new()
-            .into_library_error(function, kind, result, &text)
-            .into())
+        })
     };
     invalidate_on_error(output, status, |output, status| {
         ffi::init()?;
@@ -149,7 +140,7 @@ fn run(
 }
 
 mod native {
-    use std::ffi::{c_char, c_double, c_int};
+    use std::ffi::{c_double, c_int};
 
     pub type Transform = unsafe extern "C" fn(
         crval: c_double,
@@ -160,8 +151,6 @@ mod native {
     ) -> c_int;
 
     unsafe extern "C" {
-        pub fn wcsr_log_text(status: c_int) -> *const c_char;
-        pub fn wcsr_log_kind(status: c_int) -> c_int;
         pub fn wcsr_logx2s(
             crval: c_double,
             count: c_int,

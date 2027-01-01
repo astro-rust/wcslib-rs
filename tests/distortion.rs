@@ -414,6 +414,12 @@ fn unusable_distortions_are_errors() {
         );
     }
 
+    // WCSLIB would cut this field name.
+    let mut params = DistortionParams::new(Stage::Prior, 2);
+    params.axes[0] = Some(base().with(&"X".repeat(67), 1.0));
+    let error = Distortion::new(&params).unwrap_err();
+    assert!(matches!(error, Error::InvalidArgument { .. }), "{error}");
+
     // x + x^2 never gives -10: this row fails, the others do not.
     let mut params = DistortionParams::new(Stage::Prior, 2);
     params.axes[0] = Some(base().with("TPD.FWD.4", 1.0));

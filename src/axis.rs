@@ -30,13 +30,12 @@
 //! ```
 
 use std::ffi::c_int;
-use std::ptr::{self, NonNull};
 
 use crate::celestial_wcs::CelestialWcs;
 use crate::error::{Error, Unsupported};
-use crate::ffi::{self, FIELD, ShimError};
-use crate::params::{WcsParams, slice};
-use crate::wcs::{Wcs, check_status};
+use crate::ffi::{self, WCS};
+use crate::params::WcsParams;
+use crate::wcs::Wcs;
 
 /// What an axis measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -182,19 +181,14 @@ impl Wcs {
             .iter()
             .zip(self.ctype())
             .zip(self.cunit())
-            .zip(0..)
-            .map(|(((&code, ctype), unit), index)| {
-                // SAFETY: index is below naxis. The array is null or holds
-                // FIELD characters per axis.
-                let name = unsafe { slice(native::wcsr_ops_cname(self.as_ptr(), index), FIELD) };
-                Axis {
-                    kind: axis_kind(code),
-                    algorithm: axis_algorithm(code),
-                    ctype: ctype.to_owned(),
-                    unit: unit.to_owned(),
-                    name: ffi::string_from_field(name),
-                    code,
-                }
+            .zip(self.cname())
+            .map(|(((&code, ctype), unit), name)| Axis {
+                kind: axis_kind(code),
+                algorithm: axis_algorithm(code),
+                ctype: ctype.to_owned(),
+                unit: unit.to_owned(),
+                name: name.to_owned(),
+                code,
             })
             .collect()
     }
@@ -272,14 +266,12 @@ impl Wcs {
 
     /// Call `wcssub` with distinct axis indices below `naxis`.
     fn extract(&self, origin: &[Option<usize>]) -> Result<Self, Error> {
-        // SAFETY: the shim returns a constant.
-        let limit = unsafe { native::wcsr_max_axes() };
         if origin.is_empty() {
             return Err(Error::invalid("axes", "selects no axis"));
         }
         let count = c_int::try_from(origin.len())
             .ok()
-            .filter(|&count| count <= limit)
+            .filter(|&count| count <= ffi::max_axes())
             .ok_or(Error::invalid(
                 "axes",
                 "selects more axes than WCSLIB supports",
@@ -288,22 +280,11 @@ impl Wcs {
             .iter()
             .map(|axis| axis.map_or(0, |axis| axis as c_int + 1))
             .collect();
-        let mut output = ptr::null_mut();
-        let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct. numbers holds the count
-        // axis numbers of the result, each in range, and the other pointers
-        // refer to local values.
-        let status = unsafe {
-            native::wcsr_ops_sub(
-                self.as_ptr(),
-                count,
-                numbers.as_mut_ptr(),
-                &mut output,
-                &mut error,
-            )
-        };
-        check_status("wcssub", status, error)?;
-        let output = NonNull::new(output).ok_or(Error::Allocation)?;
+        // axis numbers of the result, each in range.
+        let output = WCS.construct("wcssub", |output, error| unsafe {
+            native::wcsr_ops_sub(self.as_ptr(), count, numbers.as_mut_ptr(), output, error)
+        })?;
         // SAFETY: the shim returned a new struct that is not set up.
         let mut wcs = unsafe { WcsParams::from_ptr(output) }.into_wcs()?;
         wcs.set_bounds_checks(self.bounds_checks());
@@ -365,12 +346,11 @@ impl Wcs {
 }
 
 mod native {
-    use std::ffi::{c_char, c_int, c_void};
+    use std::ffi::{c_int, c_void};
 
     use crate::ffi::ShimError;
 
     unsafe extern "C" {
-        pub fn wcsr_ops_cname(wcs: *const c_void, index: c_int) -> *const c_char;
         pub fn wcsr_ops_sub(
             wcs: *const c_void,
             count: c_int,
@@ -378,6 +358,5 @@ mod native {
             output: *mut *mut c_void,
             error: *mut ShimError,
         ) -> c_int;
-        pub fn wcsr_max_axes() -> c_int;
     }
 }

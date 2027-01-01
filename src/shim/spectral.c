@@ -6,9 +6,6 @@
 #include <spx.h>
 #include <string.h>
 
-// Result of wcsr_spc_new() without memory, outside the range of SPCERR_*.
-enum { WCSR_SPC_NO_MEMORY = -2 };
-
 const char *wcsr_spx_text(int status)
 {
     return status >= 0 && status <= SPXERR_BAD_INSPEC_COORD ? spx_errmsg[status] : NULL;
@@ -162,10 +159,8 @@ int wcsr_spcaips(const char ctype[9], int velref, char output[9],
 
 void wcsr_spc_free(struct spcprm *spc)
 {
-    if (spc != NULL) {
-        spcfree(spc);
-        free(spc);
-    }
+    spcfree(spc);
+    free(spc);
 }
 
 // Allocate and set up a spectral axis. pv is null or holds 7 values.
@@ -175,7 +170,7 @@ int wcsr_spc_new(const char type[5], const char code[4], double crval,
 {
     struct spcprm *spc = calloc(1, sizeof(*spc));
     if (spc == NULL) {
-        return WCSR_SPC_NO_MEMORY;
+        return WCSR_NO_MEMORY;
     }
     spcini(spc);
     memcpy(spc->type, type, 5);

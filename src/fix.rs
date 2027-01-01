@@ -83,10 +83,14 @@ use std::ffi::c_int;
 use std::fmt;
 use std::ops::Index;
 
-use crate::error::{Error, ErrorKind, LibraryError};
-use crate::ffi::{self, ShimError};
+use crate::error::Error;
+#[cfg(doc)]
+use crate::error::ErrorKind;
+use crate::ffi::{ShimError, status_codes};
 use crate::params::{WcsParams, check_count};
 use crate::units::AmbiguousUnits;
+
+status_codes!(CODES, wcsr_fix_kind, wcsr_fix_text);
 
 /// A repair function of WCSLIB.
 ///
@@ -542,21 +546,17 @@ impl WcsParams {
         let mut copy = self.try_clone()?;
         let mut angles = [0.0; 2];
         let mut celestial = 0;
-        let mut error = ShimError::new();
-        // SAFETY: copy owns an initialized struct, the others are local.
-        let status = unsafe {
+        // SAFETY: copy owns an initialized struct. angles has two elements.
+        CODES.call("wcspcx", |error| unsafe {
             native::wcsr_split_cd(
                 copy.as_mut_ptr(),
                 options.recompose_pc.into(),
                 options.permute_axes.into(),
                 angles.as_mut_ptr(),
                 &mut celestial,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(library_error("wcspcx", status, error).into());
-        }
+        })?;
         *self = copy;
         Ok((celestial != 0).then_some(angles))
     }
@@ -599,42 +599,29 @@ impl WcsParams {
                 &mut error,
             )
         };
-        // SAFETY: the shim returns a constant.
-        if status == unsafe { native::wcsr_fix_no_change() } {
-            FixOutcome::NoChange
-        } else if status == 0 {
+        if status == native::wcsr_fix_no_change() {
+            return FixOutcome::NoChange;
+        }
+        let report = CODES.error(fixer.name(), status, &error);
+        if status == 0 {
             FixOutcome::Changed {
-                message: library_error(fixer.name(), status, error).message,
+                message: report.message,
             }
         } else {
             FixOutcome::Failed {
-                error: library_error(fixer.name(), status, error).into(),
+                error: report.into(),
             }
         }
     }
 }
 
-/// The message and kind of a status of `wcsfix.h`.
-fn library_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
-    // SAFETY: the shim accepts any integer and returns a static string.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_fix_kind(status)),
-            ffi::status_text(native::wcsr_fix_text(status)),
-        )
-    };
-    error.into_library_error(function, kind, status, &text)
-}
-
 mod native {
-    use std::ffi::{c_char, c_double, c_int, c_void};
+    use std::ffi::{c_double, c_int, c_void};
 
     use crate::ffi::ShimError;
 
     unsafe extern "C" {
-        pub fn wcsr_fix_kind(status: c_int) -> c_int;
-        pub fn wcsr_fix_text(status: c_int) -> *const c_char;
-        pub fn wcsr_fix_no_change() -> c_int;
+        pub safe fn wcsr_fix_no_change() -> c_int;
         pub fn wcsr_fix(
             wcs: *mut c_void,
             fixer: c_int,
@@ -668,7 +655,7 @@ mod tests {
         params.set_ctype(&["RA---GLS", "DEC--GLS"]).unwrap();
         assert!(params.fix_projection().is_changed());
         // SAFETY: params owns an initialized struct.
-        let (_, text) = ffi::capture(|| unsafe { wcsprt(params.as_ptr()) }).unwrap();
+        let (_, text) = crate::ffi::capture(|| unsafe { wcsprt(params.as_ptr()) }).unwrap();
         assert!(text.contains("UNINITIALIZED"), "{text}");
     }
 }

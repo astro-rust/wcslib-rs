@@ -103,13 +103,19 @@
 
 use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
-use std::ptr::{self, NonNull};
+use std::ptr::NonNull;
 
 use crate::coordinates::{Coordinates, PixelOrigin, Status};
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, FIELD, ShimError};
+use crate::error::Error;
+use crate::ffi::{self, FIELD, ShimError, status_codes};
 use crate::linear;
 use crate::wcs::Wcs;
+
+status_codes!(CODES, wcsr_dis_kind, wcsr_dis_text);
+
+/// Size of the array for the field name of a record. WCSLIB stores it in an
+/// array of [`FIELD`] characters behind the keyword and the axis, as in `DP31.`.
+const RECORD_FIELD: usize = FIELD - 5;
 
 /// Place of a distortion in the chain from pixel to world coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -357,7 +363,7 @@ impl DistortionParams {
                     &mut number,
                 );
                 let record = Record {
-                    field: ffi::status_text(field),
+                    field: ffi::text_or(field, ""),
                     value: if is_float == 0 {
                         integer.into()
                     } else {
@@ -424,10 +430,10 @@ impl Wcs {
     /// Returns [`Error::Library`] if a polynomial cannot be written as TPD.
     #[doc(alias = "dishdo")]
     pub fn write_distortion_as_tpd(&mut self) -> Result<(), Error> {
-        let mut error = ShimError::new();
         // SAFETY: self owns a struct that is set up, borrowed exclusively.
-        let status = unsafe { native::wcsr_wcs_use_tpd(self.as_call_ptr(), &mut error) };
-        check("dishdo", status, error)
+        CODES.call("dishdo", |error| unsafe {
+            native::wcsr_wcs_use_tpd(self.as_call_ptr(), error)
+        })
     }
 
     /// The `struct linprm` inside the `struct wcsprm`.
@@ -580,23 +586,6 @@ pub(crate) fn sample(
     })
 }
 
-/// Turn a status of `dis.h` into a result.
-fn check(function: &'static str, status: c_int, error: ShimError) -> Result<(), Error> {
-    if status == 0 {
-        return Ok(());
-    }
-    // SAFETY: the shim accepts any integer and returns a static text or null.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_dis_kind(status)),
-            ffi::status_text(native::wcsr_dis_text(status)),
-        )
-    };
-    Err(error
-        .into_library_error(function, kind, status, &text)
-        .into())
-}
-
 /// Distortions of one [`Stage`] that are ready to evaluate. Wraps a
 /// `struct disprm` after `disset`.
 ///
@@ -637,7 +626,7 @@ impl Distortion {
             let name = ffi::field_from_str::<FIELD>("params", function.kind.code())?;
             names.push((axis, name, function.max_correction));
             for record in &function.records {
-                let field = ffi::field_from_str::<FIELD>("params", &record.field)?;
+                let field = ffi::field_from_str::<RECORD_FIELD>("params", &record.field)?;
                 records.push((axis, field, record.value));
             }
         }
@@ -648,13 +637,12 @@ impl Distortion {
         }
         // WCSLIB copies the record array, so keep it allocated if empty.
         let capacity = linear::count(records.len().max(1))?;
-        let mut native = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: the shim initializes a new struct and stores it.
-        let status = unsafe { native::wcsr_dis_new(naxis, capacity, &mut native, &mut error) };
-        check("disinit", status, error)?;
+        // SAFETY: both numbers are positive.
+        let native = CODES.construct("disinit", |output, error| unsafe {
+            native::wcsr_dis_new(naxis, capacity, output, error)
+        })?;
         let distortion = Self {
-            native: NonNull::new(native).ok_or(Error::Allocation)?,
+            native,
             stage: params.stage,
         };
 
@@ -663,19 +651,20 @@ impl Distortion {
             Stage::Prior => c"DP",
             Stage::Sequent => c"DQ",
         };
-        let mut error = ShimError::new();
-        // SAFETY: the axes exist, the texts have FIELD characters with a
-        // terminator, and the shim keeps within the allocated records.
-        let status = unsafe {
-            for (axis, name, max_correction) in &names {
-                native::wcsr_dis_set_axis(dis, *axis, name.as_ptr(), *max_correction);
-            }
-            native::wcsr_dis_set_total(dis, params.max_correction);
-            for (axis, field, value) in &records {
-                let (is_float, integer) = match value {
-                    RecordValue::Integer(integer) => (0, *integer),
-                    RecordValue::Float(_) => (1, 0),
-                };
+        for (axis, name, max_correction) in &names {
+            // SAFETY: the axis exists, and the name has FIELD characters.
+            unsafe { native::wcsr_dis_set_axis(dis, *axis, name.as_ptr(), *max_correction) };
+        }
+        // SAFETY: distortion owns an initialized struct.
+        unsafe { native::wcsr_dis_set_total(dis, params.max_correction) };
+        for (axis, field, value) in &records {
+            let (is_float, integer) = match value {
+                RecordValue::Integer(integer) => (0, *integer),
+                RecordValue::Float(_) => (1, 0),
+            };
+            // SAFETY: both texts are NUL-terminated, and the shim keeps within
+            // the allocated records.
+            CODES.call("dpfill", |_| unsafe {
                 native::wcsr_dis_add_record(
                     dis,
                     keyword.as_ptr(),
@@ -684,11 +673,13 @@ impl Distortion {
                     is_float,
                     integer,
                     value.as_f64(),
-                );
-            }
-            native::wcsr_dis_set(dis, &mut error)
-        };
-        check("disset", status, error)?;
+                )
+            })?;
+        }
+        // SAFETY: distortion owns an initialized struct.
+        CODES.call("disset", |error| unsafe {
+            native::wcsr_dis_set(dis, error)
+        })?;
         Ok(distortion)
     }
 
@@ -787,10 +778,9 @@ impl Distortion {
     ) -> Result<(), Error> {
         let name = if inverse { "disx2p" } else { "disp2x" };
         linear::for_chunks(coords, output, status, self.naxis(), |chunk| {
-            let mut error = ShimError::new();
             // SAFETY: the pointers are to chunk.rows rows. The value is
             // not Sync, so no other call uses the struct.
-            let result = unsafe {
+            CODES.call(name, |error| unsafe {
                 native::wcsr_dis_transform(
                     self.as_ptr(),
                     c_int::from(inverse),
@@ -798,10 +788,9 @@ impl Distortion {
                     chunk.input,
                     chunk.output,
                     chunk.status,
-                    &mut error,
+                    error,
                 )
-            };
-            check(name, result, error)
+            })
         })
     }
 
@@ -816,10 +805,9 @@ impl Distortion {
     #[doc(alias = "diswarp")]
     pub fn statistics(&self, domain: &[Domain]) -> Result<DistortionStatistics, Error> {
         sample(domain, self.naxis(), 0.0, |start, end, step, output| {
-            let mut error = ShimError::new();
             // SAFETY: the input arrays have naxis and the output arrays
             // naxis + 1 values.
-            let status = unsafe {
+            CODES.call("diswarp", |error| unsafe {
                 native::wcsr_dis_warp(
                     self.as_ptr(),
                     start.as_ptr(),
@@ -829,10 +817,9 @@ impl Distortion {
                     output.max.as_mut_ptr(),
                     output.mean.as_mut_ptr(),
                     output.rms.as_mut_ptr(),
-                    &mut error,
+                    error,
                 )
-            };
-            check("diswarp", status, error)
+            })
         })
     }
 
@@ -845,13 +832,12 @@ impl Distortion {
     /// Returns an error if WCSLIB cannot allocate or set up the copy.
     #[doc(alias = "discpy")]
     pub fn try_clone(&self) -> Result<Self, Error> {
-        let mut native = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: the shim copies a valid struct and stores the copy.
-        let status = unsafe { native::wcsr_dis_copy(self.as_ptr(), &mut native, &mut error) };
-        check("discpy", status, error)?;
+        // SAFETY: self owns an initialized struct.
+        let native = CODES.construct("discpy", |output, error| unsafe {
+            native::wcsr_dis_copy(self.as_ptr(), output, error)
+        })?;
         Ok(Self {
-            native: NonNull::new(native).ok_or(Error::Allocation)?,
+            native,
             stage: self.stage,
         })
     }
@@ -906,8 +892,6 @@ mod native {
     use super::{ShimError, c_char, c_int, c_void};
 
     unsafe extern "C" {
-        pub fn wcsr_dis_kind(status: c_int) -> c_int;
-        pub fn wcsr_dis_text(status: c_int) -> *const c_char;
         pub fn wcsr_dis_naxis(dis: *const c_void) -> c_int;
         pub fn wcsr_dis_records(dis: *const c_void) -> c_int;
         pub fn wcsr_dis_total(dis: *const c_void) -> f64;
@@ -944,7 +928,7 @@ mod native {
             is_float: c_int,
             integer: c_int,
             number: f64,
-        );
+        ) -> c_int;
         pub fn wcsr_dis_set(dis: *mut c_void, error: *mut ShimError) -> c_int;
         pub fn wcsr_dis_transform(
             dis: *const c_void,

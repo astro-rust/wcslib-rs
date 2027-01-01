@@ -60,12 +60,20 @@ static void copy_error(const struct linprm *lin, struct wcsr_error *output)
 
 void wcsr_lin_free(struct linprm *lin)
 {
-    if (lin != NULL) {
-        linfree(lin);
-        free(lin);
-    }
+    linfree(lin);
+    free(lin);
 }
 
+static struct linprm *allocate(void)
+{
+    struct linprm *lin = calloc(1, sizeof(*lin));
+    if (lin != NULL) {
+        lin->flag = -1;
+    }
+    return lin;
+}
+
+// Set up lin if status is 0. Free it after an error, or store it in output.
 static int finish(int status, struct linprm *lin, struct linprm **output,
                   struct wcsr_error *error)
 {
@@ -85,12 +93,10 @@ int wcsr_lin_new(int naxis, const double *crpix, const double *pc,
                  const double *cdelt, struct linprm **output,
                  struct wcsr_error *error)
 {
-    *output = NULL;
-    struct linprm *lin = calloc(1, sizeof(*lin));
+    struct linprm *lin = allocate();
     if (lin == NULL) {
-        return LINERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
-    lin->flag = -1;
     const int status = lininit(1, naxis, lin, 0);
     if (status == 0) {
         const size_t count = (size_t)naxis;
@@ -104,12 +110,10 @@ int wcsr_lin_new(int naxis, const double *crpix, const double *pc,
 int wcsr_lin_copy(const struct linprm *source, struct linprm **output,
                   struct wcsr_error *error)
 {
-    *output = NULL;
-    struct linprm *lin = calloc(1, sizeof(*lin));
+    struct linprm *lin = allocate();
     if (lin == NULL) {
-        return LINERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
-    lin->flag = -1;
     return finish(lincpy(1, source, lin), lin, output, error);
 }
 
@@ -120,7 +124,7 @@ int wcsr_lin_attach(struct linprm *lin, int sequence,
 {
     struct disprm *dis = calloc(1, sizeof(*dis));
     if (dis == NULL) {
-        return LINERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
     dis->flag = -1;
     // lindist() owns dis from here on, also if it fails.

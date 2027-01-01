@@ -32,6 +32,10 @@ struct wcsr_error {
 _Static_assert(sizeof(struct wcsr_error) == 2 * sizeof(int) + 72 + 72 + 1024,
                "struct wcsr_error must match ShimError in src/ffi.rs");
 
+// Status of a shim function that could not allocate memory itself. It is
+// outside the range of all status codes of WCSLIB. Mirrored in src/ffi.rs.
+enum { WCSR_NO_MEMORY = -100 };
+
 // Enable WCSLIB's error messages. Call once per process.
 void wcsr_init(void);
 

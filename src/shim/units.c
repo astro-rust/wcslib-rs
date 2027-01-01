@@ -21,7 +21,12 @@ _Static_assert(NDIMENSION == WCSUNITS_NTYPE,
 // Results of wcsr_units_translate() besides an error status.
 enum { WCSR_UNITS_UNCHANGED = -1, WCSR_UNITS_TRANSLATED = 0, WCSR_UNITS_AMBIGUOUS = -2 };
 
-const char *wcsr_units_errmsg(int status)
+int wcsr_units_kind(int status)
+{
+    return status > 0 ? WCSR_KIND_INVALID_UNIT : WCSR_KIND_OTHER;
+}
+
+const char *wcsr_units_text(int status)
 {
     return status >= 0 && status <= UNITSERR_UNSAFE_TRANS ? wcsunits_errmsg[status] : NULL;
 }

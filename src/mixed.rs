@@ -8,8 +8,8 @@ use std::ffi::c_int;
 
 use crate::coordinates::PixelOrigin;
 use crate::error::{CoordinateError, Error};
-use crate::ffi::ShimError;
-use crate::wcs::{Wcs, check_status};
+use crate::ffi::WCS;
+use crate::wcs::Wcs;
 
 /// The element of the pixel coordinate that is given to [`Wcs::solve_mixed`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -208,11 +208,10 @@ impl Wcs {
         };
         solution.pixel[pixel_axis] = pixel + offset;
         let [phi, theta] = &mut solution.native;
-        let mut error = ShimError::new();
         // SAFETY: the struct is set up and used by this thread alone, and
         // the call changes nothing in it but its error records. The vectors
         // hold naxis values and pixel_axis is below naxis.
-        let status = unsafe {
+        WCS.call("wcsmix", |error| unsafe {
             native::wcsr_ops_mix(
                 self.as_call_ptr(),
                 pixel_axis as c_int,
@@ -225,10 +224,9 @@ impl Wcs {
                 theta,
                 solution.intermediate.as_mut_ptr(),
                 solution.pixel.as_mut_ptr(),
-                &mut error,
+                error,
             )
-        };
-        check_status("wcsmix", status, error)?;
+        })?;
         // For example a world coordinate without a pixel on another axis.
         let found = [&solution.world, &solution.pixel, &solution.intermediate];
         let found = found.into_iter().flatten().chain(&solution.native);

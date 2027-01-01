@@ -1,6 +1,7 @@
 //! Helpers shared by the modules that call the C shim.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ptr::{self, NonNull};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::error::{Error, ErrorKind, LibraryError};
@@ -105,10 +106,14 @@ pub(crate) fn version() -> [i32; 3] {
     version
 }
 
+/// WCSLIB's limit of the number of axes, 31.
+pub(crate) fn max_axes() -> c_int {
+    native::wcsr_max_axes()
+}
+
 /// The value of keywords that are not given.
 pub(crate) fn undefined() -> f64 {
-    // SAFETY: the shim returns a constant.
-    unsafe { native::wcsr_undefined() }
+    native::wcsr_undefined()
 }
 
 /// `None` for WCSLIB's marker of a keyword that is not given.
@@ -116,35 +121,120 @@ pub(crate) fn defined(value: f64) -> Option<f64> {
     (value != undefined()).then_some(value)
 }
 
-/// Shim number of the kind of a `wcs.h` status.
-pub(crate) fn wcs_kind(status: i32) -> i32 {
-    // SAFETY: the shim accepts any integer.
-    unsafe { native::wcsr_wcs_kind(status) }
+/// Status of a shim function that could not allocate memory itself,
+/// `WCSR_NO_MEMORY` in `wcsr.h`.
+const NO_MEMORY: c_int = -100;
+
+/// The status codes of one header of WCSLIB. Made by `status_codes!`.
+///
+/// Each header numbers its codes separately, and the shim knows their meaning.
+pub(crate) struct StatusCodes {
+    kind: extern "C" fn(c_int) -> c_int,
+    text: extern "C" fn(c_int) -> *const c_char,
 }
 
-/// Shim number of the kind of a `wcshdr.h` status.
-pub(crate) fn wcshdr_kind(status: i32) -> i32 {
-    // SAFETY: the shim accepts any integer.
-    unsafe { native::wcsr_wcshdr_kind(status) }
+/// Define the [`StatusCodes`] of a header from its two functions in the shim.
+macro_rules! status_codes {
+    ($(#[$doc:meta])* $visibility:vis $name:ident, $kind:ident, $text:ident) => {
+        $(#[$doc])*
+        $visibility const $name: crate::ffi::StatusCodes = {
+            unsafe extern "C" {
+                safe fn $kind(status: std::ffi::c_int) -> std::ffi::c_int;
+                safe fn $text(status: std::ffi::c_int) -> *const std::ffi::c_char;
+            }
+            // SAFETY: the second function returns null or a constant string of
+            // WCSLIB for any integer.
+            unsafe { crate::ffi::StatusCodes::new($kind, $text) }
+        };
+    };
 }
+pub(crate) use status_codes;
 
-/// Error of a function that returned a status of `wcs.h`.
-pub(crate) fn wcs_error(function: &'static str, status: i32, error: ShimError) -> Error {
-    // SAFETY: the shim returns a static string for any integer.
-    let text = unsafe { status_text(native::wcsr_wcs_text(status)) };
-    error
-        .into_library_error(function, ErrorKind::from_wcs_status(status), status, &text)
-        .into()
-}
+status_codes!(
+    /// The codes of `wcs.h`.
+    pub(crate) WCS, wcsr_wcs_kind, wcsr_wcs_text
+);
+status_codes!(
+    /// The codes of `wcshdr.h`.
+    pub(crate) WCSHDR, wcsr_wcshdr_kind, wcsr_wcshdr_text
+);
 
-/// Error of a function that returned a status of `wcshdr.h`.
-pub(crate) fn wcshdr_error(function: &'static str, status: i32, error: ShimError) -> Error {
-    // SAFETY: the shim returns a static string for any integer.
-    let text = unsafe { status_text(native::wcsr_wcshdr_text(status)) };
-    let kind = ErrorKind::from_wcshdr_status(status);
-    error
-        .into_library_error(function, kind, status, &text)
-        .into()
+impl StatusCodes {
+    /// # Safety
+    ///
+    /// `text` must return null or a NUL-terminated string that is never freed.
+    pub(crate) const unsafe fn new(
+        kind: extern "C" fn(c_int) -> c_int,
+        text: extern "C" fn(c_int) -> *const c_char,
+    ) -> Self {
+        Self { kind, text }
+    }
+
+    pub(crate) fn kind(&self, status: c_int) -> ErrorKind {
+        ErrorKind::from_shim((self.kind)(status))
+    }
+
+    /// The error for `status` returned by the WCSLIB function `function`.
+    ///
+    /// The message is the one in `record` if that has the same status,
+    /// otherwise the general text of the status.
+    pub(crate) fn error(
+        &self,
+        function: &'static str,
+        status: c_int,
+        record: &ShimError,
+    ) -> LibraryError {
+        let recorded = str_from_field(&record.message);
+        let message = if record.status == status && !recorded.is_empty() {
+            recorded.to_owned()
+        } else {
+            // SAFETY: guaranteed by the caller of new.
+            unsafe { text_or((self.text)(status), "unknown WCSLIB status") }
+        };
+        LibraryError {
+            function,
+            kind: self.kind(status),
+            status,
+            message,
+        }
+    }
+
+    /// Turn a status of the shim into a result.
+    pub(crate) fn check(
+        &self,
+        function: &'static str,
+        status: c_int,
+        record: &ShimError,
+    ) -> Result<(), Error> {
+        match status {
+            0 => Ok(()),
+            NO_MEMORY => Err(Error::Allocation),
+            _ => Err(self.error(function, status, record).into()),
+        }
+    }
+
+    /// Run `call`, which returns a status and can fill the record.
+    pub(crate) fn call(
+        &self,
+        function: &'static str,
+        call: impl FnOnce(&mut ShimError) -> c_int,
+    ) -> Result<(), Error> {
+        let mut record = ShimError::new();
+        let status = call(&mut record);
+        self.check(function, status, &record)
+    }
+
+    /// As [`Self::call`], for a function that stores a new struct in its first
+    /// argument if it succeeds.
+    pub(crate) fn construct<T>(
+        &self,
+        function: &'static str,
+        call: impl FnOnce(&mut *mut T, &mut ShimError) -> c_int,
+    ) -> Result<NonNull<T>, Error> {
+        let mut output = ptr::null_mut();
+        self.call(function, |record| call(&mut output, record))?;
+        NonNull::new(output).ok_or(Error::Allocation)
+    }
 }
 
 /// Our copy of a `struct wcserr`. Mirrors `struct wcsr_error` in `wcsr.h`.
@@ -169,30 +259,6 @@ impl ShimError {
             function: [0; FIELD],
             file: [0; FIELD],
             message: [0; 1024],
-        }
-    }
-
-    /// Build the public error for `status` returned by `function`.
-    ///
-    /// The message is the one WCSLIB recorded with this status. `fallback`
-    /// is the general status text, for failures without a record.
-    pub(crate) fn into_library_error(
-        self,
-        function: &'static str,
-        kind: ErrorKind,
-        status: i32,
-        fallback: &str,
-    ) -> LibraryError {
-        let recorded = string_from_field(&self.message);
-        LibraryError {
-            function,
-            kind,
-            status,
-            message: if self.status == status && !recorded.is_empty() {
-                recorded
-            } else {
-                fallback.to_owned()
-            },
         }
     }
 }
@@ -240,19 +306,18 @@ pub(crate) fn field_from_str<const N: usize>(
     Ok(field)
 }
 
-/// Copy a static status text of WCSLIB.
+/// Copy a C string, or `default` if it is null.
 ///
 /// # Safety
 ///
 /// `text` must be null or point to a NUL-terminated string.
-pub(crate) unsafe fn status_text(text: *const c_char) -> String {
+pub(crate) unsafe fn text_or(text: *const c_char, default: &str) -> String {
     if text.is_null() {
-        return "unknown WCSLIB status".to_owned();
+        return default.to_owned();
     }
     // SAFETY: guaranteed by the caller.
-    unsafe { CStr::from_ptr(text) }
-        .to_string_lossy()
-        .into_owned()
+    let text = unsafe { CStr::from_ptr(text) };
+    text.to_string_lossy().into_owned()
 }
 
 mod native {
@@ -263,10 +328,7 @@ mod native {
         pub fn wcsr_version(version: *mut c_int);
         pub fn wcsr_capture(call: extern "C" fn(*mut c_void), data: *mut c_void) -> *mut c_char;
         pub fn wcsr_free_text(text: *mut c_char);
-        pub fn wcsr_undefined() -> c_double;
-        pub fn wcsr_wcs_kind(status: c_int) -> c_int;
-        pub fn wcsr_wcs_text(status: c_int) -> *const c_char;
-        pub fn wcsr_wcshdr_kind(status: c_int) -> c_int;
-        pub fn wcsr_wcshdr_text(status: c_int) -> *const c_char;
+        pub safe fn wcsr_undefined() -> c_double;
+        pub safe fn wcsr_max_axes() -> c_int;
     }
 }

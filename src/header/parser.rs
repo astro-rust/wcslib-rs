@@ -5,7 +5,7 @@ use std::ptr::{self, NonNull};
 
 use crate::alternate::Alternate;
 use crate::error::{Error, Unsupported};
-use crate::ffi::{self, ShimError};
+use crate::ffi::{self, ShimError, WCSHDR};
 use crate::header::{ParseFlags, RejectedCard};
 use crate::params::{WcsParams, slice};
 use crate::wcs::Wcs;
@@ -281,11 +281,7 @@ fn run(
     } else {
         ffi::capture(call)?
     };
-    match status {
-        0 => (),
-        native::NO_MEMORY => return Err(Error::Allocation),
-        _ => return Err(ffi::wcshdr_error(function, status, ShimError::new())),
-    }
+    WCSHDR.check(function, status, &ShimError::new())?;
     let list = NonNull::new(list).ok_or(Error::Allocation)?;
     // SAFETY: the list was just returned by the shim.
     let count = unsafe { native::wcsr_list_count(list.as_ptr()) };
@@ -399,8 +395,7 @@ fn guard_lookup_distortion(card: &[u8; CARD]) -> Result<(), Error> {
 /// Refuse more axes than WCSLIB supports with a clear error.
 fn guard_axis_count(card: &[u8; CARD]) -> Result<(), Error> {
     let key = keyword(card);
-    // SAFETY: the shim returns a constant.
-    let limit = unsafe { native::wcsr_max_axes() }.unsigned_abs();
+    let limit = ffi::max_axes().unsigned_abs();
     let counts_axes = key == "NAXIS"
         || key
             .strip_prefix("WCSAXES")
@@ -481,11 +476,7 @@ pub(crate) fn starts_with_number(key: &str, prefix: &str) -> bool {
 mod native {
     use std::ffi::{c_char, c_int, c_void};
 
-    /// Status of the shim if it could not allocate.
-    pub const NO_MEMORY: c_int = -1;
-
     unsafe extern "C" {
-        pub fn wcsr_max_axes() -> c_int;
         pub fn wcsr_parse(
             header: *mut c_char,
             count: c_int,

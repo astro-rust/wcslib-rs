@@ -70,10 +70,12 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 
 use crate::coordinates::{Coordinates, Status};
-use crate::error::{Error, ErrorKind, Unsupported};
-use crate::ffi::{self, ShimError};
+use crate::error::{Error, Unsupported};
+use crate::ffi::{self, WCSHDR, status_codes};
 use crate::params::WcsParams;
 use crate::wcs::Wcs;
+
+status_codes!(CODES, wcsr_tab_kind, wcsr_tab_text);
 
 /// Largest number of axes of one table.
 ///
@@ -234,12 +236,10 @@ impl Tabular {
                     .map_or(ptr::null(), |index| index.as_ptr())
             })
             .collect();
-        let mut output = ptr::null_mut();
-        let mut error = ShimError::new();
         // SAFETY: the four vectors have one element per axis. Each index
         // vector and the array have the lengths checked above. The shim
         // copies all of them.
-        let status = unsafe {
+        let native = CODES.construct("tabset", |output, error| unsafe {
             native::wcsr_tab_new(
                 axes.len() as c_int,
                 lengths.as_ptr(),
@@ -247,27 +247,11 @@ impl Tabular {
                 crval.as_ptr(),
                 index.as_ptr(),
                 coords.as_ptr(),
-                &mut output,
-                &mut error,
+                output,
+                error,
             )
-        };
-        Self::adopt("tabset", status, output, error, width)
-    }
-
-    fn adopt(
-        function: &'static str,
-        status: c_int,
-        output: *mut c_void,
-        error: ShimError,
-        width: usize,
-    ) -> Result<Self, Error> {
-        match status {
-            0 => NonNull::new(output)
-                .map(|native| Self { native, width })
-                .ok_or(Error::Allocation),
-            native::NO_MEMORY => Err(Error::Allocation),
-            _ => Err(table_error(function, status, error)),
-        }
+        })?;
+        Ok(Self { native, width })
     }
 
     /// Copy the table. Wraps `tabcpy`. [`Clone`] does the same and panics on
@@ -287,11 +271,11 @@ impl Tabular {
     /// `source` must point to a `struct tabprm` that is set up and maps to
     /// row elements below `width`.
     unsafe fn copy_from_ptr(source: *const c_void, width: usize) -> Result<Self, Error> {
-        let mut output = ptr::null_mut();
-        let mut error = ShimError::new();
         // SAFETY: guaranteed by the caller.
-        let status = unsafe { native::wcsr_tab_copy(source, &mut output, &mut error) };
-        Self::adopt("tabcpy", status, output, error, width)
+        let native = CODES.construct("tabcpy", |output, error| unsafe {
+            native::wcsr_tab_copy(source, output, error)
+        })?;
+        Ok(Self { native, width })
     }
 
     fn as_ptr(&self) -> *const c_void {
@@ -467,13 +451,13 @@ impl Tabular {
                 map.iter()
                     .for_each(|&element| row[element as usize] = f64::NAN);
             }
-            let mut error = ShimError::new();
+            let function = if inverse { "tabs2x" } else { "tabx2s" };
             // SAFETY: the struct is set up. WCSLIB writes scratch members that
             // no reference points to, and the type is not Sync. All arrays
             // have the size of this chunk, which has at most SCRATCH values.
             // WCSLIB reads and writes the mapped elements, which are below
             // width.
-            let result = unsafe {
+            CODES.call(function, |error| unsafe {
                 native::wcsr_tab_transform(
                     self.native.as_ptr(),
                     c_int::from(inverse),
@@ -482,13 +466,9 @@ impl Tabular {
                     finite.as_ptr(),
                     output.as_mut_ptr(),
                     row_status.as_mut_ptr(),
-                    &mut error,
+                    error,
                 )
-            };
-            if result != 0 {
-                let function = if inverse { "tabs2x" } else { "tabx2s" };
-                return Err(table_error(function, result, error));
-            }
+            })?;
             for ((row, status), &invalid) in output
                 .chunks_exact_mut(width)
                 .zip(status.iter_mut())
@@ -601,16 +581,6 @@ fn check_index(index: &[f64]) -> Result<(), Error> {
     } else {
         Err(Error::invalid("index", "must be monotonic"))
     }
-}
-
-fn table_error(function: &'static str, status: c_int, error: ShimError) -> Error {
-    // SAFETY: the shim returns a static string or null for any integer.
-    let text = unsafe { ffi::status_text(native::wcsr_tab_text(status)) };
-    // SAFETY: the shim accepts any integer.
-    let kind = ErrorKind::from_shim(unsafe { native::wcsr_tab_kind(status) });
-    error
-        .into_library_error(function, kind, status, &text)
-        .into()
 }
 
 impl PartialEq for Tabular {
@@ -798,8 +768,7 @@ impl WcsParams {
             return Err(Error::invalid("request", "is not one of this WCS"));
         }
         let view = self.table_view(request.table);
-        let mut error = ShimError::new();
-        let status = match request.kind {
+        match request.kind {
             TableArray::Coordinates => {
                 let axes = view.map.len();
                 let lengths = match &shape[..] {
@@ -817,15 +786,15 @@ impl WcsParams {
                 // SAFETY: the table exists and has no coordinate array yet.
                 // There is one length per table axis, and values has the
                 // number of elements they imply. The shim copies both.
-                unsafe {
+                CODES.call("tabmem", |error| unsafe {
                     native::wcsr_wcs_supply_coord(
                         self.as_mut_ptr(),
                         request.table as c_int,
                         lengths.as_ptr(),
                         values.as_ptr(),
-                        &mut error,
+                        error,
                     )
-                }
+                })
             }
             TableArray::Index => {
                 if !view.has_coordinates {
@@ -844,21 +813,16 @@ impl WcsParams {
                 check_index(values)?;
                 // SAFETY: the table axis exists and has no index vector yet.
                 // values has its length. The shim copies the values.
-                unsafe {
+                CODES.call("tabmem", |error| unsafe {
                     native::wcsr_wcs_supply_index(
                         self.as_mut_ptr(),
                         request.table as c_int,
                         axis as c_int,
                         values.as_ptr(),
-                        &mut error,
+                        error,
                     )
-                }
+                })
             }
-        };
-        match status {
-            0 => Ok(()),
-            native::NO_MEMORY => Err(Error::Allocation),
-            _ => Err(table_error("tabmem", status, error)),
         }
     }
 
@@ -967,13 +931,11 @@ impl WcsParams {
     /// incomplete or inconsistent.
     #[doc(alias = "wcstab")]
     pub fn find_tables(&mut self) -> Result<(), Error> {
-        let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct. The setters keep the axis
         // numbers of the parameters in range.
-        match unsafe { native::wcsr_wcs_find_tables(self.as_mut_ptr(), &mut error) } {
-            0 => Ok(()),
-            status => Err(ffi::wcshdr_error("wcstab", status, error)),
-        }
+        WCSHDR.call("wcstab", |error| unsafe {
+            native::wcsr_wcs_find_tables(self.as_mut_ptr(), error)
+        })
     }
 
     /// Zero-based WCS axes of each lookup table.
@@ -1114,12 +1076,9 @@ impl Wcs {
 }
 
 mod native {
-    use std::ffi::{c_char, c_double, c_int, c_void};
+    use std::ffi::{c_double, c_int, c_void};
 
     use crate::ffi::ShimError;
-
-    /// Status of the shim if it could not allocate.
-    pub const NO_MEMORY: c_int = -1;
 
     unsafe extern "C" {
         pub fn wcsr_tab_new(
@@ -1138,8 +1097,6 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_tab_free(tab: *mut c_void);
-        pub fn wcsr_tab_kind(status: c_int) -> c_int;
-        pub fn wcsr_tab_text(status: c_int) -> *const c_char;
         pub fn wcsr_tab_axes(tab: *const c_void) -> c_int;
         pub fn wcsr_tab_lengths(tab: *const c_void) -> *const c_int;
         pub fn wcsr_tab_map(tab: *const c_void) -> *const c_int;

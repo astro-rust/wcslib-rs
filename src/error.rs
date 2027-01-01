@@ -335,16 +335,6 @@ impl ErrorKind {
             _ => Self::Other,
         }
     }
-
-    /// Kind of a `WCSERR_*` status of `wcs.h`.
-    pub(crate) fn from_wcs_status(status: i32) -> Self {
-        Self::from_shim(crate::ffi::wcs_kind(status))
-    }
-
-    /// Kind of a `WCSHDRERR_*` status of `wcshdr.h`.
-    pub(crate) fn from_wcshdr_status(status: i32) -> Self {
-        Self::from_shim(crate::ffi::wcshdr_kind(status))
-    }
 }
 
 /// Failure of a single input coordinate in an otherwise usable batch.

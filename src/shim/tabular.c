@@ -9,8 +9,6 @@
 #include <tab.h>
 #include <wcshdr.h>
 
-enum { WCSR_NO_MEMORY = -1 };
-
 const char *wcsr_tab_text(int status)
 {
     return status >= 0 && status <= TABERR_BAD_WORLD ? tab_errmsg[status] : NULL;

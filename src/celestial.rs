@@ -36,14 +36,18 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 
 use crate::coordinates::{PointSteps, Status};
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, FIELD, ShimError};
+use crate::error::Error;
+#[cfg(doc)]
+use crate::error::ErrorKind;
+use crate::ffi::{self, FIELD, ShimError, status_codes};
 use crate::projection::{
     BoundsChecks, CHUNK, Projection, ProjectionBuilder, ProjectionCode, check_fiducial_point,
     finite_points, point_status,
 };
 use crate::sphere::EulerAngles;
 use crate::wcs::Wcs;
+
+status_codes!(CODES, wcsr_cel_kind, wcsr_cel_text);
 
 /// A rotation from one celestial coordinate system to another, for
 /// [`Wcs::change_celestial_system`].
@@ -204,17 +208,13 @@ impl CelestialBuilder {
         ffi::init()?;
         let projection = self.projection.settings()?;
         let settings = self.settings()?;
-        let mut status = 0;
-        let mut error = ShimError::new();
-        // SAFETY: the settings and outputs are valid for the call.
-        let native =
-            unsafe { native::wcsr_cel_new(&projection, &settings, &mut status, &mut error) };
-        match NonNull::new(native) {
-            // SAFETY: the shim returned an owned transformation that is set up.
-            Some(native) => Ok(unsafe { Celestial::from_native(native) }),
-            None if status == 0 => Err(Error::Allocation),
-            None => Err(library_error("celset", status, error)),
-        }
+        // SAFETY: the settings have the layout and the checked values that the
+        // shim expects.
+        let native = CODES.construct("celset", |output, error| unsafe {
+            native::wcsr_cel_new(&projection, &settings, output, error)
+        })?;
+        // SAFETY: the shim returned an owned transformation that is set up.
+        Ok(unsafe { Celestial::from_native(native) })
     }
 
     fn settings(&self) -> Result<Settings, Error> {
@@ -474,10 +474,11 @@ impl Celestial {
         {
             let mut stat = [0; CHUNK];
             finite_points(input, &mut points);
-            let mut error = ShimError::new();
+            let function = if to_sky { "celx2s" } else { "cels2x" };
             // SAFETY: the transformation is valid, and no other thread can use
-            // it because this type is not Sync. All arrays hold at least input.len() <= CHUNK points.
-            let failure = unsafe {
+            // it because this type is not Sync. All arrays hold at least
+            // input.len() <= CHUNK points.
+            CODES.call(function, |error| unsafe {
                 native::wcsr_cel_transform(
                     self.native.as_ptr(),
                     c_int::from(to_sky),
@@ -487,13 +488,9 @@ impl Celestial {
                     theta.as_mut_ptr(),
                     output.as_mut_ptr().cast(),
                     stat.as_mut_ptr(),
-                    &mut error,
+                    error,
                 )
-            };
-            if failure != 0 {
-                let function = if to_sky { "celx2s" } else { "cels2x" };
-                return Err(library_error(function, failure, error));
-            }
+            })?;
             for (i, input) in input.iter().enumerate() {
                 status[i] = point_status(input, &output[i], stat[i]);
                 if !to_sky && status[i].is_valid() && input[1].abs() > 90.0 {
@@ -702,19 +699,6 @@ impl Wcs {
     }
 }
 
-fn library_error(function: &'static str, status: c_int, error: ShimError) -> Error {
-    // SAFETY: both functions accept any status and the text is static.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_cel_kind(status)),
-            ffi::status_text(native::wcsr_cel_text(status)),
-        )
-    };
-    error
-        .into_library_error(function, kind, status, &text)
-        .into()
-}
-
 /// Mirrors `struct wcsr_cel_settings` in `celestial.c`.
 #[repr(C)]
 pub(crate) struct Settings {
@@ -774,14 +758,12 @@ pub(crate) mod native {
             equinox: c_double,
             error: *mut ShimError,
         ) -> c_int;
-        pub fn wcsr_cel_text(status: c_int) -> *const c_char;
-        pub fn wcsr_cel_kind(status: c_int) -> c_int;
         pub fn wcsr_cel_new(
             projection: *const projection::Settings,
             settings: *const Settings,
-            status: *mut c_int,
+            output: *mut *mut Celestial,
             error: *mut ShimError,
-        ) -> *mut Celestial;
+        ) -> c_int;
         pub fn wcsr_cel_copy(celestial: *const Celestial) -> *mut Celestial;
         pub fn wcsr_cel_free(celestial: *mut Celestial);
         pub fn wcsr_cel_projection(

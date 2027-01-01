@@ -19,11 +19,11 @@
 use std::collections::HashSet;
 use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
-use std::ptr::{self, NonNull};
+use std::ptr::NonNull;
 
 use crate::alternate::Alternate;
 use crate::error::Error;
-use crate::ffi::{self, FIELD, ShimError};
+use crate::ffi::{self, FIELD, WCS};
 use crate::keywords::{MatrixForm, PsCard, PvCard};
 use crate::wcs::Wcs;
 
@@ -315,20 +315,18 @@ impl WcsParams {
     #[doc(alias = "wcsinit")]
     pub fn new(naxis: usize) -> Result<Self, Error> {
         ffi::init()?;
-        // SAFETY: the shim returns a constant.
-        let limit = unsafe { native::wcsr_max_axes() };
         let count = c_int::try_from(naxis)
             .ok()
-            .filter(|count| (1..=limit).contains(count))
+            .filter(|count| (1..=ffi::max_axes()).contains(count))
             .ok_or(Error::invalid(
                 "naxis",
                 "is outside the range of WCSLIB, 1 to 31",
             ))?;
-        let mut output = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: both pointers refer to local values.
-        let status = unsafe { native::wcsr_new(count, &mut output, &mut error) };
-        Self::adopt("wcsinit", status, output, error)
+        // SAFETY: the number of axes is in range.
+        let native = WCS.construct("wcsinit", |output, error| unsafe {
+            native::wcsr_new(count, output, error)
+        })?;
+        Ok(Self { native })
     }
 
     /// Deep copy of a struct, which the caller keeps. Wraps `wcssub`.
@@ -337,26 +335,11 @@ impl WcsParams {
     ///
     /// `source` must point to an initialized `struct wcsprm`.
     pub(crate) unsafe fn copy_from_ptr(source: *const c_void) -> Result<Self, Error> {
-        let mut output = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: the caller guarantees source, the others are local values.
-        let status = unsafe { native::wcsr_copy(source, &mut output, &mut error) };
-        Self::adopt("wcssub", status, output, error)
-    }
-
-    fn adopt(
-        function: &'static str,
-        status: c_int,
-        output: *mut c_void,
-        error: ShimError,
-    ) -> Result<Self, Error> {
-        match status {
-            0 => NonNull::new(output)
-                .map(|native| Self { native })
-                .ok_or(Error::Allocation),
-            native::NO_MEMORY => Err(Error::Allocation),
-            _ => Err(ffi::wcs_error(function, status, error)),
-        }
+        // SAFETY: guaranteed by the caller.
+        let native = WCS.construct("wcssub", |output, error| unsafe {
+            native::wcsr_copy(source, output, error)
+        })?;
+        Ok(Self { native })
     }
 
     /// Take ownership of a struct allocated by the shim.
@@ -407,12 +390,10 @@ impl WcsParams {
     #[doc(alias = "wcsset")]
     pub fn into_wcs(mut self) -> Result<Wcs, Error> {
         self.check_conventions()?;
-        let mut error = ShimError::new();
-        // SAFETY: self owns an initialized struct, error is a local value.
-        let status = unsafe { native::wcsr_set(self.as_mut_ptr(), &mut error) };
-        if status != 0 {
-            return Err(ffi::wcs_error("wcsset", status, error));
-        }
+        // SAFETY: self owns an initialized struct.
+        WCS.call("wcsset", |error| unsafe {
+            native::wcsr_set(self.as_mut_ptr(), error)
+        })?;
         Ok(Wcs::from_set_params(self))
     }
 
@@ -947,16 +928,12 @@ mod native {
 
     use crate::ffi::ShimError;
 
-    /// Status of the shim if it could not allocate.
-    pub const NO_MEMORY: c_int = -1;
-
     // Bits of altlin, fixed by the documentation in wcs.h.
     pub const PC: c_int = 1;
     pub const CD: c_int = 2;
     pub const CROTA: c_int = 4;
 
     unsafe extern "C" {
-        pub fn wcsr_max_axes() -> c_int;
         pub fn wcsr_new(naxis: c_int, output: *mut *mut c_void, error: *mut ShimError) -> c_int;
         pub fn wcsr_copy(
             source: *const c_void,
