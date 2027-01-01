@@ -1,0 +1,8 @@
+COMMENT Paper III, 3.4, VELO-F2V
+CTYPE1  = 'VELO-F2V'
+CUNIT1  = 'm/s     '
+CRPIX1  =                 33.0
+CRVAL1  =            9000000.0
+CDELT1  =              50000.0
+RESTFRQ =         1420405752.0
+END

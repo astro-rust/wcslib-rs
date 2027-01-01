@@ -1,0 +1,32 @@
+COMMENT Draft distortion paper, 3.1, CQDISi
+CTYPE1  = 'RA---TAN'
+CTYPE2  = 'DEC--TAN'
+CRPIX1  =               1024.5
+CRPIX2  =                980.0
+CD1_1   =              -0.0004
+CD1_2   =                3e-05
+CD2_1   =              2.5e-05
+CD2_2   =              0.00041
+CRVAL1  =               210.75
+CRVAL2  =                35.25
+CQDIS1  = 'Polynomial'
+DQ1     = 'NAXES: 2'
+DQ1     = 'NTERMS: 3'
+DQ1     = 'TERM.1.COEFF: 0.004'
+DQ1     = 'TERM.1.VAR.1: 2'
+DQ1     = 'TERM.2.COEFF: -0.002'
+DQ1     = 'TERM.2.VAR.1: 1'
+DQ1     = 'TERM.2.VAR.2: 1'
+DQ1     = 'TERM.3.COEFF: 0.001'
+DQ1     = 'TERM.3.VAR.2: 3'
+CQDIS2  = 'Polynomial'
+DQ2     = 'NAXES: 2'
+DQ2     = 'NTERMS: 3'
+DQ2     = 'TERM.1.COEFF: -0.003'
+DQ2     = 'TERM.1.VAR.1: 2'
+DQ2     = 'TERM.2.COEFF: 0.0015'
+DQ2     = 'TERM.2.VAR.1: 1'
+DQ2     = 'TERM.2.VAR.2: 1'
+DQ2     = 'TERM.3.COEFF: -0.00075'
+DQ2     = 'TERM.3.VAR.2: 3'
+END
