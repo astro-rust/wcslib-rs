@@ -596,6 +596,7 @@ fn check(function: &'static str, status: c_int, error: ShimError) -> Result<(), 
 ///
 /// As for [`Wcs`], give each thread a clone.
 #[doc(alias = "disprm")]
+#[doc(alias = "disfree")]
 pub struct Distortion {
     native: NonNull<c_void>,
     stage: Stage,

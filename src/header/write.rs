@@ -145,7 +145,8 @@ impl Wcs {
     /// - Defaults such as `LONPOLEa` are written.
     /// - Of the reference time, only `MJDREF` or its two parts are written,
     ///   not `JDREF`. `OBSGEO-L`, `-B` and `-H` are left out if the Cartesian
-    ///   position is known.
+    ///   position is known. `OBSGEO-X`, `-Y` and `-Z` are written only if all
+    ///   three are given.
     /// - Distortions other than SIP and TPV are written in the form of a
     ///   general polynomial (`TPD`).
     /// - Lookup tables of `-TAB` axes are not part of the header.

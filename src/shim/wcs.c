@@ -5,6 +5,8 @@
 // shim itself could not allocate.
 #include "wcsr.h"
 
+#include <dis.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <tab.h>
 #include <wcshdr.h>
@@ -132,6 +134,63 @@ int wcsr_copy(const struct wcsprm *source, struct wcsprm **output,
     return finish(wcs, wcssub(1, source, NULL, NULL, wcs), output, error);
 }
 
+// Forget the errors of earlier calls in the parts of wcs.
+static void clear_errors(struct wcsprm *wcs)
+{
+    wcserr_clear(&wcs->err);
+    wcserr_clear(&wcs->cel.prj.err);
+    wcserr_clear(&wcs->cel.err);
+    wcserr_clear(&wcs->spc.err);
+    wcserr_clear(&wcs->lin.err);
+    if (wcs->lin.dispre != NULL) {
+        wcserr_clear(&wcs->lin.dispre->err);
+    }
+    if (wcs->lin.disseq != NULL) {
+        wcserr_clear(&wcs->lin.disseq->err);
+    }
+    for (int itab = 0; itab < wcs->ntab; ++itab) {
+        wcserr_clear(&wcs->tab[itab].err);
+    }
+}
+
+// Copy the error of a failed setup. The record of the innermost part has the
+// cause, and those around it often only the general text of their status.
+static void copy_cause(const struct wcsprm *wcs, int status, struct wcsr_error *error)
+{
+    const struct wcserr *parts[6] = {
+        wcs->cel.prj.err,
+        wcs->cel.err,
+        wcs->spc.err,
+        wcs->lin.dispre != NULL ? wcs->lin.dispre->err : NULL,
+        wcs->lin.disseq != NULL ? wcs->lin.disseq->err : NULL,
+        wcs->lin.err,
+    };
+    const struct wcserr *cause = NULL;
+    for (int i = 0; i < 6 && cause == NULL; ++i) {
+        cause = parts[i];
+    }
+    for (int itab = 0; itab < wcs->ntab && cause == NULL; ++itab) {
+        cause = wcs->tab[itab].err;
+    }
+    wcsr_copy_error(cause != NULL ? cause : wcs->err, error);
+    error->status = status;
+}
+
+// WCSLIB refuses such an axis in every transform.
+static int check_logarithmic(struct wcsprm *wcs, struct wcsr_error *error)
+{
+    for (int i = 0; i < wcs->naxis; ++i) {
+        if (wcs->types[i] / 100 % 10 == 4 && wcs->crval[i] <= 0.0) {
+            memset(error, 0, sizeof(*error));
+            error->status = WCSERR_BAD_PARAM;
+            snprintf(error->message, sizeof(error->message),
+                     "The logarithmic axis %d needs a positive CRVAL", i + 1);
+            return WCSERR_BAD_PARAM;
+        }
+    }
+    return 0;
+}
+
 // Set up in bypass mode: later calls into WCSLIB do not repeat the setup.
 int wcsr_set(struct wcsprm *wcs, struct wcsr_error *error)
 {
@@ -142,10 +201,15 @@ int wcsr_set(struct wcsprm *wcs, struct wcsr_error *error)
             tab->crval[m] = wcs->crval[tab->map[m]];
         }
     }
+    clear_errors(wcs);
     wcs->flag = 1;
     int status = wcsset(wcs);
     if (status) {
-        wcsr_copy_error(wcs->err, error);
+        copy_cause(wcs, status, error);
+    } else {
+        status = check_logarithmic(wcs, error);
+    }
+    if (status) {
         wcs->flag = 0;
     }
     return status;

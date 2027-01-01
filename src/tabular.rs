@@ -72,6 +72,10 @@ use crate::wcs::Wcs;
 /// The cost of a transform grows by up to a factor of 4 per axis.
 pub const MAX_TABLE_AXES: usize = 8;
 
+/// Largest number of lookup tables of a WCS. WCSLIB has one digit for the
+/// number of the table in its code of an axis type.
+const MAX_TABLES: usize = 10;
+
 /// Bound of the magnitude of table values. Differences stay finite.
 const MAX_VALUE: f64 = 1e300;
 
@@ -725,25 +729,13 @@ impl WcsParams {
     #[must_use]
     pub fn table_requests(&self) -> Vec<TableRequest> {
         // A copied struct has no wtb, so use the parameters of the axes.
-        let text = |axis: usize, index: usize| {
-            self.ps()
-                .into_iter()
-                .rfind(|card| (card.fits_axis, card.index) == (axis, index))
-                .map_or(String::new(), |card| card.value)
-        };
-        let number = |axis: usize, index: usize| {
-            self.pv()
-                .into_iter()
-                .rfind(|card| (card.fits_axis, card.index) == (axis, index))
-                .map_or(1, |card| (card.value + 0.5) as i32)
-        };
         let mut requests = Vec::new();
         for table in 0..self.table_count() {
             let view = self.table_view(table);
             let request = |axis: usize, table_axis: usize, kind, dimensions, column| TableRequest {
-                extname: text(axis, 0),
-                extver: number(axis, 1),
-                extlevel: number(axis, 2),
+                extname: self.table_text(axis, 0),
+                extver: self.table_number(axis, 1),
+                extlevel: self.table_number(axis, 2),
                 column,
                 row: 1,
                 kind,
@@ -760,7 +752,7 @@ impl WcsParams {
                 && !view.has_coordinates
             {
                 let dimensions = axes.len() + 1;
-                let column = text(axis, 1);
+                let column = self.table_text(axis, 1);
                 requests.push(request(
                     axis,
                     table_axis,
@@ -770,7 +762,7 @@ impl WcsParams {
                 ));
             }
             for (axis, table_axis) in axes {
-                let column = text(axis, 2);
+                let column = self.table_text(axis, 2);
                 if !column.is_empty() && !view.has_index[table_axis] {
                     requests.push(request(axis, table_axis, TableArray::Index, 1, column));
                 }
@@ -864,7 +856,8 @@ impl WcsParams {
     /// Load all missing arrays with `load`, then set up the WCS.
     ///
     /// This is the place to plug in a FITS reader. `load` can fail with its
-    /// own error type. Without `-TAB` axes it is not called.
+    /// own error type. Without `-TAB` axes it is not called. If a `-TAB` axis
+    /// belongs to no table yet, [`Self::find_tables`] runs first.
     ///
     /// # Errors
     ///
@@ -875,6 +868,9 @@ impl WcsParams {
         mut self,
         mut load: impl FnMut(&TableRequest) -> Result<TableData, E>,
     ) -> Result<Wcs, E> {
+        if self.table_count() == 0 && self.has_table_axis() {
+            self.find_tables()?;
+        }
         for request in self.table_requests() {
             let data = load(&request)?;
             self.supply_table(&request, &data)?;
@@ -885,8 +881,11 @@ impl WcsParams {
     /// Derive the lookup tables again after a change of `CTYPE`, `CRVAL`,
     /// `PV` or `PS`. Wraps `wcstab`.
     ///
-    /// Parsing a header does this already. Call it for a WCS with `-TAB` axes
-    /// that is built from scratch. All arrays have to be supplied afterwards.
+    /// Parsing a header does this already. Call it before
+    /// [`Self::table_requests`] for a WCS with `-TAB` axes that is built from
+    /// scratch, and after [`set_ps`](Self::set_ps) or [`set_pv`](Self::set_pv)
+    /// named other arrays, which discards the tables. All arrays have to be
+    /// supplied afterwards.
     ///
     /// # Errors
     ///
@@ -901,6 +900,54 @@ impl WcsParams {
             0 => Ok(()),
             status => Err(ffi::wcshdr_error("wcstab", status, error)),
         }
+    }
+
+    /// The last parameter `PSi_m` of an axis, counted from 1, or empty text.
+    fn table_text(&self, axis: usize, index: usize) -> String {
+        self.ps()
+            .into_iter()
+            .rfind(|card| (card.fits_axis, card.index) == (axis, index))
+            .map_or(String::new(), |card| card.value)
+    }
+
+    /// The last parameter `PVi_m` of an axis as a number. The default is 1.
+    fn table_number(&self, axis: usize, index: usize) -> i32 {
+        self.pv()
+            .into_iter()
+            .rfind(|card| (card.fits_axis, card.index) == (axis, index))
+            .map_or(1, |card| (card.value + 0.5) as i32)
+    }
+
+    /// Change the parameters with `set`. Discard the lookup tables if they
+    /// belong to other parameters.
+    pub(crate) fn keep_tables_in_step(
+        &mut self,
+        set: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if self.table_count() == 0 {
+            return set(self);
+        }
+        let axes: Vec<usize> = (0..self.table_count())
+            .flat_map(|table| self.table_view(table).map)
+            .map(|axis| axis + 1)
+            .collect();
+        let names = |params: &Self| -> Vec<_> {
+            axes.iter()
+                .map(|&axis| {
+                    (
+                        [0, 1, 2].map(|index| params.table_text(axis, index)),
+                        [1, 2, 3].map(|index| params.table_number(axis, index)),
+                    )
+                })
+                .collect()
+        };
+        let before = names(self);
+        set(self)?;
+        if names(self) != before {
+            // SAFETY: self owns an initialized struct with its tables.
+            unsafe { native::wcsr_wcs_drop_tables(self.as_mut_ptr()) };
+        }
+        Ok(())
     }
 
     fn table_view(&self, table: usize) -> TableView {
@@ -935,11 +982,15 @@ struct TableView {
     has_index: Vec<bool>,
 }
 
-/// Check that every `-TAB` axis has a complete table. For [`WcsParams::into_wcs`].
+/// Check that every `-TAB` axis has a complete table. For [`WcsParams::into_wcs`]
+/// and the other functions that set up the struct.
 pub(crate) fn check_tables(params: &WcsParams) -> Result<(), Error> {
     let tables: Vec<TableView> = (0..params.table_count())
         .map(|table| params.table_view(table))
         .collect();
+    if tables.len() > MAX_TABLES {
+        return Err(Error::Unsupported(Unsupported::TooManyTables));
+    }
     if tables.iter().any(|table| table.map.len() > MAX_TABLE_AXES) {
         return Err(Error::Unsupported(Unsupported::TooManyTableAxes));
     }
@@ -1036,6 +1087,7 @@ mod native {
         ) -> c_int;
         pub fn wcsr_wcs_table(wcs: *const c_void, index: c_int) -> *const c_void;
         pub fn wcsr_wcs_find_tables(wcs: *mut c_void, error: *mut ShimError) -> c_int;
+        pub fn wcsr_wcs_drop_tables(wcs: *mut c_void);
         pub fn wcsr_wcs_supply_coord(
             wcs: *mut c_void,
             index: c_int,

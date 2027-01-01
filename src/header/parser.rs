@@ -518,3 +518,16 @@ mod native {
         pub fn wcsr_list_free(list: *mut c_void);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCSLIB ends the cards that it leaves with a NUL, also if it leaves all.
+    #[test]
+    fn keeps_cards_that_are_not_about_coordinates() {
+        let cards = crate::header::cards(["EXPOSURE= 1.", "OBJECT  = 'Crab'"]).unwrap();
+        let parsed = parse(&cards, 0, REPORT_AND_REMOVE).unwrap();
+        assert_eq!(parsed.remaining, cards);
+    }
+}

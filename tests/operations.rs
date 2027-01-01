@@ -191,6 +191,25 @@ fn celestial_is_the_sky_plane_of_a_cube() {
     assert!(matches!(rest.celestial(), Err(Error::Unsupported(_))));
 }
 
+/// Positions depend on the face, so it stays with the celestial axes.
+#[test]
+fn a_quad_cube_keeps_its_face() {
+    let header =
+        "CTYPE1  = 'RA---QSC'\nCTYPE2  = 'DEC--QSC'\nCTYPE3  = 'CUBEFACE'\nCTYPE4  = 'FREQ'";
+    let wcs = Wcs::from_header_cards(&cards(header)).unwrap();
+    for axes in [
+        &[AxisSelector::Longitude, AxisSelector::Latitude][..],
+        &[AxisSelector::CubeFace, AxisSelector::Spectral],
+    ] {
+        let error = wcs.select_axes(axes).unwrap_err();
+        assert!(error.to_string().contains("CUBEFACE"), "{error}");
+        assert_eq!(kind(error), ErrorKind::NonSeparableSubimage);
+    }
+    let (sky, _) = wcs.select_axes(&[AxisSelector::Celestial]).unwrap();
+    assert_eq!(sky.naxis(), 3);
+    assert_eq!(wcs.spectral().unwrap().ctype(), ["FREQ"]);
+}
+
 #[test]
 fn sub_takes_a_distortion_along() {
     let header = "WCSAXES = 2\nCTYPE1  = 'RA---TAN-SIP'\nCTYPE2  = 'DEC--TAN-SIP'\n\
@@ -394,6 +413,18 @@ fn translate_spectral_follows_the_definitions() {
     assert_eq!(wcs.ctype(), ["FREQ"]);
     let other: SpectralType = "VOPT".parse().unwrap();
     assert!(wcs.translate_spectral(other).is_err());
+
+    // A velocity beyond that of light has no wavelength.
+    let mut params = WcsParams::new(1).unwrap();
+    params.set_ctype(&["BETA"]).unwrap();
+    params.set_crval(&[1.5]).unwrap();
+    params.set_restwav(5e-7).unwrap();
+    let mut wcs = params.into_wcs().unwrap();
+    let error = wcs
+        .translate_spectral(SpectralVariable::VacuumWavelength)
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidArgument { .. }), "{error}");
+    assert_eq!((wcs.ctype()[0], wcs.crval()[0]), ("BETA", 1.5));
 
     let mut image = four_axes()
         .into_wcs()

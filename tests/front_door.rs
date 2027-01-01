@@ -197,7 +197,6 @@ fn celestial_wcs_takes_one_sky_position_per_pixel() {
         ["RA", "GLAT"],
         ["GLON", "ELAT"],
         ["HPLN", "HGLT"],
-        ["RA---LOG", "DEC--LOG"],
         ["RA", "FREQ"],
         ["FREQ", "STOKES"],
     ] {
@@ -206,6 +205,13 @@ fn celestial_wcs_takes_one_sky_position_per_pixel() {
             "{ctype:?}"
         );
     }
+    let logarithmic = Wcs::builder(2)
+        .ctype(["RA---LOG", "DEC--LOG"])
+        .crval([1.0, 1.0]);
+    assert!(matches!(
+        CelestialWcs::try_from(logarithmic.build().unwrap()),
+        Err(Error::Unsupported(_))
+    ));
     let cube = Wcs::builder(3).ctype(["RA---TAN", "DEC--TAN", "FREQ"]);
     assert!(CelestialWcs::try_from(cube.build().unwrap()).is_err());
 

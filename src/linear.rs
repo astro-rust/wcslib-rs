@@ -47,6 +47,7 @@ const CHUNK: usize = 4096;
 /// As for [`Wcs`], a value can move to another thread but not be shared. Give
 /// each thread a clone.
 #[doc(alias = "linprm")]
+#[doc(alias = "linfree")]
 pub struct Linear {
     native: NonNull<c_void>,
 }

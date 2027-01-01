@@ -426,6 +426,7 @@ impl fmt::Display for RejectedCard {
 /// See the [module documentation](self) for an example.
 #[doc(alias = "wcspih")]
 #[doc(alias = "wcsbth")]
+#[doc(alias = "wcsvfree")]
 pub struct WcsHeader {
     parsed: ParsedHeader,
     representations: Vec<Representation>,

@@ -329,6 +329,7 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// # }
 /// ```
 #[doc(alias = "wcsprm")]
+#[doc(alias = "wcsfree")]
 pub struct WcsParams {
     native: NonNull<c_void>,
 }
@@ -442,7 +443,6 @@ impl WcsParams {
     #[doc(alias = "wcsset")]
     pub fn into_wcs(mut self) -> Result<Wcs, Error> {
         self.check_conventions()?;
-        crate::tabular::check_tables(&self)?;
         let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct, error is a local value.
         let status = unsafe { native::wcsr_set(self.as_mut_ptr(), &mut error) };
@@ -456,16 +456,12 @@ impl WcsParams {
     ///
     /// Call this before any WCSLIB function that sets up the struct.
     pub(crate) fn check_conventions(&self) -> Result<(), Error> {
-        let has_table_axis = self
-            .ctype()
-            .iter()
-            .any(|ctype| ctype.get(4..8) == Some("-TAB"));
-        if has_table_axis && self.table_count() == 0 {
+        if self.has_table_axis() && self.table_count() == 0 {
             return Err(Error::MissingTables {
                 requests: Vec::new(),
             });
         }
-        Ok(())
+        crate::tabular::check_tables(self)
     }
 
     /// Mark the struct as changed, so that the next setup is complete.
@@ -480,6 +476,13 @@ impl WcsParams {
         // SAFETY: self owns an initialized struct.
         let naxis = unsafe { native::wcsr_get_naxis(self.as_ptr()) };
         usize::try_from(naxis).unwrap_or(0)
+    }
+
+    /// Whether an axis needs a lookup table.
+    pub(crate) fn has_table_axis(&self) -> bool {
+        self.ctype()
+            .iter()
+            .any(|ctype| ctype.get(4..8) == Some("-TAB"))
     }
 
     /// Number of coordinate lookup tables.
@@ -774,7 +777,8 @@ impl WcsParams {
             .collect()
     }
 
-    /// Replace all parameters `PVi_m`.
+    /// Replace all parameters `PVi_m`. Discards the lookup tables of `-TAB` axes
+    /// if the new parameters name others.
     ///
     /// # Errors
     ///
@@ -783,6 +787,10 @@ impl WcsParams {
     /// axis, or a value is not finite, and
     /// [`Error::Allocation`] without memory. The old cards stay in both cases.
     pub fn set_pv(&mut self, cards: &[PvCard]) -> Result<(), Error> {
+        self.keep_tables_in_step(|params| params.write_pv(cards))
+    }
+
+    fn write_pv(&mut self, cards: &[PvCard]) -> Result<(), Error> {
         for card in cards {
             check(
                 card.fits_axis <= self.naxis(),
@@ -838,7 +846,8 @@ impl WcsParams {
             .collect()
     }
 
-    /// Replace all parameters `PSi_m`.
+    /// Replace all parameters `PSi_m`. Discards the lookup tables of `-TAB` axes
+    /// if the new parameters name others.
     ///
     /// # Errors
     ///
@@ -847,6 +856,10 @@ impl WcsParams {
     /// axis, or a value is not a FITS keyvalue, and [`Error::Allocation`]
     /// without memory. The old cards stay in both cases.
     pub fn set_ps(&mut self, cards: &[PsCard]) -> Result<(), Error> {
+        self.keep_tables_in_step(|params| params.write_ps(cards))
+    }
+
+    fn write_ps(&mut self, cards: &[PsCard]) -> Result<(), Error> {
         for card in cards {
             check(
                 (1..=self.naxis()).contains(&card.fits_axis),

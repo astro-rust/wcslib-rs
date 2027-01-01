@@ -67,6 +67,7 @@ pub(crate) enum Direction {
 /// # }
 /// ```
 #[doc(alias = "wcsprm")]
+#[doc(alias = "wcsfree")]
 pub struct Wcs {
     params: WcsParams,
 }
@@ -135,6 +136,8 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
+    #[doc(alias = "wcssub")]
+    #[doc(alias = "wcscopy")]
     pub fn to_params(&self) -> Result<WcsParams, Error> {
         self.params.try_clone()
     }
@@ -145,6 +148,8 @@ impl Wcs {
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
     #[doc(alias = "wcscopy")]
+    #[doc(alias = "wcssub")]
+    #[doc(alias = "wcsset")]
     pub fn try_clone(&self) -> Result<Self, Error> {
         let mut copy = self.to_params()?.into_wcs()?;
         copy.set_bounds_checks(self.bounds_checks());

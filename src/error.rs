@@ -143,6 +143,8 @@ pub enum Unsupported {
     TooManyAxes,
     /// A `VELREF` that is not a code of the AIPS convention.
     Velref,
+    /// More than ten lookup tables.
+    TooManyTables,
     /// A lookup table with more than [`MAX_TABLE_AXES`](crate::tabular::MAX_TABLE_AXES) axes.
     TooManyTableAxes,
     /// A [`CelestialWcs`](crate::CelestialWcs) needs two axes.
@@ -166,6 +168,7 @@ impl fmt::Display for Unsupported {
             Self::LookupDistortion => "lookup-table distortions",
             Self::TooManyAxes => "more axes than WCSLIB supports",
             Self::Velref => "VELREF outside the AIPS convention",
+            Self::TooManyTables => "more than 10 lookup tables",
             Self::TooManyTableAxes => "lookup tables with more than 8 axes",
             Self::NotTwoAxes => "expected two image axes",
             Self::TabularAxes => "tabular coordinates",

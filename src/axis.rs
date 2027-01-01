@@ -229,7 +229,8 @@ impl Wcs {
     /// [`Error::Library`] with
     /// [`NonSeparableSubimage`](crate::error::ErrorKind::NonSeparableSubimage) if
     /// the selected axes depend on the others through the matrix, a table or
-    /// a distortion, and with another kind if they form no valid WCS, such as
+    /// a distortion, or are a part only of the longitude, latitude and
+    /// `CUBEFACE` axes of a quad-cube, and with another kind if they form no valid WCS, such as
     /// a projected longitude without its latitude.
     #[doc(alias = "wcssub")]
     #[doc(alias = "sub")]
@@ -308,6 +309,9 @@ impl Wcs {
     /// Extract the plane of the sky, for example from a cube. Wraps `wcssub`
     /// with `WCSSUB_CELESTIAL`. A distortion of the sky plane is kept.
     ///
+    /// The `CUBEFACE` axis of a quad-cube belongs to its sky plane, which then has
+    /// three axes and is not a [`CelestialWcs`].
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Unsupported`] if the WCS has no celestial axes
@@ -315,6 +319,7 @@ impl Wcs {
     /// lookup table or a `CUBEFACE` axis. Returns [`Error::Library`] if the
     /// sky plane is not separable from the other axes, see [`Wcs::select_axes`].
     #[doc(alias = "WCSSUB_CELESTIAL")]
+    #[doc(alias = "wcssub")]
     pub fn celestial(&self) -> Result<CelestialWcs, Error> {
         if self.longitude_axis().is_none() && self.latitude_axis().is_none() {
             return Err(Error::Unsupported(Unsupported::NoCelestialAxes));
