@@ -350,7 +350,12 @@ impl Wcs {
     /// [`translate_spectral`](Self::translate_spectral) or
     /// [`select_axes`](Self::select_axes) first.
     ///
-    /// `SPECSYS`, `TIMESYS` and the rest frequency are not compared.
+    /// World values pass unchanged between the two steps. For spectral axes
+    /// check the frame (`SPECSYS`) and rest frequency or wavelength yourself.
+    /// For time axes check the time scale (`TIMESYS`), reference time (`MJDREF`,
+    /// `JDREF` or `DATEREF`) and reference position (`TREFPOS`). Check the offset
+    /// `TIMEOFFS` in tables. `TIMEUNIT` gives the unit of this offset and of
+    /// time axes without `CUNITi`. This method does not compare these keywords.
     ///
     /// A row is invalid if one of the two steps fails. Its status has the error
     /// of that step. All its elements are flagged if it is the second one.
@@ -363,6 +368,28 @@ impl Wcs {
     /// let coarse = Wcs::builder(1).ctype(["FREQ"]).crval([1.4e9]).cdelt([4e6]).build()?;
     /// let pixels = fine.pixel_to_pixel(&coarse, &[8.0], PixelOrigin::OneBased)?;
     /// assert!((pixels.values()[0] - 2.0).abs() < 1e-9);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// These two axes count seconds from reference times one day apart.
+    /// The instant at pixel 90,000 of the first image falls at pixel 3,600 of
+    /// the second. The method ignores the difference in reference times.
+    ///
+    /// ```
+    /// use wcslib::{PixelOrigin, Wcs, header};
+    ///
+    /// # fn main() -> Result<(), wcslib::Error> {
+    /// let axis = |reference: &str| {
+    ///     Wcs::from_header_cards(&header::cards([
+    ///         "CTYPE1  = 'TIME'", "CUNIT1  = 's'", "TIMESYS = 'TT'", reference,
+    ///     ])?)
+    /// };
+    /// let first = axis("MJDREF  = 60000.0")?;
+    /// let second = axis("MJDREF  = 60001.0")?;
+    /// assert_ne!(first.time_keywords().mjdrefi, second.time_keywords().mjdrefi);
+    /// let pixels = first.pixel_to_pixel(&second, &[90_000.0], PixelOrigin::OneBased)?;
+    /// assert_eq!(pixels.values(), [90_000.0]);
     /// # Ok(())
     /// # }
     /// ```
