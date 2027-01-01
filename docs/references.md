@@ -1,8 +1,8 @@
 # Papers and documents
 
 What this crate and WCSLIB implement is defined in these documents. All links
-were checked on 1 January 2027 and need no login. The publishers' pages open in a
-browser; they refuse automatic requests.
+were checked on 1 January 2027. Some publishers' pages refuse automatic requests
+and may ask a browser for a check first. The arXiv links have the same papers.
 
 | Document | Authors, year | Defines | Links |
 | --- | --- | --- | --- |
