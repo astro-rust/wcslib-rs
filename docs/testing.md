@@ -34,27 +34,25 @@ CC=clang python3 scripts/coverage.py
 
 ## WCSLIB itself
 
-The bundled WCSLIB, [8.10 with fixes](wcslib-fixes.md), is tested too.
+The crate bundles [WCSLIB 8.10 with fixes](wcslib-fixes.md). See the checks in
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md#how-the-fixes-were-checked).
+These results come from several commits on the `fixes` branch.
 
 | Test | Result |
 | --- | --- |
 | A program for each change | 182 of the 187 changes to the library have a small program that fails before the change and passes after it. Five have none |
 | WCSLIB's own C and Fortran tests | Pass, some with corrected expected values |
-| Astropy's WCS tests | 692 of 699 pass. `FIXES.md` explains the seven others |
-| [Comparison with the release](#comparison-with-the-release) | Every difference has a known commit |
-| [A second implementation](#a-second-implementation) | Agrees for 6,678 of 7,079 headers. One cause is still open, and 5 headers are undecided |
-| [Fuzzing](#fuzzing) | No error in 10 minutes |
-
-These results are from
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md#how-the-fixes-were-checked),
-which has the details and the commit of each run. The last three were run on earlier
-commits of the branch.
+| Astropy's WCS tests | At `ec5ce0322`, 692 of 699 passed and 71 more were skipped. `FIXES.md` explains the seven failures |
+| [Comparison with the release](#comparison-with-the-release) | Each difference in the sample was traced to the commits that caused it |
+| [A second implementation](#a-second-implementation) | At `ec5ce0322`, the checks below confirmed results for 6,678 of 7,079 headers. |
+| [Fuzzing](#fuzzing) | One 10-minute run at `264d898bf` completed without an error |
 
 ### Comparison with the release
 
-One program runs about 242,000 FITS headers, valid and damaged, through the release
-and the branch. Each header with a different result is traced to the commits that
-cause it.
+One program compared about 242,000 FITS headers, valid and damaged, on WCSLIB
+8.10 and the branch. It also compared commits on the branch. Between `264d898bf`
+and `024f87013`, 25,827 of 242,053 headers gave different results. For 24,008 of
+them only the list of rejected cards changed.
 
 ### A second implementation
 
@@ -62,7 +60,9 @@ A difference does not say which result is right. For 7,079 headers with a change
 result there was no other reference. They were compared with the FITS standard, with
 an equal header in a simpler form, and with a separate program, which was written from
 the WCS papers and the distortion conventions without code of WCSLIB. That program
-confirms all positions of 5,039 of them.
+confirmed all sampled positions for 5,039 headers. The other agreements relied on
+the simpler header, the return status or the contents of a WCSLIB struct.
+By `9e2b5a672`, one cause remained open and 5 headers were undecided.
 
 ### Fuzzing
 
