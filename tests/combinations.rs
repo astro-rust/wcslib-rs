@@ -449,3 +449,35 @@ PS3_1   = 'C'";
         );
     }
 }
+
+/// A latitude without a projection is a linear axis, wherever it is.
+#[test]
+fn linear_latitude_axis_before_the_projected_pair() {
+    let first = wcs("\
+CTYPE1  = 'DEC'
+CTYPE2  = 'RA---TAN'
+CTYPE3  = 'DEC--TAN'
+CRVAL2  = 50.0
+CRVAL3  = 20.0");
+    let last = wcs("\
+CTYPE1  = 'RA---TAN'
+CTYPE2  = 'DEC--TAN'
+CTYPE3  = 'DEC'
+CRVAL1  = 50.0
+CRVAL2  = 20.0");
+    let order = [2, 0, 1].map(AxisSelector::Axis);
+    let (reordered, _) = last.select_axes(&order).unwrap();
+
+    let (sin_d, cos_d) = 20_f64.to_radians().sin_cos();
+    let (x, y) = (2_f64.to_radians(), 3_f64.to_radians());
+    let depth = cos_d - y * sin_d;
+    let longitude = 50.0 + x.atan2(depth).to_degrees();
+    let latitude = (sin_d + y * cos_d).atan2(x.hypot(depth)).to_degrees();
+    for cube in [first, reordered] {
+        let pixel = [5.0, 2.0, 3.0];
+        let world = cube.pixel_to_world(&pixel, FITS).unwrap();
+        assert_close(world.values(), &[5.0, longitude, latitude], 1e-13, 0.0);
+        let back = cube.world_to_pixel(world.values(), FITS).unwrap();
+        assert_close(back.values(), &pixel, 0.0, 1e-10);
+    }
+}
