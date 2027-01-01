@@ -9,6 +9,7 @@ on that exact version. Both have `publish = false` until a release is approved.
 | --- | --- |
 | Name of the wrapper | `wcslib_rust`, as now. Or `wcslib`, shorter and without the language in the name, as the [API guidelines](https://rust-lang.github.io/api-guidelines/naming.html) recommend |
 | Version of `wcslib-src` | `8.10.0`: only `FIXES.md` and the README tell of the fixes. `8.10.0+fixes.1`: shows them, but Cargo and crates.io treat it as `8.10.0`. A version of its own, such as `0.1.0+wcslib.8.10`: free for later fixes, but the number does not say which WCSLIB it is |
+| How the READMEs name the WCSLIB source | The commit id, as now. Or a tag on the mirror, such as `v8.10-fixes.1`, which is easier to read in the READMEs |
 
 `wcslib`, `wcslib-sys`, `wcslib-src` and `wcslib_rust` were free on crates.io on
 1 January 2027. With the first two forms of the version, the next set of fixes

@@ -13,7 +13,6 @@
 //! [`AxisSelector`]: AxisSelector
 //! [`Error`]: enum@Error
 //! [`header::cards`]: header::cards
-//! [`header::fits_records`]: header::fits_records
 //! [`Distortion`]: distortion::Distortion
 //! [`Linear`]: linear::Linear
 //! [`Projection`]: projection::Projection
@@ -23,25 +22,10 @@
 //! [`Wcs::pixel_to_world_steps`]: Wcs::pixel_to_world_steps
 //! [`cunit`]: WcsParams::cunit
 //! [`library()`]: library()
-//! [`into_wcs_with_tables`]: WcsParams::into_wcs_with_tables
-//! [`axis`]: mod@axis
-//! [`compare`]: mod@compare
-//! [`keywords`]: mod@keywords
-//! [`mixed`]: mod@mixed
-//! [`header`]: mod@header
-//! [`fix`]: mod@fix
-//! [`units`]: mod@units
-//! [`linear`]: mod@linear
-//! [`distortion`]: mod@distortion
-//! [`celestial`]: mod@celestial
-//! [`projection`]: mod@projection
-//! [`sphere`]: mod@sphere
-//! [`spectral`]: mod@spectral
 //! [`logarithmic`]: mod@logarithmic
-//! [`tabular`]: mod@tabular
-//! [`error`]: mod@error
 //! [guide]: mod@guide
-//! [repair]: guide#repair-a-non-standard-header
+//! [`from_header_bytes_lenient`]: CelestialWcs::from_header_bytes_lenient
+//! [wrapped]: guide#what-is-wrapped
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 
@@ -90,13 +74,21 @@ pub mod tabular;
 #[doc(alias = "wcsunits")]
 pub mod units;
 
+#[doc(inline)]
 pub use alternate::Alternate;
+#[doc(inline)]
 pub use axis::{Axis, AxisSelector};
+#[doc(inline)]
 pub use builder::WcsBuilder;
+#[doc(inline)]
 pub use celestial_wcs::CelestialWcs;
+#[doc(inline)]
 pub use coordinates::{Coordinates, PixelOrigin, Points, Status};
+#[doc(inline)]
 pub use error::Error;
+#[doc(inline)]
 pub use params::WcsParams;
+#[doc(inline)]
 pub use wcs::Wcs;
 
 /// The WCSLIB that this crate uses, see [`library`].

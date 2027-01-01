@@ -72,8 +72,8 @@
 //!
 //! The inverse solves the same formula by iteration. The published Paper III
 //! has a different formula, with a ratio of about 1.000015 between the two.
-//! WCSLIB uses the wave number in air here, where the formula of Edlén has the
-//! one in vacuum. At 500 nm this changes the result by 3.7 parts in 10⁹.
+//! The formula is evaluated with the wave number in air. With the one in
+//! vacuum, the result at 500 nm differs by 3.7 parts in 10⁹.
 //! The formula is meant for 200 nm to 10 µm. WCSLIB does not check the range.
 //!
 //! # Not included
