@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use wcslib_rust::Status;
+
 /// Pad each line of `text` to a FITS card.
 #[track_caller]
 pub fn cards(text: &str) -> Vec<[u8; 80]> {
@@ -57,5 +59,18 @@ pub fn keyrec_cards(name: &str) -> Vec<[u8; 80]> {
         .enumerate()
         .filter(|(_, line)| !line.starts_with(b"#"))
         .map(|(index, line)| card(line, name, index + 1))
+        .collect()
+}
+
+/// The status of each row as a bit mask.
+pub fn bits(status: &[Status]) -> Vec<u32> {
+    status.iter().map(|status| status.bits()).collect()
+}
+
+/// 1 for an invalid row and 0 for a valid one.
+pub fn invalid(status: &[Status]) -> Vec<u32> {
+    status
+        .iter()
+        .map(|status| u32::from(!status.is_valid()))
         .collect()
 }

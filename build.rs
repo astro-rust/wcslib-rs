@@ -1,12 +1,6 @@
 fn main() {
     println!("cargo::rerun-if-changed=src/shim");
     println!("cargo::rerun-if-env-changed=DOCS_RS");
-    // Set for a WCSLIB that validates header parameters itself, which the
-    // build script of wcslib-src reports.
-    println!("cargo::rustc-check-cfg=cfg(wcslib_fixes)");
-    if std::env::var_os("DEP_WCS_FIXES").is_some() {
-        println!("cargo::rustc-cfg=wcslib_fixes");
-    }
     // Another crate can turn on the feature of wcslib-src, so the feature of
     // this crate does not tell which library is linked.
     println!("cargo::rustc-check-cfg=cfg(wcslib_bundled)");

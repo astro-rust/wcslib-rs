@@ -8,36 +8,45 @@
 //! the distortions of [`distortion`](crate::distortion).
 //!
 //! ```
-//! use wcslib_rust::{PixelOrigin, linear::Linear};
+//! use wcslib_rust::linear::Linear;
+//! use wcslib_rust::PixelOrigin;
 //!
 //! // Two axes, rotated by 90 degrees, with 0.5 units per pixel.
 //! let linear = Linear::new(&[10.0, 20.0], &[0.0, -1.0, 1.0, 0.0], &[0.5, 0.5])?;
 //!
-//! let world = linear.pixel_to_intermediate(&[11.0, 22.0], PixelOrigin::FitsOneBased)?;
-//! assert_eq!(world.coords, [-1.0, 0.5]);
+//! let world = linear.pixel_to_intermediate(&[11.0, 22.0], PixelOrigin::OneBased)?;
+//! assert_eq!(world.values(), [-1.0, 0.5]);
 //!
-//! let pixel = linear.intermediate_to_pixel(&world.coords, PixelOrigin::FitsOneBased)?;
-//! assert_eq!(pixel.coords, [11.0, 22.0]);
+//! let pixel = linear.intermediate_to_pixel(world.values(), PixelOrigin::OneBased)?;
+//! assert_eq!(pixel.values(), [11.0, 22.0]);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
 //! The intermediate world coordinates of a `Wcs` are also available from
 //! [`Wcs::pixel_to_world_steps`]. [`Wcs::to_linear`] extracts the linear part.
+//!
+//! # Not included
+//!
+//! `linini` and `lindis` use limits that are set for the whole process, `lininit`
+//! and `lindist` get them as an argument. `linsize` and `linenq` report internal
+//! state of the C struct. `linperr` prints what [`Error`] shows. `matinv` inverts any
+//! matrix, [`Linear::inverse_matrix`] has the one in use.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-#[cfg(wcslib_fixes)]
-use crate::distortion::Distortion;
-use crate::distortion::{DistortionParams, Stage};
+use crate::coordinates::{Coordinates, PixelOrigin, Status};
+use crate::distortion::{
+    Distortion, DistortionParams, DistortionStatistics, Domain, Stage, sample,
+};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
 use crate::params::slice;
-use crate::wcs::{Coordinates, PixelOrigin, Wcs};
+use crate::wcs::Wcs;
 
 /// Rows in one call into the shim.
-const CHUNK: usize = 1 << 20;
+const CHUNK: usize = 4096;
 
 /// A linear transformation with optional distortions. Wraps a
 /// `struct linprm` after `linset`.
@@ -45,6 +54,7 @@ const CHUNK: usize = 1 << 20;
 /// As for [`Wcs`], a value can move to another thread but not be shared. Give
 /// each thread a clone.
 #[doc(alias = "linprm")]
+#[doc(alias = "linfree")]
 pub struct Linear {
     native: NonNull<c_void>,
 }
@@ -64,17 +74,17 @@ impl Linear {
     ///
     /// Returns [`Error::InvalidArgument`] if the lengths do not match or a
     /// value is not finite, and [`Error::Library`] for a singular matrix or
-    /// more axes than WCSLIB supports. An unmodified WCSLIB 8.10 recognizes a
-    /// singular matrix only by a row of zeros, the bundled one also by rows that
-    /// are linearly dependent within rounding error.
+    /// more axes than WCSLIB supports. A matrix is singular if its rows are
+    /// linearly dependent within rounding error.
     #[doc(alias = "lininit")]
     #[doc(alias = "linset")]
     pub fn new(crpix: &[f64], pc: &[f64], cdelt: &[f64]) -> Result<Self, Error> {
         ffi::init()?;
         let naxis = crpix.len();
         if naxis == 0 || cdelt.len() != naxis || naxis.checked_mul(naxis) != Some(pc.len()) {
-            return Err(Error::InvalidArgument(
-                "the lengths of crpix, pc and cdelt do not match",
+            return Err(Error::invalid(
+                "crpix, pc, cdelt",
+                "have lengths that do not match",
             ));
         }
         if ![crpix, pc, cdelt]
@@ -82,7 +92,7 @@ impl Linear {
             .flatten()
             .all(|value| value.is_finite())
         {
-            return Err(Error::InvalidArgument("a parameter is not finite"));
+            return Err(Error::invalid("crpix, pc, cdelt", "need finite values"));
         }
         let mut native = ptr::null_mut();
         let mut error = ShimError::new();
@@ -107,9 +117,9 @@ impl Linear {
     /// `lindist`.
     ///
     /// ```
-    /// use wcslib_rust::PixelOrigin;
     /// use wcslib_rust::distortion::*;
     /// use wcslib_rust::linear::Linear;
+    /// use wcslib_rust::PixelOrigin;
     ///
     /// let mut params = DistortionParams::new(Stage::Prior, 2);
     /// params.axes[1] = Some(
@@ -121,8 +131,8 @@ impl Linear {
     /// );
     /// let linear = Linear::new(&[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0], &[2.0, 2.0])?
     ///     .with_distortion(Distortion::new(&params)?)?;
-    /// let world = linear.pixel_to_intermediate(&[5.0, 10.0], PixelOrigin::FitsOneBased)?;
-    /// assert_eq!(world.coords, [10.0, 20.2]);
+    /// let world = linear.pixel_to_intermediate(&[5.0, 10.0], PixelOrigin::OneBased)?;
+    /// assert_eq!(world.values(), [10.0, 20.2]);
     /// # Ok::<(), wcslib_rust::Error>(())
     /// ```
     ///
@@ -130,7 +140,6 @@ impl Linear {
     ///
     /// Returns [`Error::InvalidArgument`] if the numbers of axes differ, and
     /// [`Error::Library`] if WCSLIB cannot set up the result.
-    #[cfg(wcslib_fixes)]
     #[doc(alias = "lindist")]
     #[allow(
         clippy::needless_pass_by_value,
@@ -138,8 +147,9 @@ impl Linear {
     )]
     pub fn with_distortion(self, distortion: Distortion) -> Result<Self, Error> {
         if distortion.naxis() != self.naxis() {
-            return Err(Error::InvalidArgument(
-                "the distortion has a different number of axes",
+            return Err(Error::invalid(
+                "distortion",
+                "has a different number of axes",
             ));
         }
         let mut error = ShimError::new();
@@ -184,6 +194,52 @@ impl Linear {
     pub fn cdelt(&self) -> &[f64] {
         // SAFETY: the struct holds naxis values. They do not change.
         unsafe { slice(native::wcsr_lin_cdelt(self.native.as_ptr()), self.naxis()) }
+    }
+
+    /// The matrix from pixel offsets to intermediate world coordinates in
+    /// row-major order: the product of `CDELTi` and `PCi_j`.
+    ///
+    /// With a distortion that follows the matrix, WCSLIB applies `CDELTi`
+    /// after the distortion and this is `PCi_j` alone.
+    #[doc(alias = "piximg")]
+    #[must_use]
+    pub fn matrix(&self) -> Vec<f64> {
+        // SAFETY: self owns a struct that is set up. The matrix is null or
+        // holds naxis * naxis values, unchanged while self is borrowed.
+        let matrix = unsafe { native::wcsr_lin_piximg(self.native.as_ptr()) };
+        self.stored_or_diagonal(matrix, |scale| scale)
+    }
+
+    /// The inverse of [`Self::matrix`].
+    #[doc(alias = "imgpix")]
+    #[must_use]
+    pub fn inverse_matrix(&self) -> Vec<f64> {
+        // SAFETY: as in matrix.
+        let matrix = unsafe { native::wcsr_lin_imgpix(self.native.as_ptr()) };
+        self.stored_or_diagonal(matrix, f64::recip)
+    }
+
+    /// Copy a matrix. WCSLIB stores none if `PCi_j` is the unit matrix.
+    fn stored_or_diagonal(&self, matrix: *const f64, element: impl Fn(f64) -> f64) -> Vec<f64> {
+        let naxis = self.naxis();
+        if !self.is_unity() {
+            // SAFETY: the callers pass null or naxis * naxis values.
+            return unsafe { slice(matrix, naxis * naxis) }.to_vec();
+        }
+        let is_sequent = self.sequent_distortion().is_some();
+        let mut diagonal = vec![0.0; naxis * naxis];
+        for (axis, &cdelt) in self.cdelt().iter().enumerate() {
+            diagonal[axis * (naxis + 1)] = if is_sequent { 1.0 } else { element(cdelt) };
+        }
+        diagonal
+    }
+
+    /// Whether the matrix [`pc`](Self::pc) is the unit matrix.
+    #[doc(alias = "unity")]
+    #[must_use]
+    pub fn is_unity(&self) -> bool {
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_lin_is_unity(self.native.as_ptr()) != 0 }
     }
 
     /// Whether the transformation has no distortions.
@@ -239,17 +295,17 @@ impl Linear {
     #[doc(alias = "linx2p")]
     pub fn intermediate_to_pixel(
         &self,
-        world: &[f64],
+        intermediate: &[f64],
         origin: PixelOrigin,
     ) -> Result<Coordinates, Error> {
-        allocate(world, self.naxis(), |output, status| {
-            self.intermediate_to_pixel_into(world, origin, output, status)
+        allocate(intermediate, self.naxis(), |output, status| {
+            self.intermediate_to_pixel_into(intermediate, origin, output, status)
         })
     }
 
     /// As [`Self::pixel_to_intermediate`], writing into slices of the caller.
     ///
-    /// `world` has the length of `pixels`, `status` one element per row.
+    /// `intermediate` has the length of `pixels`, `status` one element per row.
     ///
     /// # Errors
     ///
@@ -260,10 +316,10 @@ impl Linear {
         &self,
         pixels: &[f64],
         origin: PixelOrigin,
-        world: &mut [f64],
-        status: &mut [u32],
+        intermediate: &mut [f64],
+        status: &mut [Status],
     ) -> Result<(), Error> {
-        self.transform(pixels, origin, world, status, false)
+        self.transform(pixels, origin, intermediate, status, false)
     }
 
     /// As [`Self::intermediate_to_pixel`], writing into slices of the caller.
@@ -274,12 +330,12 @@ impl Linear {
     #[doc(alias = "linx2p")]
     pub fn intermediate_to_pixel_into(
         &self,
-        world: &[f64],
+        intermediate: &[f64],
         origin: PixelOrigin,
         pixels: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
-        self.transform(world, origin, pixels, status, true)
+        self.transform(intermediate, origin, pixels, status, true)
     }
 
     fn transform(
@@ -287,7 +343,7 @@ impl Linear {
         input: &[f64],
         origin: PixelOrigin,
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
         inverse: bool,
     ) -> Result<(), Error> {
         let name = if inverse { "linx2p" } else { "linp2x" };
@@ -322,8 +378,21 @@ impl Linear {
         &self,
         domain: &[Domain],
         origin: PixelOrigin,
-    ) -> Result<WarpStatistics, Error> {
+    ) -> Result<DistortionStatistics, Error> {
         warp(self.native.as_ptr(), domain, origin)
+    }
+
+    /// Copy the transformation. Wraps `lincpy` and `linset`.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WCSLIB cannot allocate or set up the copy.
+    #[doc(alias = "lincpy")]
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns an initialized struct.
+        unsafe { Self::copy_from_ptr(self.native.as_ptr()) }
     }
 
     /// WCSLIB's printout of all members, for diagnosis. Wraps `linprt`.
@@ -358,13 +427,14 @@ impl Linear {
 }
 
 impl Clone for Linear {
-    /// Wraps `lincpy` and `linset`.
+    /// Deep copy, see [`Linear::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if WCSLIB cannot allocate the copy.
     fn clone(&self) -> Self {
-        // SAFETY: self owns an initialized struct.
-        match unsafe { Self::copy_from_ptr(self.native.as_ptr()) } {
-            Ok(copy) => copy,
-            Err(error) => panic!("could not copy the linear transformation: {error}"),
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the linear transformation: {error}"))
     }
 }
 
@@ -402,154 +472,12 @@ impl Wcs {
     }
 }
 
-/// How to sample a [`Domain`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Sampling {
-    /// Distance between samples.
-    Step(f64),
-    /// Number of samples from the start to the end.
-    Points(u32),
-}
-
-/// Range of coordinates on one axis for distortion statistics.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Domain {
-    /// First coordinate.
-    pub start: f64,
-    /// Last coordinate, not less than `start`.
-    pub end: f64,
-    /// Position of the samples in between.
-    pub sampling: Sampling,
-}
-
-impl Domain {
-    /// Sample the range at each integer distance from `start`.
-    #[must_use]
-    pub fn new(start: f64, end: f64) -> Self {
-        Self {
-            start,
-            end,
-            sampling: Sampling::Step(1.0),
-        }
-    }
-
-    /// Change the sampling.
-    #[must_use]
-    pub fn sampled(self, sampling: Sampling) -> Self {
-        Self { sampling, ..self }
-    }
-
-    /// The step for WCSLIB and an upper limit of the number of samples.
-    fn step(&self) -> Result<(f64, f64), Error> {
-        let span = self.end - self.start;
-        let (step, samples) = match self.sampling {
-            // A step beyond the end gives one sample.
-            _ if span == 0.0 => (1.0, 1.0),
-            Sampling::Points(1) => (2.0 * span, 1.0),
-            Sampling::Points(points) => (span / (f64::from(points) - 1.0), f64::from(points)),
-            Sampling::Step(step) => (step, span / step + 2.0),
-        };
-        let advances = |from: f64| from + step > from;
-        if span >= 0.0
-            && samples >= 1.0
-            && step.is_finite()
-            && advances(self.start)
-            && advances(self.end)
-        {
-            Ok((step, samples))
-        } else {
-            Err(Error::InvalidArgument(
-                "a domain for distortion statistics is empty or cannot be sampled",
-            ))
-        }
-    }
-}
-
-/// Size of a distortion, from the difference between distorted and
-/// undistorted coordinates at each sample.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WarpStatistics {
-    /// Number of samples.
-    pub samples: usize,
-    /// Measures of each axis.
-    pub axes: Vec<WarpMeasures>,
-    /// Measures of the length of the displacement over all axes.
-    pub total: WarpMeasures,
-}
-
-/// Measures of a set of displacements.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WarpMeasures {
-    /// Largest absolute value.
-    pub max: f64,
-    /// Mean value.
-    pub mean: f64,
-    /// Root mean square deviation from the mean.
-    pub rms: f64,
-}
-
-/// Output of `linwarp` and `diswarp`, with the total after the axes.
-pub(crate) struct RawStatistics {
-    pub(crate) samples: c_int,
-    pub(crate) max: Vec<f64>,
-    pub(crate) mean: Vec<f64>,
-    pub(crate) rms: Vec<f64>,
-}
-
-/// Check `domain`, let `call` compute the measures for its start, end and
-/// step, and convert them. `offset` is added to the coordinates.
-pub(crate) fn sample(
-    domain: &[Domain],
-    naxis: usize,
-    offset: f64,
-    call: impl FnOnce(&[f64], &[f64], &[f64], &mut RawStatistics) -> Result<(), Error>,
-) -> Result<WarpStatistics, Error> {
-    if domain.len() != naxis {
-        return Err(Error::InvalidArgument("expected one domain per axis"));
-    }
-    let mut steps = Vec::with_capacity(naxis);
-    let mut samples = 1.0;
-    let shifted = |axis: &Domain| Domain {
-        start: axis.start + offset,
-        end: axis.end + offset,
-        ..*axis
-    };
-    let domain: Vec<Domain> = domain.iter().map(shifted).collect();
-    for axis in &domain {
-        let (step, count) = axis.step()?;
-        steps.push(step);
-        samples *= count;
-    }
-    if samples > f64::from(c_int::MAX) {
-        return Err(Error::InvalidArgument("the domain has too many samples"));
-    }
-    let start: Vec<f64> = domain.iter().map(|axis| axis.start).collect();
-    let end: Vec<f64> = domain.iter().map(|axis| axis.end).collect();
-    let mut raw = RawStatistics {
-        samples: 0,
-        max: vec![0.0; naxis + 1],
-        mean: vec![0.0; naxis + 1],
-        rms: vec![0.0; naxis + 1],
-    };
-    call(&start, &end, &steps, &mut raw)?;
-    let measures = |index: usize| WarpMeasures {
-        max: raw.max[index],
-        mean: raw.mean[index],
-        rms: raw.rms[index],
-    };
-    Ok(WarpStatistics {
-        samples: usize::try_from(raw.samples).unwrap_or_default(),
-        axes: (0..naxis).map(measures).collect(),
-        total: measures(naxis),
-    })
-}
-
 /// Statistics of the distortions in the initialized `struct linprm`.
 pub(crate) fn warp(
     lin: *const c_void,
     domain: &[Domain],
     origin: PixelOrigin,
-) -> Result<WarpStatistics, Error> {
+) -> Result<DistortionStatistics, Error> {
     sample(
         domain,
         naxis_of(lin),
@@ -590,19 +518,19 @@ fn naxis_of(lin: *const c_void) -> usize {
 
 /// Convert a number of elements for WCSLIB.
 pub(crate) fn count(count: usize) -> Result<c_int, Error> {
-    c_int::try_from(count).map_err(|_| Error::InvalidArgument("too many elements for WCSLIB"))
+    c_int::try_from(count).map_err(|_| Error::invalid("input", "has too many elements for WCSLIB"))
 }
 
 /// Allocate output for `input` and fill it with `fill`.
 pub(crate) fn allocate(
     input: &[f64],
     naxis: usize,
-    fill: impl FnOnce(&mut [f64], &mut [u32]) -> Result<(), Error>,
+    fill: impl FnOnce(&mut [f64], &mut [Status]) -> Result<(), Error>,
 ) -> Result<Coordinates, Error> {
-    let mut coords = vec![0.0; input.len()];
-    let mut status = vec![0; input.len() / naxis.max(1)];
-    fill(&mut coords, &mut status)?;
-    Ok(Coordinates { coords, status })
+    let mut output = Coordinates::new(input.len(), naxis);
+    let (values, status) = output.slices();
+    fill(values, status)?;
+    Ok(output)
 }
 
 /// Part of a batch for one call into the shim.
@@ -617,20 +545,20 @@ pub(crate) struct Chunk {
 pub(crate) fn for_chunks(
     input: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
     naxis: usize,
     mut call: impl FnMut(Chunk) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !input.len().is_multiple_of(naxis) {
-        return Err(Error::InvalidArgument(
-            "the input is not a whole number of coordinate rows",
-        ));
+        return Err(Error::invalid("input", "is not a whole number of rows"));
     }
     if output.len() != input.len() || status.len() != input.len() / naxis {
-        return Err(Error::InvalidArgument(
-            "an output slice does not match the length of the input",
+        return Err(Error::invalid(
+            "output",
+            "does not match the length of the input",
         ));
     }
+    let mut row_status = vec![0; status.len().min(CHUNK)];
     let coords = input
         .chunks(CHUNK * naxis)
         .zip(output.chunks_mut(CHUNK * naxis));
@@ -639,8 +567,18 @@ pub(crate) fn for_chunks(
             rows: count(status.len())?,
             input: input.as_ptr(),
             output: output.as_mut_ptr(),
-            status: status.as_mut_ptr().cast(),
+            status: row_status.as_mut_ptr(),
         })?;
+        for ((status, row), &bits) in status
+            .iter_mut()
+            .zip(input.chunks_exact(naxis))
+            .zip(&row_status)
+        {
+            *status = Status::of_input(row);
+            if status.is_valid() {
+                *status = Status::from_wcslib(bits.cast_unsigned());
+            }
+        }
     }
     Ok(())
 }
@@ -682,7 +620,6 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_lin_free(lin: *mut c_void);
-        #[cfg(wcslib_fixes)]
         pub fn wcsr_lin_attach(
             lin: *mut c_void,
             sequence: c_int,
@@ -693,6 +630,9 @@ mod native {
         pub fn wcsr_lin_crpix(lin: *const c_void) -> *const f64;
         pub fn wcsr_lin_pc(lin: *const c_void) -> *const f64;
         pub fn wcsr_lin_cdelt(lin: *const c_void) -> *const f64;
+        pub fn wcsr_lin_piximg(lin: *const c_void) -> *const f64;
+        pub fn wcsr_lin_imgpix(lin: *const c_void) -> *const f64;
+        pub fn wcsr_lin_is_unity(lin: *const c_void) -> c_int;
         pub fn wcsr_lin_is_affine(lin: *const c_void) -> c_int;
         pub fn wcsr_lin_distortion(lin: *const c_void, sequence: c_int) -> *const c_void;
         pub fn wcsr_lin_transform(

@@ -21,7 +21,19 @@ CASES = {
     "sip2.fits": 0,
     "j94f05bgq_flt.fits": 1,
 }
-KEYWORDS = ("CTYPE", "CRPIX", "CRVAL", "CDELT", "CUNIT", "CD", "PC", "A_", "B_", "AP_", "BP_")
+KEYWORDS = (
+    "CTYPE",
+    "CRPIX",
+    "CRVAL",
+    "CDELT",
+    "CUNIT",
+    "CD",
+    "PC",
+    "A_",
+    "B_",
+    "AP_",
+    "BP_",
+)
 SCALARS = ("LONPOLE", "LATPOLE", "RADESYS", "EQUINOX", "WCSAXES")
 
 

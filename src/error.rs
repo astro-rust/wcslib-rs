@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use crate::header_parse::RejectedCard;
+use crate::alternate::Alternate;
+use crate::coordinates::Status;
+use crate::header::RejectedCard;
+use crate::tabular::TableRequest;
 
 /// A failure of a whole call.
 ///
@@ -15,13 +18,13 @@ pub enum Error {
     /// No FITS cards were supplied.
     EmptyHeader,
     /// The header exceeds the byte count supported by WCSLIB.
-    HeaderTooLarge,
+    OversizedHeader,
     /// Byte count of the partial final card in a contiguous header.
     TruncatedCard(usize),
     /// Zero-based index of a malformed input card.
     InvalidCard(usize),
     /// WCSLIB rejected WCS cards of the header. Use
-    /// [`WcsHeader`](crate::header_parse::WcsHeader) to see all of them, or to
+    /// [`WcsHeader`](crate::header::WcsHeader) to see all of them, or to
     /// read the header regardless.
     RejectedWcsCards {
         /// Number of rejected cards.
@@ -31,12 +34,22 @@ pub enum Error {
     },
     /// The header contains no WCS without an alternate-letter suffix.
     NoPrimaryWcs,
-    /// The key is neither a space nor an uppercase ASCII letter.
-    InvalidWcsKey(char),
+    /// The key of a representation is neither a space nor an uppercase ASCII
+    /// letter.
+    InvalidAlternate(char),
     /// The header contains no WCS for the requested alternate key.
-    NoAlternateWcs(char),
-    /// The header uses an unsupported feature, with a description of the feature.
-    UnsupportedHeader(&'static str),
+    NoAlternateWcs(Alternate),
+    /// The WCS has a feature that the function, this crate or WCSLIB does not
+    /// support.
+    Unsupported(Unsupported),
+    /// Arrays of the `-TAB` lookup tables are missing. Load them with
+    /// [`WcsParams::into_wcs_with_tables`](crate::WcsParams::into_wcs_with_tables).
+    MissingTables {
+        /// The missing arrays. Empty if a `-TAB` axis was set by hand and
+        /// belongs to no table yet, see
+        /// [`WcsParams::find_tables`](crate::WcsParams::find_tables).
+        requests: Vec<TableRequest>,
+    },
     /// The loaded WCSLIB is older than 8.10.
     UnsupportedLibraryVersion {
         /// Major version number.
@@ -48,8 +61,13 @@ pub enum Error {
     },
     /// Allocation of the native WCS handle failed.
     Allocation,
-    /// An argument cannot be passed to WCSLIB, with the reason.
-    InvalidArgument(&'static str),
+    /// An argument cannot be passed to WCSLIB.
+    InvalidArgument {
+        /// Name of the argument, of the setter or of the keyword.
+        what: &'static str,
+        /// What is wrong with it, to follow the name.
+        reason: &'static str,
+    },
     /// A single coordinate cannot be transformed.
     Coordinate(CoordinateError),
     /// A WCSLIB function failed.
@@ -60,7 +78,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyHeader => f.write_str("FITS header has no cards"),
-            Self::HeaderTooLarge => f.write_str("FITS header exceeds the WCSLIB size limit"),
+            Self::OversizedHeader => f.write_str("FITS header exceeds the WCSLIB size limit"),
             Self::TruncatedCard(bytes) => {
                 write!(f, "FITS header ends with {bytes} bytes of an 80-byte card")
             }
@@ -72,11 +90,22 @@ impl fmt::Display for Error {
                 write!(f, "WCSLIB rejected {count} FITS WCS cards, first {first}")
             }
             Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
-            Self::InvalidWcsKey(key) => {
+            Self::InvalidAlternate(key) => {
                 write!(f, "invalid FITS WCS key {key:?}. Use a space or A–Z")
             }
-            Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key {key:?}"),
-            Self::UnsupportedHeader(reason) => write!(f, "unsupported FITS WCS: {reason}"),
+            Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key '{key}'"),
+            Self::Unsupported(feature) => write!(f, "unsupported FITS WCS: {feature}"),
+            Self::MissingTables { requests } if requests.is_empty() => {
+                f.write_str("a -TAB axis has no lookup table")
+            }
+            Self::MissingTables { requests } => {
+                f.write_str("lookup tables are not supplied: ")?;
+                for (index, request) in requests.iter().enumerate() {
+                    let separator = if index == 0 { "" } else { ", " };
+                    write!(f, "{separator}{request}")?;
+                }
+                Ok(())
+            }
             Self::UnsupportedLibraryVersion {
                 major,
                 minor,
@@ -86,14 +115,70 @@ impl fmt::Display for Error {
                 "WCSLIB {major}.{minor}.{patch} is loaded, 8.10 or later is required"
             ),
             Self::Allocation => f.write_str("could not allocate WCS handle"),
-            Self::InvalidArgument(reason) => write!(f, "invalid argument: {reason}"),
+            Self::InvalidArgument { what, reason } => {
+                write!(f, "invalid argument: `{what}` {reason}")
+            }
             Self::Coordinate(error) => error.fmt(f),
             Self::Library(error) => error.fmt(f),
         }
     }
 }
 
+impl Error {
+    pub(crate) const fn invalid(what: &'static str, reason: &'static str) -> Self {
+        Self::InvalidArgument { what, reason }
+    }
+}
+
 impl std::error::Error for Error {}
+
+/// A feature of a WCS that is not supported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Unsupported {
+    /// A distortion in a lookup table (`CPDISja = 'Lookup'` or `D2IMDISj`),
+    /// which WCSLIB does not evaluate.
+    LookupDistortion,
+    /// More axes than WCSLIB can have.
+    TooManyAxes,
+    /// A `VELREF` that is not a code of the AIPS convention.
+    Velref,
+    /// More than ten lookup tables.
+    TooManyTables,
+    /// A lookup table with more than [`MAX_TABLE_AXES`](crate::tabular::MAX_TABLE_AXES) axes.
+    TooManyTableAxes,
+    /// A [`CelestialWcs`](crate::CelestialWcs) needs two axes.
+    NotTwoAxes,
+    /// A [`CelestialWcs`](crate::CelestialWcs) has no `-TAB` axes.
+    TabularAxes,
+    /// A [`CelestialWcs`](crate::CelestialWcs) needs a longitude and a latitude
+    /// of one celestial system.
+    NotOneSkyPosition,
+    /// The WCS has no celestial axes.
+    NoCelestialAxes,
+    /// The WCS has no spectral axis.
+    NoSpectralAxis,
+    /// The WCS has no celestial axes with a map projection.
+    NoProjection,
+}
+
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::LookupDistortion => "lookup-table distortions",
+            Self::TooManyAxes => "more axes than WCSLIB supports",
+            Self::Velref => "VELREF outside the AIPS convention",
+            Self::TooManyTables => "more than 10 lookup tables",
+            Self::TooManyTableAxes => "lookup tables with more than 8 axes",
+            Self::NotTwoAxes => "expected two image axes",
+            Self::TabularAxes => "tabular coordinates",
+            Self::NotOneSkyPosition => "expected a celestial longitude and latitude of one system",
+            Self::NoCelestialAxes => "no celestial axes",
+            Self::NoSpectralAxis => "no spectral axis",
+            Self::NoProjection => "expected a projected celestial pair",
+        })
+    }
+}
 
 impl From<LibraryError> for Error {
     fn from(error: LibraryError) -> Self {
@@ -109,6 +194,7 @@ impl From<CoordinateError> for Error {
 
 /// A failure reported by a WCSLIB function.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LibraryError {
     /// The WCSLIB function that failed.
     pub function: &'static str,
@@ -169,8 +255,6 @@ pub enum ErrorKind {
     InvalidSubimage,
     /// Sub-image coordinates that are not separable (`WCSERR_NON_SEPARABLE`).
     NonSeparableSubimage,
-    /// The WCS is not set up (`WCSERR_UNSET`).
-    Unset,
     /// Invalid unit or unit conversion (the `UNITSERR_*` codes).
     InvalidUnit,
     /// Invalid spectral parameters or variable types (`SPXERR_BAD_SPEC_PARAMS`,
@@ -184,8 +268,6 @@ pub enum ErrorKind {
     /// Fatal error of a Flex header scanner (`WCSHDRERR_PARSER`,
     /// `FITSHDRERR_FLEX_PARSER`).
     Parser,
-    /// A null pointer was passed (the `*_NULL_POINTER` codes).
-    NullPointer,
     /// Any other status.
     Other,
 }
@@ -208,13 +290,11 @@ impl ErrorKind {
             9 => Self::NoSolution,
             10 => Self::InvalidSubimage,
             11 => Self::NonSeparableSubimage,
-            12 => Self::Unset,
             13 => Self::InvalidUnit,
             14 => Self::InvalidSpectral,
             15 => Self::InvalidTable,
             16 => Self::Distortion,
             17 => Self::Parser,
-            18 => Self::NullPointer,
             _ => Self::Other,
         }
     }
@@ -231,7 +311,8 @@ impl ErrorKind {
 }
 
 /// Failure of a single input coordinate in an otherwise usable batch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CoordinateError {
     /// At least one input element is NaN or infinite.
     NonFiniteInput,
@@ -240,12 +321,9 @@ pub enum CoordinateError {
     LatitudeOutOfRange,
     /// WCSLIB rejected one or more elements of this coordinate.
     InvalidCoordinate {
-        /// Raw WCSLIB row status. Bit 0 reports FITS axis 1, bit 1 FITS
-        /// axis 2 and so on. In pixel-to-world they flag pixel coordinate
-        /// elements. In world-to-pixel they flag world coordinate elements in
-        /// the original FITS order. A coupled celestial projection flags both
-        /// of its axes.
-        fits_axis_mask: u32,
+        /// The rejected elements of the input row. A celestial projection
+        /// flags both of its axes.
+        status: Status,
     },
     /// WCSLIB returned NaN or infinity without flagging the row.
     NonFiniteOutput,
@@ -256,11 +334,9 @@ impl fmt::Display for CoordinateError {
         match self {
             Self::NonFiniteInput => f.write_str("input coordinate is non-finite"),
             Self::LatitudeOutOfRange => f.write_str("latitude is outside [-90, 90] degrees"),
-            Self::InvalidCoordinate { fits_axis_mask } => {
-                write!(
-                    f,
-                    "coordinate is invalid (FITS axis mask {fits_axis_mask:#b})"
-                )
+            Self::InvalidCoordinate { status } => {
+                let axes: Vec<String> = status.axes().map(|axis| axis.to_string()).collect();
+                write!(f, "coordinate is invalid (elements {})", axes.join(", "))
             }
             Self::NonFiniteOutput => f.write_str("transformed coordinate is non-finite"),
         }

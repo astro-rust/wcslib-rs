@@ -19,24 +19,91 @@
 //! assert_eq!(celestial.lonpole(), 180.0);
 //!
 //! let points = celestial.plane_to_sky(&[[0.0, 0.0], [0.0, 1.0]])?;
-//! assert_eq!(points.status, [0, 0]);
-//! assert!((points.coords[0][0] - 83.6).abs() < 1e-12);
-//! assert!((points.coords[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
+//! assert!(points.all_valid());
+//! assert!((points.values()[0][0] - 83.6).abs() < 1e-12);
+//! assert!((points.values()[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
+//!
+//! # Not included
+//!
+//! `celsize` and `celenq` report internal state of the C struct. `celperr` prints
+//! what [`Error`] shows.
 
 use std::alloc::{Layout, handle_alloc_error};
-use std::ffi::c_int;
+use std::ffi::{c_char, c_int};
 use std::fmt;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 
+use crate::coordinates::{PointSteps, Status};
 use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, ShimError};
+use crate::ffi::{self, FIELD, ShimError};
 use crate::projection::{
     BoundsChecks, CHUNK, Projection, ProjectionBuilder, ProjectionCode, check_fiducial_point,
-    check_offset, finite_points, is_finite,
+    finite_points, point_status,
 };
 use crate::sphere::EulerAngles;
+use crate::wcs::Wcs;
+
+/// A rotation from one celestial coordinate system to another, for
+/// [`Wcs::change_celestial_system`].
+///
+/// Three angles in degrees define it. Swap the first and the last to get the
+/// inverse. The constants cover equatorial and galactic coordinates. Use
+/// struct update syntax to add an equinox or change a name.
+///
+/// WCSLIB applies the rotation only. It does not know the systems or correct
+/// for aberration, precession or proper motion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CelestialRotation<'a> {
+    /// Longitude in the new system of the old system's north pole.
+    pub old_pole_longitude: f64,
+    /// Latitude in the new system of the old system's north pole. It is also
+    /// the latitude in the old system of the new system's north pole.
+    pub pole_latitude: f64,
+    /// Longitude in the old system of the new system's north pole.
+    pub new_pole_longitude: f64,
+    /// Names of the new longitude and latitude, at most four characters each,
+    /// such as `["GLON", "GLAT"]` or `["RA", "DEC"]`.
+    pub axes: [&'a str; 2],
+    /// Reference system of new equatorial coordinates. `None` keeps the
+    /// value. For other coordinates it is removed.
+    pub radesys: Option<&'a str>,
+    /// Equinox of new equatorial coordinates. As `radesys`.
+    pub equinox: Option<f64>,
+}
+
+impl CelestialRotation<'static> {
+    /// Equatorial FK4 B1950 to galactic coordinates, by definition.
+    pub const FK4_TO_GALACTIC: Self = Self {
+        old_pole_longitude: 123.0,
+        pole_latitude: 27.4,
+        new_pole_longitude: 192.25,
+        axes: ["GLON", "GLAT"],
+        radesys: None,
+        equinox: None,
+    };
+    /// Equatorial FK5 J2000 to galactic coordinates.
+    ///
+    /// ICRS differs from FK5 by about 0.02 arcseconds.
+    pub const FK5_TO_GALACTIC: Self = Self {
+        old_pole_longitude: 122.931_918_568_002_6,
+        pole_latitude: 27.128_251_180_856_22,
+        new_pole_longitude: 192.859_481_206_534_8,
+        axes: ["GLON", "GLAT"],
+        radesys: None,
+        equinox: None,
+    };
+    /// Galactic to equatorial FK5 J2000 coordinates.
+    pub const GALACTIC_TO_FK5: Self = Self {
+        old_pole_longitude: 192.859_481_206_534_8,
+        pole_latitude: 27.128_251_180_856_22,
+        new_pole_longitude: 122.931_918_568_002_6,
+        axes: ["RA", "DEC"],
+        radesys: Some("FK5"),
+        equinox: Some(2000.0),
+    };
+}
 
 /// How WCSLIB used the value of `LATPOLE`.
 #[doc(alias = "latpreq")]
@@ -112,13 +179,13 @@ impl CelestialBuilder {
         self
     }
 
-    /// Whether to shift the plane so that the fiducial point (φ₀, θ₀) falls
-    /// on its origin, `PVi_0` of the longitude axis. The default is `false`.
+    /// Shift the plane so that the fiducial point (φ₀, θ₀) falls on its origin,
+    /// `PVi_0` of the longitude axis.
     ///
     /// The shift needs both [`phi0`](Self::phi0) and
     /// [`theta0`](Self::theta0), or neither.
-    pub fn offset(mut self, offset: bool) -> Self {
-        self.offset = offset;
+    pub fn offset(mut self) -> Self {
+        self.offset = true;
         self
     }
 
@@ -153,8 +220,9 @@ impl CelestialBuilder {
     fn settings(&self) -> Result<Settings, Error> {
         let [longitude, latitude] = self.reference;
         if !(longitude.is_finite() && latitude.abs() <= 90.0) {
-            return Err(Error::InvalidArgument(
-                "the reference needs a finite longitude and a latitude within [-90, 90] degrees",
+            return Err(Error::invalid(
+                "reference",
+                "needs a finite longitude and a latitude within [-90, 90] degrees",
             ));
         }
         if [self.lonpole, self.latpole]
@@ -162,24 +230,17 @@ impl CelestialBuilder {
             .flatten()
             .any(|value| !value.is_finite())
         {
-            return Err(Error::InvalidArgument("LONPOLE and LATPOLE must be finite"));
+            return Err(Error::invalid("lonpole, latpole", "must be finite"));
         }
         check_fiducial_point(self.phi0.unwrap_or(0.0), self.theta0.unwrap_or(0.0))?;
         if self.projection.has_fiducial_point() {
-            return Err(Error::InvalidArgument(
-                "set the fiducial point on the celestial builder, not on its projection",
+            return Err(Error::invalid(
+                "projection",
+                "set the fiducial point on the celestial builder instead",
             ));
         }
-        if self.offset {
-            match (self.phi0, self.theta0) {
-                (None, None) => {}
-                (Some(phi), Some(theta)) => check_offset(self.projection.code(), [phi, theta])?,
-                _ => {
-                    return Err(Error::InvalidArgument(
-                        "an offset needs both phi0 and theta0",
-                    ));
-                }
-            }
+        if self.offset && self.phi0.is_some() != self.theta0.is_some() {
+            return Err(Error::invalid("offset", "needs both phi0 and theta0"));
         }
         Ok(Settings {
             reference: self.reference,
@@ -194,28 +255,6 @@ impl CelestialBuilder {
             offset: self.offset.into(),
             reserved: 0,
         })
-    }
-}
-
-/// Transformed points with their native coordinates and a status for each.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CelestialPoints {
-    /// Pairs in the order of the input, `[longitude, latitude]` on the sky or
-    /// `[x, y]` in the plane. Invalid points hold NaN.
-    pub coords: Vec<[f64; 2]>,
-    /// Native `[phi, theta]` of the points. Invalid points hold NaN.
-    pub native: Vec<[f64; 2]>,
-    /// 0 for a valid point, 1 for an invalid one.
-    pub status: Vec<u32>,
-}
-
-impl CelestialPoints {
-    fn new(len: usize) -> Self {
-        Self {
-            coords: vec![[0.0; 2]; len],
-            native: vec![[0.0; 2]; len],
-            status: vec![0; len],
-        }
     }
 }
 
@@ -329,7 +368,7 @@ impl Celestial {
     ///
     /// Returns [`Error::Allocation`] if memory is short.
     #[doc(alias = "prj")]
-    pub fn projection(&self) -> Result<Projection, Error> {
+    pub fn to_projection(&self) -> Result<Projection, Error> {
         // SAFETY: the transformation is valid. Its projection is set up, and
         // the shim returns an owned copy of it.
         unsafe {
@@ -339,7 +378,7 @@ impl Celestial {
     }
 
     /// Change the bounds checks of later transformations.
-    pub fn set_bounds(&mut self, bounds: BoundsChecks) {
+    pub fn set_bounds_checks(&mut self, bounds: BoundsChecks) {
         // SAFETY: the transformation is valid and borrowed exclusively.
         // WCSLIB allows this change without a new celset.
         unsafe { native::wcsr_cel_set_bounds(self.native.as_ptr(), bounds.bits()) };
@@ -353,16 +392,12 @@ impl Celestial {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
-    /// points are reported in [`CelestialPoints::status`].
+    /// points are reported in [`PointSteps::status`].
     #[doc(alias = "celx2s")]
-    pub fn plane_to_sky(&self, plane: &[[f64; 2]]) -> Result<CelestialPoints, Error> {
-        let mut points = CelestialPoints::new(plane.len());
-        self.plane_to_sky_into(
-            plane,
-            &mut points.coords,
-            &mut points.native,
-            &mut points.status,
-        )?;
+    pub fn plane_to_sky(&self, plane: &[[f64; 2]]) -> Result<PointSteps, Error> {
+        let mut points = PointSteps::new(plane.len());
+        let (values, native, status) = points.slices();
+        self.plane_to_sky_into(plane, values, native, status)?;
         Ok(points)
     }
 
@@ -376,7 +411,7 @@ impl Celestial {
         plane: &[[f64; 2]],
         sky: &mut [[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(true, plane, sky, native, status)
     }
@@ -390,16 +425,12 @@ impl Celestial {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
-    /// points are reported in [`CelestialPoints::status`].
+    /// points are reported in [`PointSteps::status`].
     #[doc(alias = "cels2x")]
-    pub fn sky_to_plane(&self, sky: &[[f64; 2]]) -> Result<CelestialPoints, Error> {
-        let mut points = CelestialPoints::new(sky.len());
-        self.sky_to_plane_into(
-            sky,
-            &mut points.coords,
-            &mut points.native,
-            &mut points.status,
-        )?;
+    pub fn sky_to_plane(&self, sky: &[[f64; 2]]) -> Result<PointSteps, Error> {
+        let mut points = PointSteps::new(sky.len());
+        let (values, native, status) = points.slices();
+        self.sky_to_plane_into(sky, values, native, status)?;
         Ok(points)
     }
 
@@ -413,7 +444,7 @@ impl Celestial {
         sky: &[[f64; 2]],
         plane: &mut [[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(false, sky, plane, native, status)
     }
@@ -424,11 +455,12 @@ impl Celestial {
         input: &[[f64; 2]],
         output: &mut [[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         if [output.len(), native.len(), status.len()] != [input.len(); 3] {
-            return Err(Error::InvalidArgument(
-                "input, output, native and status must have the same length",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         let mut points = [[0.0; 2]; CHUNK];
@@ -463,13 +495,12 @@ impl Celestial {
                 return Err(library_error(function, failure, error));
             }
             for (i, input) in input.iter().enumerate() {
-                let valid = stat[i] == 0
-                    && is_finite(input)
-                    && is_finite(&output[i])
-                    && (to_sky || input[1].abs() <= 90.0);
-                status[i] = u32::from(!valid);
+                status[i] = point_status(input, &output[i], stat[i]);
+                if !to_sky && status[i].is_valid() && input[1].abs() > 90.0 {
+                    status[i] = Status::latitude_out_of_range();
+                }
                 native[i] = [phi[i], theta[i]];
-                if !valid {
+                if !status[i].is_valid() {
                     output[i] = [f64::NAN; 2];
                     native[i] = [f64::NAN; 2];
                 }
@@ -519,13 +550,152 @@ impl Drop for Celestial {
 impl fmt::Debug for Celestial {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Celestial")
-            .field("projection", &self.projection())
+            .field("projection", &self.to_projection())
             .field("reference", &self.reference())
             .field("lonpole", &self.lonpole())
             .field("latpole", &self.latpole())
             .field("fiducial_point", &self.fiducial_point())
             .field("offset", &self.has_offset())
             .finish_non_exhaustive()
+    }
+}
+
+impl Wcs {
+    /// An independent copy of the celestial transformation, with the reference
+    /// point, poles and rotation in use.
+    ///
+    /// `None` without celestial axes, and if they are linear or tabular.
+    ///
+    /// The fiducial point and its offset come from the parameters `PVi_0` to
+    /// `PVi_2` of the longitude axis. `PVi_3` and `PVi_4` of this axis take
+    /// precedence over `LONPOLE` and `LATPOLE`. Change them with
+    /// [`WcsParams::set_pv`](crate::WcsParams::set_pv).
+    ///
+    /// ```
+    /// use wcslib_rust::projection::ProjectionCode;
+    /// use wcslib_rust::Wcs;
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let wcs = Wcs::builder(2)
+    ///     .ctype(["RA---SIN", "DEC--SIN"])
+    ///     .crval([83.0, 22.0])
+    ///     .build()?;
+    /// let celestial = wcs.to_celestial()?.unwrap();
+    /// assert_eq!(celestial.reference(), [83.0, 22.0]);
+    /// assert_eq!(celestial.lonpole(), 180.0);
+    /// assert_eq!(celestial.fiducial_point(), [0.0, 90.0]);
+    /// assert_eq!(wcs.to_projection()?.unwrap().code(), ProjectionCode::Sin);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    #[doc(alias = "cel")]
+    pub fn to_celestial(&self) -> Result<Option<Celestial>, Error> {
+        // SAFETY: self owns a struct that is set up.
+        let source = unsafe { native::wcsr_get_cel(self.as_ptr()) };
+        if source.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: wcsset has set up the transformation. The shim returns an
+        // owned copy.
+        unsafe {
+            let copy = NonNull::new(native::wcsr_cel_copy(source)).ok_or(Error::Allocation)?;
+            Ok(Some(Celestial::from_native(copy)))
+        }
+    }
+
+    /// Rotate the celestial axes to another coordinate system. Wraps `wcsccs`.
+    ///
+    /// Pixels keep their position on the sky. The reference value, `LONPOLE`,
+    /// `LATPOLE`, `CTYPE` and, for equatorial coordinates, `RADESYS` and
+    /// `EQUINOX` change. The projection stays the same. Axis names `CNAMEi`
+    /// are not updated.
+    ///
+    /// ```
+    /// use wcslib_rust::celestial::CelestialRotation;
+    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let mut params = WcsParams::new(2)?;
+    /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
+    /// params.set_crval(&[266.405, -28.936])?; // Center of the Galaxy, J2000
+    /// let mut wcs = params.into_wcs()?;
+    /// wcs.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC)?;
+    /// assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
+    /// let world = wcs.pixel_to_world(&[0.0, 0.0], PixelOrigin::OneBased)?;
+    /// assert!(world.values()[1].abs() < 0.001);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] for angles that are not finite, a
+    /// pole latitude outside ±90°, an equinox of zero and names that are
+    /// invalid or in the order latitude, longitude.
+    /// Returns [`Error::Unsupported`] without a celestial projection, and
+    /// [`Error::Library`] if the names are no celestial axis types. The WCS
+    /// is unchanged after an error.
+    #[doc(alias = "wcsccs")]
+    pub fn change_celestial_system(
+        &mut self,
+        rotation: &CelestialRotation<'_>,
+    ) -> Result<(), Error> {
+        self.projected_axes()?;
+        let angles = [
+            rotation.old_pole_longitude,
+            rotation.pole_latitude,
+            rotation.new_pole_longitude,
+        ];
+        if !angles.iter().all(|angle| angle.is_finite()) || angles[1].abs() > 90.0 {
+            return Err(Error::invalid("rotation", "has angles out of range"));
+        }
+        if rotation.axes.iter().any(|name| name.is_empty()) {
+            return Err(Error::invalid("rotation", "has an empty axis name"));
+        }
+        // WCSLIB would exchange the axes. It checks other names itself.
+        let first = rotation.axes[0];
+        if first == "DEC" || first.len() == 4 && (first.ends_with("LAT") || first.ends_with("LT")) {
+            return Err(Error::invalid(
+                "rotation",
+                "needs the names of a longitude and a latitude, in this order",
+            ));
+        }
+        if rotation
+            .equinox
+            .is_some_and(|equinox| !(equinox > 0.0 && equinox.is_finite()))
+        {
+            return Err(Error::invalid("rotation", "needs a year as equinox"));
+        }
+        let names: [[c_char; 5]; 2] = [
+            ffi::field_from_str("rotation", rotation.axes[0])?,
+            ffi::field_from_str("rotation", rotation.axes[1])?,
+        ];
+        let radesys: Option<[c_char; FIELD]> = rotation
+            .radesys
+            .map(|text| ffi::field_from_str("rotation", text))
+            .transpose()?;
+        *self = self.changed("wcsccs", |wcs, error| {
+            // SAFETY: wcs is set up and exclusive. The texts are terminated,
+            // and WCSLIB accepts null for no reference system.
+            unsafe {
+                native::wcsr_ops_change_celestial(
+                    wcs,
+                    angles[0],
+                    angles[1],
+                    angles[2],
+                    names[0].as_ptr(),
+                    names[1].as_ptr(),
+                    radesys.as_ref().map_or(ptr::null(), |text| text.as_ptr()),
+                    rotation.equinox.unwrap_or(0.0),
+                    error,
+                )
+            }
+        })?;
+        Ok(())
     }
 }
 
@@ -577,7 +747,7 @@ pub(crate) struct Info {
 const _: () = assert!(size_of::<Info>() == 11 * size_of::<f64>() + size_of::<[c_int; 4]>());
 
 pub(crate) mod native {
-    use std::ffi::{c_char, c_double, c_int};
+    use std::ffi::{c_char, c_double, c_int, c_void};
 
     use super::{Info, Settings, ShimError};
     use crate::projection;
@@ -589,6 +759,18 @@ pub(crate) mod native {
     }
 
     unsafe extern "C" {
+        pub fn wcsr_get_cel(wcs: *const c_void) -> *const Celestial;
+        pub fn wcsr_ops_change_celestial(
+            wcs: *mut c_void,
+            lng2p1: c_double,
+            lat2p1: c_double,
+            lng1p2: c_double,
+            lng: *const c_char,
+            lat: *const c_char,
+            radesys: *const c_char,
+            equinox: c_double,
+            error: *mut ShimError,
+        ) -> c_int;
         pub fn wcsr_cel_text(status: c_int) -> *const c_char;
         pub fn wcsr_cel_kind(status: c_int) -> c_int;
         pub fn wcsr_cel_new(

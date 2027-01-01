@@ -1,6 +1,9 @@
-//! Keywords that describe a WCS without changing its transformation, and
-//! values that WCSLIB derives. Wraps the remaining members of
-//! `struct wcsprm` in `wcs.h`.
+//! Types for the keywords of a WCS. Wraps members of `struct wcsprm` in `wcs.h`.
+//!
+//! [`WcsParams`] has a getter and a setter for each keyword of the
+//! transformation, such as [`crval`](WcsParams::crval). [`PvCard`], [`PsCard`]
+//! and [`MatrixForm`] are the types that they use. Keywords that describe a WCS
+//! without changing its transformation come in groups:
 //!
 //! | Keywords | Read | Change |
 //! | --- | --- | --- |
@@ -10,17 +13,17 @@
 //! | Spectral frame | [`WcsParams::spectral_frame_keywords`] | [`WcsParams::set_spectral_frame_keywords`] |
 //! | Sun and planets | [`WcsParams::aux_keywords`] | [`WcsParams::set_aux_keywords`] |
 //!
-//! [`Wcs`] also gives the values that WCSLIB derives in the setup:
-//! [`Wcs::celestial_setup`], [`Wcs::projection`], [`Wcs::linear_setup`] and
-//! [`Wcs::spectral_type`].
-//!
 //! Each group is a plain struct with one field per FITS keyword. A number
 //! that is not given is `None`, a text that is not given is empty. WCSLIB
 //! stores these values and does not check their consistency.
 //!
+//! Everywhere in this crate, indices count from 0. Fields named `fits_axis` are
+//! axis numbers as they stand in a keyword, and count from 1. So do rows and
+//! columns of a FITS table.
+//!
 //! ```
+//! use wcslib_rust::keywords::TimeKeywords;
 //! use wcslib_rust::WcsParams;
-//! use wcslib_rust::params_ext::TimeKeywords;
 //!
 //! # fn main() -> Result<(), wcslib_rust::Error> {
 //! let mut params = WcsParams::new(2)?;
@@ -38,7 +41,7 @@
 //! observer.obsgeo_h = Some(411.793);
 //! params.set_observer_keywords(&observer)?;
 //!
-//! let wcs = params.set()?;
+//! let wcs = params.into_wcs()?;
 //! assert_eq!(wcs.cname(), ["Right ascension", "Declination"]);
 //! assert_eq!(wcs.time_keywords().dateobs, "2026-12-31T23:00:00");
 //! assert_eq!(wcs.time_keywords().mjdend, None);
@@ -48,16 +51,48 @@
 //! ```
 
 use std::ffi::{c_char, c_int};
-use std::ptr::NonNull;
 
-use crate::celestial::LatpoleUse;
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError};
 use crate::params::{Keyword, WcsParams, axis_texts, check_count, check_stored, keyword, slice};
-use crate::projection::{self, Projection};
-use crate::spectral::SpectralType;
-use crate::sphere::EulerAngles;
-use crate::wcs::Wcs;
+
+/// The form in which the linear transformation is given.
+///
+/// See `altlin` in `wcs.h`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum MatrixForm {
+    /// `PCi_j` and `CDELTi`, the default.
+    #[default]
+    Pc,
+    /// `CDi_j`. `CDELTi` is ignored.
+    Cd,
+    /// `CROTAi` and `CDELTi`, the older AIPS convention.
+    Crota,
+}
+
+/// A numeric projection or coordinate parameter `PVi_m`. Wraps `struct pvcard`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[doc(alias = "pvcard")]
+pub struct PvCard {
+    /// FITS axis number `i`, counted from 1. Zero stands for the latitude axis.
+    pub fits_axis: usize,
+    /// Parameter number `m`, at most 99.
+    pub index: usize,
+    /// Parameter value.
+    pub value: f64,
+}
+
+/// A text coordinate parameter `PSi_m`. Wraps `struct pscard`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(alias = "pscard")]
+pub struct PsCard {
+    /// FITS axis number `i`, counted from 1.
+    pub fits_axis: usize,
+    /// Parameter number `m`, at most 99.
+    pub index: usize,
+    /// Parameter value, at most 68 printable ASCII characters.
+    pub value: String,
+}
 
 /// Largest number of columns of a FITS table.
 const MAX_COLUMN: usize = 999;
@@ -227,7 +262,7 @@ keyword_group! {
         ///
         /// The reference time is the sum of `mjdrefi` and `mjdreff`. WCSLIB
         /// splits `MJDREF` into an integer and a fraction. A set
-        /// [`Wcs`] has zero in both if no reference time is given.
+        /// [`Wcs`](crate::Wcs) has zero in both if no reference time is given.
         #[doc(alias = "MJDREFI")]
         #[doc(alias = "MJDREF")]
         #[doc(alias = "JDREF")]
@@ -433,7 +468,7 @@ impl WcsParams {
         /// Times `CZPHSi` at the zero point of phase axes, relative to the
         /// reference time and in the unit [`TimeKeywords::timeunit`].
         ///
-        /// [`Self::set`] does not convert them.
+        /// [`Self::into_wcs`] does not convert them.
         #[doc(alias = "CZPHS")]
         czphs,
         set_czphs,
@@ -444,7 +479,7 @@ impl WcsParams {
         /// Periods `CPERIi` of phase axes in the unit
         /// [`TimeKeywords::timeunit`].
         ///
-        /// [`Self::set`] does not convert them.
+        /// [`Self::into_wcs`] does not convert them.
         #[doc(alias = "CPERI")]
         cperi,
         set_cperi,
@@ -454,18 +489,19 @@ impl WcsParams {
 
     /// Number of the binary-table column with the image arrays that this WCS
     /// describes, counted from 1.
-    pub fn colnum(&self) -> Option<usize> {
+    #[doc(alias = "colnum")]
+    pub fn image_array_column(&self) -> Option<usize> {
         // SAFETY: self owns a valid struct.
         column(unsafe { native::wcsr_get_colnum(self.as_ptr()) })
     }
 
-    /// Set or remove the column number of [`Self::colnum`].
+    /// Set or remove the column number of [`Self::image_array_column`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] unless the number is between 1 and
     /// 999.
-    pub fn set_colnum(&mut self, number: Option<usize>) -> Result<(), Error> {
+    pub fn set_image_array_column(&mut self, number: Option<usize>) -> Result<(), Error> {
         let number = raw_column(number)?;
         // SAFETY: self owns a valid struct, borrowed exclusively.
         unsafe { native::wcsr_set_colnum(self.as_mut_ptr(), number) };
@@ -474,21 +510,22 @@ impl WcsParams {
 
     /// Numbers of the binary-table columns that form the axes of a pixel
     /// list, counted from 1. One element per axis.
-    pub fn colax(&self) -> Vec<Option<usize>> {
+    #[doc(alias = "colax")]
+    pub fn pixel_list_columns(&self) -> Vec<Option<usize>> {
         // SAFETY: the member is null or holds naxis values, unchanged while
         // self is borrowed.
         let columns = unsafe { slice(native::wcsr_get_colax(self.as_ptr()), self.naxis()) };
         columns.iter().copied().map(column).collect()
     }
 
-    /// Set or remove the column numbers of [`Self::colax`].
+    /// Set or remove the column numbers of [`Self::pixel_list_columns`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] unless there is one element per
     /// axis with a number between 1 and 999.
-    pub fn set_colax(&mut self, numbers: &[Option<usize>]) -> Result<(), Error> {
-        check_count(numbers.len(), self.naxis())?;
+    pub fn set_pixel_list_columns(&mut self, numbers: &[Option<usize>]) -> Result<(), Error> {
+        check_count("numbers", numbers.len(), self.naxis())?;
         let numbers = numbers
             .iter()
             .copied()
@@ -574,235 +611,6 @@ impl WcsParams {
     }
 }
 
-/// The celestial part of a WCS as WCSLIB set it up. See `struct celprm`.
-///
-/// All angles are in degrees.
-///
-/// `fiducial_point` and `has_offset` have no setters, because `wcsset` always
-/// takes them from the parameters `PVi_0` to `PVi_2` of the longitude axis or
-/// their defaults. Change them with [`WcsParams::set_pv`]. Astropy's `phi0`,
-/// `theta0` and `cel_offset` can be written, but the next setup overwrites them.
-#[doc(alias = "celprm")]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CelestialSetup {
-    /// Celestial longitude and latitude of the fiducial point, `CRVALi`.
-    #[doc(alias = "ref")]
-    pub reference: [f64; 2],
-    /// Native longitude of the celestial pole. `PVi_3` of the longitude axis
-    /// takes precedence over `LONPOLE`.
-    pub lonpole: f64,
-    /// Native latitude of the celestial pole that is in use. `PVi_4` of the
-    /// longitude axis takes precedence over `LATPOLE`.
-    pub latpole: f64,
-    /// How WCSLIB used the given `LATPOLE`.
-    #[doc(alias = "latpreq")]
-    pub latpole_use: LatpoleUse,
-    /// Native longitude and latitude of the fiducial point, `PVi_1` and
-    /// `PVi_2` of the longitude axis.
-    #[doc(alias = "phi0")]
-    #[doc(alias = "theta0")]
-    pub fiducial_point: [f64; 2],
-    /// Whether the plane is shifted to put the fiducial point on its origin,
-    /// `PVi_0` of the longitude axis.
-    #[doc(alias = "offset")]
-    pub has_offset: bool,
-    /// The rotation between native and celestial coordinates.
-    #[doc(alias = "euler")]
-    pub euler_angles: EulerAngles,
-    /// Whether the rotation keeps the magnitude of the latitude.
-    #[doc(alias = "isolat")]
-    pub preserves_latitude: bool,
-}
-
-/// The linear part of a WCS as WCSLIB set it up. See `struct linprm`.
-///
-/// Both matrices have `naxis * naxis` values in row-major order.
-#[doc(alias = "linprm")]
-#[derive(Debug, Clone, PartialEq)]
-pub struct LinearSetup {
-    /// Matrix from pixel offsets to intermediate world coordinates: the
-    /// product of `CDELTi` and `PCi_j`.
-    ///
-    /// With a distortion that follows the matrix, WCSLIB applies `CDELTi`
-    /// after the distortion and this is `PCi_j` alone.
-    #[doc(alias = "piximg")]
-    pub pixel_to_intermediate: Vec<f64>,
-    /// The inverse matrix.
-    #[doc(alias = "imgpix")]
-    pub intermediate_to_pixel: Vec<f64>,
-    /// Whether `PCi_j` is the unit matrix.
-    #[doc(alias = "unity")]
-    pub is_unity: bool,
-    /// Whether there are no distortions.
-    #[doc(alias = "affine")]
-    pub is_affine: bool,
-}
-
-impl Wcs {
-    /// Kind of celestial longitude, for example `RA`, `GLON` or `HPLN`.
-    #[doc(alias = "lngtyp")]
-    pub fn longitude_type(&self) -> Option<&str> {
-        self.longitude_axis()?;
-        // SAFETY: the member is an array of 8 characters, unchanged while
-        // self is borrowed.
-        let field = unsafe { slice(native::wcsr_get_lngtyp(self.as_ptr()), 8) };
-        Some(ffi::str_from_field(field))
-    }
-
-    /// Kind of celestial latitude, for example `DEC`, `GLAT` or `HPLT`.
-    #[doc(alias = "lattyp")]
-    pub fn latitude_type(&self) -> Option<&str> {
-        self.latitude_axis()?;
-        // SAFETY: as in longitude_type.
-        let field = unsafe { slice(native::wcsr_get_lattyp(self.as_ptr()), 8) };
-        Some(ffi::str_from_field(field))
-    }
-
-    /// The celestial reference point, poles and rotation in use.
-    ///
-    /// `None` without celestial axes, and if they are linear or tabular.
-    ///
-    /// ```
-    /// use wcslib_rust::WcsParams;
-    /// use wcslib_rust::projection::ProjectionCode;
-    ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
-    /// let mut params = WcsParams::new(2)?;
-    /// params.set_ctype(&["RA---SIN", "DEC--SIN"])?;
-    /// params.set_crval(&[83.0, 22.0])?;
-    /// let wcs = params.set()?;
-    ///
-    /// let celestial = wcs.celestial_setup().unwrap();
-    /// assert_eq!(celestial.reference, [83.0, 22.0]);
-    /// assert_eq!(celestial.lonpole, 180.0);
-    /// assert_eq!(celestial.fiducial_point, [0.0, 90.0]);
-    /// assert_eq!(wcs.projection()?.unwrap().code(), ProjectionCode::Sin);
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[doc(alias = "cel")]
-    pub fn celestial_setup(&self) -> Option<CelestialSetup> {
-        // SAFETY: self owns a struct that is set up.
-        if unsafe { native::wcsr_get_prj(self.as_ptr()) }.is_null() {
-            return None;
-        }
-        let mut raw = RawCelestial::default();
-        // SAFETY: the struct has a projection, and raw has the shim's layout.
-        unsafe { native::wcsr_get_celestial(self.as_ptr(), &mut raw) };
-        let [longitude, latitude, lonpole, latpole] = raw.reference;
-        Some(CelestialSetup {
-            reference: [longitude, latitude],
-            lonpole,
-            latpole,
-            latpole_use: match raw.latpreq {
-                1 => LatpoleUse::Disambiguation,
-                2 => LatpoleUse::Specification,
-                _ => LatpoleUse::NotRequired,
-            },
-            fiducial_point: raw.fiducial,
-            has_offset: raw.offset != 0,
-            euler_angles: EulerAngles::from_raw(raw.euler),
-            preserves_latitude: raw.isolat != 0,
-        })
-    }
-
-    /// An independent copy of the map projection, with its name, properties
-    /// and parameters.
-    ///
-    /// `None` without celestial axes, and if they are linear or tabular.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Allocation`] if memory is short.
-    #[doc(alias = "prj")]
-    pub fn projection(&self) -> Result<Option<Projection>, Error> {
-        // SAFETY: self owns a struct that is set up.
-        let source = unsafe { native::wcsr_get_prj(self.as_ptr()) };
-        if source.is_null() {
-            return Ok(None);
-        }
-        // SAFETY: the projection is set up. The shim returns an owned copy.
-        unsafe {
-            let copy = projection::native::wcsr_prj_copy(source);
-            Projection::from_native(NonNull::new(copy).ok_or(Error::Allocation)?).map(Some)
-        }
-    }
-
-    /// The matrices in use.
-    ///
-    /// [`matrix_form`](WcsParams::matrix_form) tells from which keywords they
-    /// come.
-    #[doc(alias = "lin")]
-    pub fn linear_setup(&self) -> LinearSetup {
-        let naxis = self.naxis();
-        // SAFETY: self owns a struct that is set up. The matrices are null or
-        // hold naxis * naxis values, unchanged while self is borrowed.
-        let (is_unity, sequent, forward, inverse) = unsafe {
-            (
-                native::wcsr_get_lin_unity(self.as_ptr()) != 0,
-                native::wcsr_get_lin_sequent(self.as_ptr()) != 0,
-                slice(native::wcsr_get_piximg(self.as_ptr()), naxis.pow(2)),
-                slice(native::wcsr_get_imgpix(self.as_ptr()), naxis.pow(2)),
-            )
-        };
-        let (forward, inverse) = if is_unity {
-            // WCSLIB stores no matrices then.
-            let scale = |axis: usize| if sequent { 1.0 } else { self.cdelt()[axis] };
-            (
-                diagonal(naxis, scale),
-                diagonal(naxis, |axis| scale(axis).recip()),
-            )
-        } else {
-            (forward.to_vec(), inverse.to_vec())
-        };
-        LinearSetup {
-            pixel_to_intermediate: forward,
-            intermediate_to_pixel: inverse,
-            is_unity,
-            is_affine: !self.has_distortion(),
-        }
-    }
-
-    /// Variable and algorithm of the spectral axis.
-    ///
-    /// With the reference value and [`RestValue`](crate::spectral::RestValue)
-    /// it gives the transformation of this axis alone, see
-    /// [`Spectral`](crate::spectral::Spectral).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Library`] if WCSLIB does not recognize the type.
-    #[doc(alias = "spc")]
-    pub fn spectral_type(&self) -> Result<Option<SpectralType>, Error> {
-        self.spectral_axis()
-            .map(|axis| self.ctype()[axis].parse())
-            .transpose()
-    }
-}
-
-fn diagonal(size: usize, value: impl Fn(usize) -> f64) -> Vec<f64> {
-    let mut matrix = vec![0.0; size * size];
-    for axis in 0..size {
-        matrix[axis * (size + 1)] = value(axis);
-    }
-    matrix
-}
-
-/// Mirrors `struct wcsr_wcs_celestial` in `params_ext.c`.
-#[repr(C)]
-#[derive(Default)]
-struct RawCelestial {
-    reference: [f64; 4],
-    fiducial: [f64; 2],
-    euler: [f64; 5],
-    offset: c_int,
-    latpreq: c_int,
-    isolat: c_int,
-    reserved: c_int,
-}
-
-const _: () = assert!(size_of::<RawCelestial>() == 11 * size_of::<f64>() + size_of::<[c_int; 4]>());
-
 fn column(number: c_int) -> Option<usize> {
     usize::try_from(number).ok().filter(|&number| number != 0)
 }
@@ -811,18 +619,14 @@ fn raw_column(number: Option<usize>) -> Result<c_int, Error> {
     match number {
         None => Ok(0),
         Some(number @ 1..=MAX_COLUMN) => Ok(number as c_int),
-        Some(_) => Err(Error::InvalidArgument(
-            "a column number must be between 1 and 999",
-        )),
+        Some(_) => Err(Error::invalid("number", "needs to be between 1 and 999")),
     }
 }
 
 mod native {
-    use std::ffi::{c_char, c_double, c_int, c_void};
+    use std::ffi::{c_int, c_void};
 
-    use super::RawCelestial;
     use crate::ffi::ShimError;
-    use crate::projection::native::Projection;
 
     unsafe extern "C" {
         pub fn wcsr_get_colnum(wcs: *const c_void) -> c_int;
@@ -831,13 +635,5 @@ mod native {
         pub fn wcsr_set_colax(wcs: *mut c_void, numbers: *const c_int);
         pub fn wcsr_attach_aux(wcs: *mut c_void, error: *mut ShimError) -> c_int;
         pub fn wcsr_detach_aux(wcs: *mut c_void);
-        pub fn wcsr_get_lngtyp(wcs: *const c_void) -> *const c_char;
-        pub fn wcsr_get_lattyp(wcs: *const c_void) -> *const c_char;
-        pub fn wcsr_get_prj(wcs: *const c_void) -> *const Projection;
-        pub fn wcsr_get_celestial(wcs: *const c_void, output: *mut RawCelestial);
-        pub fn wcsr_get_lin_unity(wcs: *const c_void) -> c_int;
-        pub fn wcsr_get_lin_sequent(wcs: *const c_void) -> c_int;
-        pub fn wcsr_get_piximg(wcs: *const c_void) -> *const c_double;
-        pub fn wcsr_get_imgpix(wcs: *const c_void) -> *const c_double;
     }
 }

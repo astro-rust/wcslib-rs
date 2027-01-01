@@ -14,15 +14,15 @@
 //!
 //! WCSLIB does not evaluate the lookup tables of Paper IV
 //! (`CPDISja = 'Lookup'`, `D2IMDISj`). A header that has them is refused with
-//! [`Error::UnsupportedHeader`].
+//! [`Error::Unsupported`].
 //!
 //! # Distortions in a header
 //!
-#![cfg_attr(wcslib_fixes, doc = "```")]
-#![cfg_attr(not(wcslib_fixes), doc = "```ignore")]
-//! use wcslib_rust::{PixelOrigin, Wcs, distortion::DistortionKind};
+//! ```
+//! use wcslib_rust::distortion::DistortionKind;
+//! use wcslib_rust::{PixelOrigin, Wcs, header};
 //!
-//! let cards = [
+//! let cards = header::cards([
 //!     "NAXIS   = 2",
 //!     "CTYPE1  = 'RA---TAN-SIP'",
 //!     "CTYPE2  = 'DEC--TAN-SIP'",
@@ -36,31 +36,25 @@
 //!     "A_2_0   = 1.0E-5",
 //!     "B_ORDER = 2",
 //!     "B_0_2   = 2.0E-5",
-//! ]
-//! .map(|text| {
-//!     let mut card = [b' '; 80];
-//!     card[..text.len()].copy_from_slice(text.as_bytes());
-//!     card
-//! });
-//! let wcs = Wcs::from_fits_cards(&cards)?;
+//! ])?;
+//! let wcs = Wcs::from_header_cards(&cards)?;
 //! let sip = wcs.prior_distortion().expect("the header has SIP");
 //! assert_eq!(sip.axes[0].as_ref().unwrap().kind, DistortionKind::Sip);
 //!
 //! // The transforms of `Wcs` apply it, in both directions.
-//! let world = wcs.pixel_to_world(&[1.0, 1.0], PixelOrigin::FitsOneBased)?;
-//! let pixel = wcs.world_to_pixel(&world.coords, PixelOrigin::FitsOneBased)?;
-//! assert!((pixel.coords[0] - 1.0).abs() < 1e-9);
+//! let world = wcs.pixel_to_world(&[1.0, 1.0], PixelOrigin::OneBased)?;
+//! let pixel = wcs.world_to_pixel(world.values(), PixelOrigin::OneBased)?;
+//! assert!((pixel.values()[0] - 1.0).abs() < 1e-9);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
 //! # A distortion on its own
 //!
-//! Describe it with [`DistortionParams`]. `Distortion` evaluates it, and
-//! `Linear::with_distortion` combines it with a linear transformation. Both
-//! depend on the fixes in the WCSLIB bundled with this crate.
+//! Describe it with [`DistortionParams`]. [`Distortion`] evaluates it, and
+//! [`Linear::with_distortion`](crate::linear::Linear::with_distortion) combines
+//! it with a linear transformation.
 //!
-#![cfg_attr(wcslib_fixes, doc = "```")]
-#![cfg_attr(not(wcslib_fixes), doc = "```ignore")]
+//! ```
 //! use wcslib_rust::distortion::*;
 //!
 //! // x' = x + 1e-5 x^2 on the first of two axes.
@@ -72,9 +66,9 @@
 //! );
 //! let distortion = Distortion::new(&params)?;
 //! let distorted = distortion.distort(&[100.0, 50.0])?;
-//! assert_eq!(distorted.coords, [100.1, 50.0]);
-//! let original = distortion.undistort(&distorted.coords)?;
-//! assert!((original.coords[0] - 100.0).abs() < 1e-9);
+//! assert_eq!(distorted.values(), [100.1, 50.0]);
+//! let original = distortion.undistort(distorted.values())?;
+//! assert!((original.values()[0] - 100.0).abs() < 1e-9);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -87,9 +81,8 @@
 //!   the coefficients are rescaled. Other software may scale first.
 //! - **`-SIP` in `CTYPEia` has no effect.** The coefficients decide. Astropy
 //!   behaves the same and logs a message if the suffix is missing.
-//! - **TPV without `PVi_1a`.** The convention defines a default of 1. The
-//!   WCSLIB bundled with this crate applies it. An unmodified WCSLIB 8.10 uses
-//!   0: with no `PVi_ma` at all, every pixel gets the position `CRVALia`.
+//! - **TPV without `PVi_1a`.** The convention defines a default of 1, which
+//!   WCSLIB applies.
 //! - **TNX and ZPX without `WATi_nnn`** are read as TAN and ZPN, as there is
 //!   no correction to apply.
 //! - **The inverse is iterative** and assumes that the distortion is small
@@ -97,13 +90,23 @@
 //! - **Speed.** WCSLIB transforms coordinates with a distortion one row at a
 //!   time and allocates memory for each. Expect a large factor compared with
 //!   the same WCS without distortion, most of all from world to pixel.
+//!
+//! # Not included
+//!
+//! `disini` and `disndp` use a limit that is set for the whole process, `disinit`
+//! gets it as an argument. `dpkeyi` reads a value as an integer, which
+//! [`RecordValue`] does by its type. `dissize` and `disenq` report internal state of
+//! the C struct. `disperr` prints what [`Error`] shows.
 
 use std::ffi::{c_char, c_int, c_void};
+use std::fmt;
+use std::ptr::{self, NonNull};
 
+use crate::coordinates::{Coordinates, PixelOrigin, Status};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, FIELD, ShimError};
-use crate::linear::{self, Domain, WarpStatistics};
-use crate::wcs::{PixelOrigin, Wcs};
+use crate::linear;
+use crate::wcs::Wcs;
 
 /// Place of a distortion in the chain from pixel to world coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -162,7 +165,7 @@ pub enum DistortionKind {
 impl DistortionKind {
     /// WCSLIB's name of the function.
     #[must_use]
-    pub fn as_str(&self) -> &str {
+    pub fn code(&self) -> &str {
         match self {
             Self::Tpv => "TPV",
             Self::Tpd => "TPD",
@@ -233,6 +236,7 @@ impl From<f64> for RecordValue {
 /// field name and axis numbers in values are one-based, as in FITS.
 #[derive(Debug, Clone, PartialEq)]
 #[doc(alias = "dpkey")]
+#[non_exhaustive]
 pub struct Record {
     /// Field name, without the keyword.
     pub field: String,
@@ -242,6 +246,7 @@ pub struct Record {
 
 /// Distortion function of one axis with its parameters.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct AxisDistortion {
     /// The function.
     pub kind: DistortionKind,
@@ -290,6 +295,7 @@ impl AxisDistortion {
 /// `struct disprm`.
 #[derive(Debug, Clone, PartialEq)]
 #[doc(alias = "disprm")]
+#[non_exhaustive]
 pub struct DistortionParams {
     /// Place in the chain of transformations.
     pub stage: Stage,
@@ -401,7 +407,7 @@ impl Wcs {
         &self,
         domain: &[Domain],
         origin: PixelOrigin,
-    ) -> Result<WarpStatistics, Error> {
+    ) -> Result<DistortionStatistics, Error> {
         linear::warp(self.lin_ptr(), domain, origin)
     }
 
@@ -428,6 +434,149 @@ impl Wcs {
     }
 }
 
+/// How to sample a [`Domain`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sampling {
+    /// Distance between samples.
+    Step(f64),
+    /// Number of samples from the start to the end.
+    Points(u32),
+}
+
+/// Range of coordinates on one axis for distortion statistics.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Domain {
+    /// First coordinate.
+    pub start: f64,
+    /// Last coordinate, not less than `start`.
+    pub end: f64,
+    /// Position of the samples in between.
+    pub sampling: Sampling,
+}
+
+impl Domain {
+    /// Sample the range at each integer distance from `start`.
+    #[must_use]
+    pub fn new(start: f64, end: f64) -> Self {
+        Self {
+            start,
+            end,
+            sampling: Sampling::Step(1.0),
+        }
+    }
+
+    /// Change the sampling.
+    #[must_use]
+    pub fn sampled(self, sampling: Sampling) -> Self {
+        Self { sampling, ..self }
+    }
+
+    /// The step for WCSLIB and an upper limit of the number of samples.
+    fn step(&self) -> Result<(f64, f64), Error> {
+        let span = self.end - self.start;
+        let (step, samples) = match self.sampling {
+            // A step beyond the end gives one sample.
+            _ if span == 0.0 => (1.0, 1.0),
+            Sampling::Points(1) => (2.0 * span, 1.0),
+            Sampling::Points(points) => (span / (f64::from(points) - 1.0), f64::from(points)),
+            Sampling::Step(step) => (step, span / step + 2.0),
+        };
+        let advances = |from: f64| from + step > from;
+        if span >= 0.0
+            && samples >= 1.0
+            && step.is_finite()
+            && advances(self.start)
+            && advances(self.end)
+        {
+            Ok((step, samples))
+        } else {
+            Err(Error::invalid("domain", "is empty or cannot be sampled"))
+        }
+    }
+}
+
+/// Size of a distortion, from the difference between distorted and
+/// undistorted coordinates at each sample.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct DistortionStatistics {
+    /// Number of samples.
+    pub samples: usize,
+    /// Measures of each axis.
+    pub axes: Vec<DistortionMeasures>,
+    /// Measures of the length of the displacement over all axes.
+    pub total: DistortionMeasures,
+}
+
+/// Measures of a set of displacements.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct DistortionMeasures {
+    /// Largest absolute value.
+    pub max: f64,
+    /// Mean value.
+    pub mean: f64,
+    /// Root mean square deviation from the mean.
+    pub rms: f64,
+}
+
+/// Output of `linwarp` and `diswarp`, with the total after the axes.
+pub(crate) struct RawStatistics {
+    pub(crate) samples: c_int,
+    pub(crate) max: Vec<f64>,
+    pub(crate) mean: Vec<f64>,
+    pub(crate) rms: Vec<f64>,
+}
+
+/// Check `domain`, let `call` compute the measures for its start, end and
+/// step, and convert them. `offset` is added to the coordinates.
+pub(crate) fn sample(
+    domain: &[Domain],
+    naxis: usize,
+    offset: f64,
+    call: impl FnOnce(&[f64], &[f64], &[f64], &mut RawStatistics) -> Result<(), Error>,
+) -> Result<DistortionStatistics, Error> {
+    if domain.len() != naxis {
+        return Err(Error::invalid("domain", "needs one element per axis"));
+    }
+    let mut steps = Vec::with_capacity(naxis);
+    let mut samples = 1.0;
+    let shifted = |axis: &Domain| Domain {
+        start: axis.start + offset,
+        end: axis.end + offset,
+        ..*axis
+    };
+    let domain: Vec<Domain> = domain.iter().map(shifted).collect();
+    for axis in &domain {
+        let (step, count) = axis.step()?;
+        steps.push(step);
+        samples *= count;
+    }
+    if samples > f64::from(c_int::MAX) {
+        return Err(Error::invalid("domain", "has too many samples"));
+    }
+    let start: Vec<f64> = domain.iter().map(|axis| axis.start).collect();
+    let end: Vec<f64> = domain.iter().map(|axis| axis.end).collect();
+    let mut raw = RawStatistics {
+        samples: 0,
+        max: vec![0.0; naxis + 1],
+        mean: vec![0.0; naxis + 1],
+        rms: vec![0.0; naxis + 1],
+    };
+    call(&start, &end, &steps, &mut raw)?;
+    let measures = |index: usize| DistortionMeasures {
+        max: raw.max[index],
+        mean: raw.mean[index],
+        rms: raw.rms[index],
+    };
+    Ok(DistortionStatistics {
+        samples: usize::try_from(raw.samples).unwrap_or_default(),
+        axes: (0..naxis).map(measures).collect(),
+        total: measures(naxis),
+    })
+}
+
 /// Turn a status of `dis.h` into a result.
 fn check(function: &'static str, status: c_int, error: ShimError) -> Result<(), Error> {
     if status == 0 {
@@ -445,305 +594,308 @@ fn check(function: &'static str, status: c_int, error: ShimError) -> Result<(), 
         .into())
 }
 
-#[cfg(wcslib_fixes)]
-pub use evaluate::Distortion;
+/// Distortions of one [`Stage`] that are ready to evaluate. Wraps a
+/// `struct disprm` after `disset`.
+///
+/// Coordinates are those of the stage: FITS pixel coordinates, where the
+/// first pixel center is 1, for a prior distortion and intermediate pixel
+/// coordinates for a sequent one.
+///
+/// As for [`Wcs`], give each thread a clone.
+#[doc(alias = "disprm")]
+#[doc(alias = "disfree")]
+pub struct Distortion {
+    native: NonNull<c_void>,
+    stage: Stage,
+}
 
-// WCSLIB has to check the records of the caller.
-#[cfg(wcslib_fixes)]
-mod evaluate {
-    use std::fmt;
-    use std::ptr::{self, NonNull};
+// SAFETY: the value owns its struct, which has no ties to a thread.
+unsafe impl Send for Distortion {}
 
-    use super::*;
-    use crate::wcs::Coordinates;
-
-    /// Distortions of one [`Stage`] that are ready to evaluate. Wraps a
-    /// `struct disprm` after `disset`.
+impl Distortion {
+    /// Set up the distortions that `params` describes. Wraps `disinit`
+    /// and `disset`.
     ///
-    /// Coordinates are those of the stage: FITS pixel coordinates, where the
-    /// first pixel center is 1, for a prior distortion and intermediate pixel
-    /// coordinates for a sequent one.
+    /// # Errors
     ///
-    /// As for [`Wcs`], give each thread a clone.
-    #[doc(alias = "disprm")]
-    pub struct Distortion {
-        native: NonNull<c_void>,
-        stage: Stage,
+    /// Returns [`Error::InvalidArgument`] for names that do not fit
+    /// WCSLIB's fields, and [`Error::Library`] with WCSLIB's message for
+    /// parameters that do not describe a distortion.
+    #[doc(alias = "disinit")]
+    #[doc(alias = "disset")]
+    pub fn new(params: &DistortionParams) -> Result<Self, Error> {
+        ffi::init()?;
+        // Prepare all text first, so that nothing returns early below.
+        let mut records = Vec::new();
+        let mut names = Vec::new();
+        for (axis, function) in params.axes.iter().enumerate() {
+            let Some(function) = function else { continue };
+            let axis = linear::count(axis)?;
+            let name = ffi::field_from_str::<FIELD>("params", function.kind.code())?;
+            names.push((axis, name, function.max_correction));
+            for record in &function.records {
+                let field = ffi::field_from_str::<FIELD>("params", &record.field)?;
+                records.push((axis, field, record.value));
+            }
+        }
+
+        let naxis = linear::count(params.axes.len())?;
+        if naxis == 0 {
+            return Err(Error::invalid("params", "needs at least one axis"));
+        }
+        // WCSLIB copies the record array, so keep it allocated if empty.
+        let capacity = linear::count(records.len().max(1))?;
+        let mut native = ptr::null_mut();
+        let mut error = ShimError::new();
+        // SAFETY: the shim initializes a new struct and stores it.
+        let status = unsafe { native::wcsr_dis_new(naxis, capacity, &mut native, &mut error) };
+        check("disinit", status, error)?;
+        let distortion = Self {
+            native: NonNull::new(native).ok_or(Error::Allocation)?,
+            stage: params.stage,
+        };
+
+        let dis = distortion.native.as_ptr();
+        let keyword = match params.stage {
+            Stage::Prior => c"DP",
+            Stage::Sequent => c"DQ",
+        };
+        let mut error = ShimError::new();
+        // SAFETY: the axes exist, the texts have FIELD characters with a
+        // terminator, and the shim keeps within the allocated records.
+        let status = unsafe {
+            for (axis, name, max_correction) in &names {
+                native::wcsr_dis_set_axis(dis, *axis, name.as_ptr(), *max_correction);
+            }
+            native::wcsr_dis_set_total(dis, params.max_correction);
+            for (axis, field, value) in &records {
+                let (is_float, integer) = match value {
+                    RecordValue::Integer(integer) => (0, *integer),
+                    RecordValue::Float(_) => (1, 0),
+                };
+                native::wcsr_dis_add_record(
+                    dis,
+                    keyword.as_ptr(),
+                    *axis,
+                    field.as_ptr(),
+                    is_float,
+                    integer,
+                    value.as_f64(),
+                );
+            }
+            native::wcsr_dis_set(dis, &mut error)
+        };
+        check("disset", status, error)?;
+        Ok(distortion)
     }
 
-    // SAFETY: the value owns its struct, which has no ties to a thread.
-    unsafe impl Send for Distortion {}
+    /// The description of the distortions.
+    #[must_use]
+    pub fn params(&self) -> DistortionParams {
+        // SAFETY: self owns an initialized struct.
+        unsafe { DistortionParams::read(self.as_ptr(), self.stage) }
+            .unwrap_or_else(|| DistortionParams::new(self.stage, 0))
+    }
 
-    impl Distortion {
-        /// Set up the distortions that `params` describes. Wraps `disinit`
-        /// and `disset`.
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error::InvalidArgument`] for names that do not fit
-        /// WCSLIB's fields, and [`Error::Library`] with WCSLIB's message for
-        /// parameters that do not describe a distortion.
-        #[doc(alias = "disinit")]
-        #[doc(alias = "disset")]
-        pub fn new(params: &DistortionParams) -> Result<Self, Error> {
-            ffi::init()?;
-            // Prepare all text first, so that nothing returns early below.
-            let mut records = Vec::new();
-            let mut names = Vec::new();
-            for (axis, function) in params.axes.iter().enumerate() {
-                let Some(function) = function else { continue };
-                let axis = linear::count(axis)?;
-                let name = ffi::field_from_str::<FIELD>(function.kind.as_str())?;
-                names.push((axis, name, function.max_correction));
-                for record in &function.records {
-                    let field = ffi::field_from_str::<FIELD>(&record.field)?;
-                    records.push((axis, field, record.value));
-                }
-            }
+    /// Place in the chain of transformations.
+    #[must_use]
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
 
-            let naxis = linear::count(params.axes.len())?;
-            if naxis == 0 {
-                return Err(Error::InvalidArgument("a distortion needs an axis"));
-            }
-            // WCSLIB copies the record array, so keep it allocated if empty.
-            let capacity = linear::count(records.len().max(1))?;
-            let mut native = ptr::null_mut();
+    /// Number of axes.
+    #[must_use]
+    pub fn naxis(&self) -> usize {
+        // SAFETY: self owns an initialized struct.
+        let naxis = unsafe { native::wcsr_dis_naxis(self.as_ptr()) };
+        usize::try_from(naxis).unwrap_or_default()
+    }
+
+    /// Apply the distortion, in the direction from pixel to world. Wraps
+    /// `disp2x`.
+    ///
+    /// `coords` holds [`naxis`](Self::naxis) values per row. A row is
+    /// invalid if its input or its result is not finite.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] for an incomplete row and
+    /// [`Error::Library`] if WCSLIB fails the whole batch.
+    #[doc(alias = "disp2x")]
+    pub fn distort(&self, coords: &[f64]) -> Result<Coordinates, Error> {
+        linear::allocate(coords, self.naxis(), |output, status| {
+            self.distort_into(coords, output, status)
+        })
+    }
+
+    /// Remove the distortion, by iteration. Wraps `disx2p`.
+    ///
+    /// All axes of a row that does not converge are flagged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::distort`].
+    #[doc(alias = "disx2p")]
+    pub fn undistort(&self, coords: &[f64]) -> Result<Coordinates, Error> {
+        linear::allocate(coords, self.naxis(), |output, status| {
+            self.undistort_into(coords, output, status)
+        })
+    }
+
+    /// As [`Self::distort`], writing into slices of the caller.
+    ///
+    /// `output` has the length of `coords`, `status` one element per row.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::distort`], and [`Error::InvalidArgument`] if an
+    /// output slice has the wrong length.
+    #[doc(alias = "disp2x")]
+    pub fn distort_into(
+        &self,
+        coords: &[f64],
+        output: &mut [f64],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        self.transform(coords, output, status, false)
+    }
+
+    /// As [`Self::undistort`], writing into slices of the caller.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::distort_into`].
+    #[doc(alias = "disx2p")]
+    pub fn undistort_into(
+        &self,
+        coords: &[f64],
+        output: &mut [f64],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        self.transform(coords, output, status, true)
+    }
+
+    fn transform(
+        &self,
+        coords: &[f64],
+        output: &mut [f64],
+        status: &mut [Status],
+        inverse: bool,
+    ) -> Result<(), Error> {
+        let name = if inverse { "disx2p" } else { "disp2x" };
+        linear::for_chunks(coords, output, status, self.naxis(), |chunk| {
             let mut error = ShimError::new();
-            // SAFETY: the shim initializes a new struct and stores it.
-            let status = unsafe { native::wcsr_dis_new(naxis, capacity, &mut native, &mut error) };
-            check("disinit", status, error)?;
-            let distortion = Self {
-                native: NonNull::new(native).ok_or(Error::Allocation)?,
-                stage: params.stage,
+            // SAFETY: the pointers are to chunk.rows rows. The value is
+            // not Sync, so no other call uses the struct.
+            let result = unsafe {
+                native::wcsr_dis_transform(
+                    self.as_ptr(),
+                    c_int::from(inverse),
+                    chunk.rows,
+                    chunk.input,
+                    chunk.output,
+                    chunk.status,
+                    &mut error,
+                )
             };
+            check(name, result, error)
+        })
+    }
 
-            let dis = distortion.native.as_ptr();
-            let keyword = match params.stage {
-                Stage::Prior => c"DP",
-                Stage::Sequent => c"DQ",
-            };
+    /// Size of the distortion over a range of coordinates. Wraps
+    /// `diswarp`.
+    ///
+    /// The measures have the unit of the coordinates.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Wcs::distortion_statistics`].
+    #[doc(alias = "diswarp")]
+    pub fn statistics(&self, domain: &[Domain]) -> Result<DistortionStatistics, Error> {
+        sample(domain, self.naxis(), 0.0, |start, end, step, output| {
             let mut error = ShimError::new();
-            // SAFETY: the axes exist, the texts have FIELD characters with a
-            // terminator, and the shim keeps within the allocated records.
+            // SAFETY: the input arrays have naxis and the output arrays
+            // naxis + 1 values.
             let status = unsafe {
-                for (axis, name, max_correction) in &names {
-                    native::wcsr_dis_set_axis(dis, *axis, name.as_ptr(), *max_correction);
-                }
-                native::wcsr_dis_set_total(dis, params.max_correction);
-                for (axis, field, value) in &records {
-                    let (is_float, integer) = match value {
-                        RecordValue::Integer(integer) => (0, *integer),
-                        RecordValue::Float(_) => (1, 0),
-                    };
-                    native::wcsr_dis_add_record(
-                        dis,
-                        keyword.as_ptr(),
-                        *axis,
-                        field.as_ptr(),
-                        is_float,
-                        integer,
-                        value.as_f64(),
-                    );
-                }
-                native::wcsr_dis_set(dis, &mut error)
+                native::wcsr_dis_warp(
+                    self.as_ptr(),
+                    start.as_ptr(),
+                    end.as_ptr(),
+                    step.as_ptr(),
+                    &mut output.samples,
+                    output.max.as_mut_ptr(),
+                    output.mean.as_mut_ptr(),
+                    output.rms.as_mut_ptr(),
+                    &mut error,
+                )
             };
-            check("disset", status, error)?;
-            Ok(distortion)
-        }
-
-        /// The description of the distortions.
-        #[must_use]
-        pub fn params(&self) -> DistortionParams {
-            // SAFETY: self owns an initialized struct.
-            unsafe { DistortionParams::read(self.as_ptr(), self.stage) }
-                .unwrap_or_else(|| DistortionParams::new(self.stage, 0))
-        }
-
-        /// Place in the chain of transformations.
-        #[must_use]
-        pub fn stage(&self) -> Stage {
-            self.stage
-        }
-
-        /// Number of axes.
-        #[must_use]
-        pub fn naxis(&self) -> usize {
-            // SAFETY: self owns an initialized struct.
-            let naxis = unsafe { native::wcsr_dis_naxis(self.as_ptr()) };
-            usize::try_from(naxis).unwrap_or_default()
-        }
-
-        /// Apply the distortion, in the direction from pixel to world. Wraps
-        /// `disp2x`.
-        ///
-        /// `coords` holds [`naxis`](Self::naxis) values per row. A row is
-        /// invalid if its input or its result is not finite.
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error::InvalidArgument`] for an incomplete row and
-        /// [`Error::Library`] if WCSLIB fails the whole batch.
-        #[doc(alias = "disp2x")]
-        pub fn distort(&self, coords: &[f64]) -> Result<Coordinates, Error> {
-            linear::allocate(coords, self.naxis(), |output, status| {
-                self.distort_into(coords, output, status)
-            })
-        }
-
-        /// Remove the distortion, by iteration. Wraps `disx2p`.
-        ///
-        /// All axes of a row that does not converge are flagged.
-        ///
-        /// # Errors
-        ///
-        /// As for [`Self::distort`].
-        #[doc(alias = "disx2p")]
-        pub fn undistort(&self, coords: &[f64]) -> Result<Coordinates, Error> {
-            linear::allocate(coords, self.naxis(), |output, status| {
-                self.undistort_into(coords, output, status)
-            })
-        }
-
-        /// As [`Self::distort`], writing into slices of the caller.
-        ///
-        /// `output` has the length of `coords`, `status` one element per row.
-        ///
-        /// # Errors
-        ///
-        /// As for [`Self::distort`], and [`Error::InvalidArgument`] if an
-        /// output slice has the wrong length.
-        #[doc(alias = "disp2x")]
-        pub fn distort_into(
-            &self,
-            coords: &[f64],
-            output: &mut [f64],
-            status: &mut [u32],
-        ) -> Result<(), Error> {
-            self.transform(coords, output, status, false)
-        }
-
-        /// As [`Self::undistort`], writing into slices of the caller.
-        ///
-        /// # Errors
-        ///
-        /// As for [`Self::distort_into`].
-        #[doc(alias = "disx2p")]
-        pub fn undistort_into(
-            &self,
-            coords: &[f64],
-            output: &mut [f64],
-            status: &mut [u32],
-        ) -> Result<(), Error> {
-            self.transform(coords, output, status, true)
-        }
-
-        fn transform(
-            &self,
-            coords: &[f64],
-            output: &mut [f64],
-            status: &mut [u32],
-            inverse: bool,
-        ) -> Result<(), Error> {
-            let name = if inverse { "disx2p" } else { "disp2x" };
-            linear::for_chunks(coords, output, status, self.naxis(), |chunk| {
-                let mut error = ShimError::new();
-                // SAFETY: the pointers are to chunk.rows rows. The value is
-                // not Sync, so no other call uses the struct.
-                let result = unsafe {
-                    native::wcsr_dis_transform(
-                        self.as_ptr(),
-                        c_int::from(inverse),
-                        chunk.rows,
-                        chunk.input,
-                        chunk.output,
-                        chunk.status,
-                        &mut error,
-                    )
-                };
-                check(name, result, error)
-            })
-        }
-
-        /// Size of the distortion over a range of coordinates. Wraps
-        /// `diswarp`.
-        ///
-        /// The measures have the unit of the coordinates.
-        ///
-        /// # Errors
-        ///
-        /// As for [`Wcs::distortion_statistics`].
-        #[doc(alias = "diswarp")]
-        pub fn statistics(&self, domain: &[Domain]) -> Result<WarpStatistics, Error> {
-            linear::sample(domain, self.naxis(), 0.0, |start, end, step, output| {
-                let mut error = ShimError::new();
-                // SAFETY: the input arrays have naxis and the output arrays
-                // naxis + 1 values.
-                let status = unsafe {
-                    native::wcsr_dis_warp(
-                        self.as_ptr(),
-                        start.as_ptr(),
-                        end.as_ptr(),
-                        step.as_ptr(),
-                        &mut output.samples,
-                        output.max.as_mut_ptr(),
-                        output.mean.as_mut_ptr(),
-                        output.rms.as_mut_ptr(),
-                        &mut error,
-                    )
-                };
-                check("diswarp", status, error)
-            })
-        }
-
-        /// WCSLIB's printout of all members, for diagnosis. Wraps `disprt`.
-        ///
-        /// The text contains memory addresses and changes between versions.
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error::Allocation`] if WCSLIB cannot allocate the text.
-        #[doc(alias = "disprt")]
-        pub fn describe(&self) -> Result<String, Error> {
-            // SAFETY: self owns an initialized struct, and capture holds the
-            // print lock.
-            let ((), text) = ffi::capture(|| unsafe { native::wcsr_dis_print(self.as_ptr()) })?;
-            Ok(text)
-        }
-
-        /// The owned `struct disprm`.
-        pub(crate) fn as_ptr(&self) -> *const c_void {
-            self.native.as_ptr()
-        }
+            check("diswarp", status, error)
+        })
     }
 
-    impl Clone for Distortion {
-        /// Wraps `discpy` and `disset`.
-        fn clone(&self) -> Self {
-            let mut native = ptr::null_mut();
-            let mut error = ShimError::new();
-            // SAFETY: the shim copies a valid struct and stores the copy.
-            let status = unsafe { native::wcsr_dis_copy(self.as_ptr(), &mut native, &mut error) };
-            match (check("discpy", status, error), NonNull::new(native)) {
-                (Ok(()), Some(native)) => Self {
-                    native,
-                    stage: self.stage,
-                },
-                (result, _) => panic!("could not copy the distortion: {result:?}"),
-            }
-        }
+    /// Copy the distortions. Wraps `discpy` and `disset`.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WCSLIB cannot allocate or set up the copy.
+    #[doc(alias = "discpy")]
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        let mut native = ptr::null_mut();
+        let mut error = ShimError::new();
+        // SAFETY: the shim copies a valid struct and stores the copy.
+        let status = unsafe { native::wcsr_dis_copy(self.as_ptr(), &mut native, &mut error) };
+        check("discpy", status, error)?;
+        Ok(Self {
+            native: NonNull::new(native).ok_or(Error::Allocation)?,
+            stage: self.stage,
+        })
     }
 
-    impl Drop for Distortion {
-        fn drop(&mut self) {
-            // SAFETY: self is the only owner of the struct.
-            unsafe { native::wcsr_dis_free(self.native.as_ptr()) }
-        }
+    /// WCSLIB's printout of all members, for diagnosis. Wraps `disprt`.
+    ///
+    /// The text contains memory addresses and changes between versions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if WCSLIB cannot allocate the text.
+    #[doc(alias = "disprt")]
+    pub fn describe(&self) -> Result<String, Error> {
+        // SAFETY: self owns an initialized struct, and capture holds the
+        // print lock.
+        let ((), text) = ffi::capture(|| unsafe { native::wcsr_dis_print(self.as_ptr()) })?;
+        Ok(text)
     }
 
-    impl fmt::Debug for Distortion {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_tuple("Distortion").field(&self.params()).finish()
-        }
+    /// The owned `struct disprm`.
+    pub(crate) fn as_ptr(&self) -> *const c_void {
+        self.native.as_ptr()
+    }
+}
+
+impl Clone for Distortion {
+    /// Deep copy, see [`Distortion::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if WCSLIB cannot allocate the copy.
+    fn clone(&self) -> Self {
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the distortion: {error}"))
+    }
+}
+
+impl Drop for Distortion {
+    fn drop(&mut self) {
+        // SAFETY: self is the only owner of the struct.
+        unsafe { native::wcsr_dis_free(self.native.as_ptr()) }
+    }
+}
+
+impl fmt::Debug for Distortion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Distortion").field(&self.params()).finish()
     }
 }
 
@@ -767,10 +919,6 @@ mod native {
         ) -> *const c_char;
         pub fn wcsr_wcs_use_tpd(wcs: *mut c_void, error: *mut ShimError) -> c_int;
         pub fn wcsr_wcs_lin(wcs: *const c_void) -> *const c_void;
-    }
-
-    #[cfg(wcslib_fixes)]
-    unsafe extern "C" {
         pub fn wcsr_dis_new(
             naxis: c_int,
             records: c_int,

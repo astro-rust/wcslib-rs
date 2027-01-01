@@ -185,6 +185,20 @@ int wcsr_wcs_find_tables(struct wcsprm *wcs, struct wcsr_error *error)
     return status;
 }
 
+// Discard all tables, as wcstab() does before it derives new ones.
+void wcsr_wcs_drop_tables(struct wcsprm *wcs)
+{
+    for (int itab = 0; itab < wcs->ntab; ++itab) {
+        tabfree(wcs->m_tab + itab);
+    }
+    free(wcs->m_tab);
+    free(wcs->m_wtb);
+    wcs->ntab = wcs->nwtb = 0;
+    wcs->tab = wcs->m_tab = NULL;
+    wcs->wtb = wcs->m_wtb = NULL;
+    wcs->flag = 0;
+}
+
 // Hand new arrays over to WCSLIB, which frees them.
 static int take_arrays(struct wcsprm *wcs, struct tabprm *tab, struct wcsr_error *error)
 {

@@ -1,6 +1,6 @@
 # Contributing to `wcslib_rust`
 
-This crate wraps WCSLIB for two-dimensional celestial FITS WCS.
+This crate wraps WCSLIB, the C library for FITS world coordinates.
 The [README](README.md) shows how to transform coordinates and explains
 pixel origins, axis order and per-coordinate errors.
 
@@ -19,11 +19,13 @@ cargo +stable test --locked
 
 In an existing clone, run `git submodule update --init wcslib-src/wcslib`.
 The default build compiles the bundled WCSLIB source. To test against an
-installed WCSLIB 8.10 or later, disable the `bundled` feature:
+installed WCSLIB built from the
+[`fixes` branch](https://github.com/astro-rust/wcslib-mirror/tree/fixes) of the
+mirror, disable the `bundled` feature:
 
 ```sh
 pkg-config --modversion wcslib
-cargo test --locked --no-default-features
+WCSLIB_SYSTEM_HAS_FIXES=1 cargo test --locked --no-default-features
 ```
 
 Run `cargo run --locked --example pixel_to_sky` to convert a few TAN image

@@ -1,9 +1,13 @@
 //! The linear transformation alone. Ported from WCSLIB's `C/test/tlin.c`.
 
-use wcslib_rust::linear::{Domain, Linear};
-use wcslib_rust::{Error, ErrorKind, LibraryError, PixelOrigin};
+mod common;
 
-const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+use wcslib_rust::distortion::Domain;
+use wcslib_rust::error::{ErrorKind, LibraryError};
+use wcslib_rust::linear::Linear;
+use wcslib_rust::{Error, PixelOrigin};
+
+const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// `tol` in `tlin.c`, in pixels.
 const CLOSURE: f64 = 1e-13;
 
@@ -30,8 +34,8 @@ fn five_axes_match_the_matrix_and_close() {
         19.0, 57.0, 2.0, 15.0, 42.0,
     ];
     let world = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
-    assert_eq!(world.status, [0, 0]);
-    for (pixel, world) in pixels.chunks(5).zip(world.coords.chunks(5)) {
+    assert_eq!(common::bits(world.status()), [0, 0]);
+    for (pixel, world) in pixels.chunks(5).zip(world.values().chunks(5)) {
         let offset: Vec<f64> = pixel
             .iter()
             .zip(linear.crpix())
@@ -47,8 +51,8 @@ fn five_axes_match_the_matrix_and_close() {
             assert!((world - linear.cdelt()[axis] * sum).abs() < 1e-12);
         }
     }
-    let closure = linear.intermediate_to_pixel(&world.coords, FITS).unwrap();
-    for (pixel, closed) in pixels.iter().zip(&closure.coords) {
+    let closure = linear.intermediate_to_pixel(world.values(), FITS).unwrap();
+    for (pixel, closed) in pixels.iter().zip(closure.values()) {
         assert!((pixel - closed).abs() <= CLOSURE, "{pixel} {closed}");
     }
 
@@ -61,8 +65,8 @@ fn five_axes_match_the_matrix_and_close() {
         .join()
         .unwrap()
         .unwrap();
-    for row in again.coords.chunks(10) {
-        for (actual, expected) in row.iter().zip(&world.coords) {
+    for row in again.values().chunks(10) {
+        for (actual, expected) in row.iter().zip(world.values()) {
             assert!((actual - expected).abs() < 1e-12);
         }
     }
@@ -74,9 +78,9 @@ fn non_finite_rows_are_flagged_alone() {
     let world = linear
         .pixel_to_intermediate(&[2.0, 2.0, f64::NAN, 2.0, 2.0, f64::INFINITY], FITS)
         .unwrap();
-    assert_eq!(world.status, [0, 1, 2]);
-    assert_eq!(world.coords[..2], [2.0, 3.0]);
-    assert!(world.coords[2..].iter().all(|value| value.is_nan()));
+    assert_eq!(common::bits(world.status()), [0, 1, 2]);
+    assert_eq!(world.values()[..2], [2.0, 3.0]);
+    assert!(world.values()[2..].iter().all(|value| value.is_nan()));
 
     let statistics = linear
         .distortion_statistics(&[Domain::new(1.0, 9.0); 2], FITS)
@@ -88,13 +92,11 @@ fn non_finite_rows_are_flagged_alone() {
 
 #[test]
 fn invalid_parameters_are_errors() {
-    let mut singular = vec![[1.0, 2.0, 0.0, 0.0]];
-    // Dependent rows need a fix in WCSLIB.
-    if cfg!(wcslib_fixes) {
-        singular.push([1.0, 2.0, 2.0, 4.0]);
-        singular.push([0.1, 0.2, 0.3, 0.6]);
-    }
-    for matrix in singular {
+    for matrix in [
+        [1.0, 2.0, 0.0, 0.0],
+        [1.0, 2.0, 2.0, 4.0],
+        [0.1, 0.2, 0.3, 0.6],
+    ] {
         let result = Linear::new(&[0.0, 0.0], &matrix, &[1.0, 1.0]);
         assert!(
             matches!(
@@ -109,12 +111,12 @@ fn invalid_parameters_are_errors() {
     }
     assert!(matches!(
         Linear::new(&[0.0, 0.0], &[1.0, 0.0], &[1.0, 1.0]),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
     let too_many = Linear::new(&[0.0; 40], &[0.0; 1600], &[1.0; 40]);
     assert!(matches!(too_many, Err(Error::Library(_))), "{too_many:?}");
     assert!(matches!(
         tlin().pixel_to_intermediate(&[1.0; 7], FITS),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
 }

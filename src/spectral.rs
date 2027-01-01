@@ -8,7 +8,8 @@
 //! - [`SpectralType`]: the meaning of a `CTYPE` such as `VOPT-F2W`,
 //! - [`Spectral`]: a spectral axis that transforms coordinates,
 //! - [`SpectralAxis::translate`]: rewrite the keywords of an axis for another variable,
-//! - [`translate_aips`]: translate `CTYPE` values of the older AIPS convention.
+//! - [`translate_aips`]: translate `CTYPE` values of the older AIPS convention,
+//! - [`Wcs::translate_spectral`]: express the spectral axis of a WCS in another variable.
 //!
 //! ```
 //! use wcslib_rust::spectral::{RestValue, Spectral, SpectralType, SpectralVariable, convert};
@@ -22,7 +23,7 @@
 //!     RestValue::None,
 //!     &[line],
 //! )?;
-//! assert!((wavelength.values[0] - 0.21106).abs() < 1e-5);
+//! assert!((wavelength.values()[0] - 0.21106).abs() < 1e-5);
 //!
 //! // Optical velocities of a spectrum with channels of equal frequency width
 //! let axis = Spectral::new(
@@ -31,7 +32,7 @@
 //!     RestValue::Frequency(line),
 //! )?;
 //! let velocity = axis.intermediate_to_world(&[0.0, 5.0e3])?;
-//! assert!((velocity.values[0] - 1.0e6).abs() < 1e-6);
+//! assert!((velocity.values()[0] - 1.0e6).abs() < 1e-6);
 //! # Ok(())
 //! # }
 //! ```
@@ -44,9 +45,8 @@
 //!
 //! # Invalid elements
 //!
-//! Functions on slices return one status per element. It is 0 for a valid
-//! element. Otherwise the status is 1 and the value is NaN. An element is
-//! invalid if
+//! Functions on slices return [`Coordinates`] with one element per row. The
+//! value of an invalid element is NaN. An element is invalid if
 //!
 //! - the input is not finite,
 //! - WCSLIB rejects it, such as a frequency of zero converted to a wavelength,
@@ -56,12 +56,10 @@
 //! There is no check for physical meaning, as in WCSLIB. Negative frequencies
 //! and wavelengths are converted like positive ones. So are values that imply
 //! them: radio velocities above c, and redshifts below −1. The results have
-//! status 0 but no physical meaning.
+//! a valid status but no physical meaning.
 //!
-//! With a WCSLIB 8.10 without later fixes, a call with an invalid element can
-//! return an error instead if the conversion has more than one step in WCSLIB.
 //! If a function that writes into slices returns an error, all values in them
-//! are NaN and every status is 1.
+//! are NaN and every status is invalid.
 //!
 //! # Wavelengths in air
 //!
@@ -90,8 +88,10 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 use std::str::FromStr;
 
+use crate::coordinates::{Coordinates, Status};
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, ShimError};
+use crate::wcs::Wcs;
 
 /// Speed of light in m/s, as in WCSLIB.
 const C: f64 = 299_792_458.0;
@@ -223,7 +223,7 @@ impl FromStr for SpectralVariable {
     type Err = Error;
 
     fn from_str(code: &str) -> Result<Self, Error> {
-        Self::from_code(code).ok_or(Error::InvalidArgument("unknown spectral variable code"))
+        Self::from_code(code).ok_or(Error::invalid("code", "is not a spectral variable"))
     }
 }
 
@@ -268,97 +268,80 @@ impl RestValue {
         if value.is_finite() && value > 0.0 {
             Ok(keywords)
         } else {
-            Err(Error::InvalidArgument(
-                "the rest value must be positive and finite",
-            ))
+            Err(Error::invalid("rest", "must be positive and finite"))
         }
-    }
-}
-
-/// Converted values with one status per element.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct AxisValues {
-    /// The values, NaN for invalid elements.
-    pub values: Vec<f64>,
-    /// 0 for a valid element, 1 for an invalid one.
-    pub status: Vec<u32>,
-}
-
-impl AxisValues {
-    pub(crate) fn zeros(len: usize) -> Self {
-        Self {
-            values: vec![0.0; len],
-            status: vec![0; len],
-        }
-    }
-
-    /// Whether every element is valid.
-    #[must_use]
-    pub fn all_valid(&self) -> bool {
-        self.status.iter().all(|&status| status == 0)
     }
 }
 
 /// Run `call` and mark all elements as invalid if it fails.
 pub(crate) fn invalidate_on_error(
     output: &mut [f64],
-    status: &mut [u32],
-    call: impl FnOnce(&mut [f64], &mut [u32]) -> Result<(), Error>,
+    status: &mut [Status],
+    call: impl FnOnce(&mut [f64], &mut [Status]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let result = call(output, status);
     if result.is_err() {
         output.fill(f64::NAN);
-        status.fill(1);
+        status.fill(Status::from_wcslib(1));
     }
     result
 }
 
 /// Run `call` on chunks of at most [`CHUNK`] elements, and once for an empty
 /// input. Elements without a finite input or result are marked as invalid.
-/// `call` never sees an input that is not finite.
+/// `call` never sees an input that is not finite. Its last argument is WCSLIB's
+/// status of each element.
 pub(crate) fn transform(
     input: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
     mut call: impl FnMut(&[f64], &mut [f64], &mut [u32]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if output.len() != input.len() || status.len() != input.len() {
-        return Err(Error::InvalidArgument(
-            "the output slices must have the length of the input",
+        return Err(Error::invalid(
+            "output",
+            "does not match the length of the input",
         ));
     }
     if input.is_empty() {
-        return call(input, output, status);
+        return call(input, output, &mut []);
     }
     let chunks = input
         .chunks(CHUNK)
         .zip(output.chunks_mut(CHUNK))
         .zip(status.chunks_mut(CHUNK));
     for ((input, output), status) in chunks {
+        let mut stat = [0; CHUNK];
+        let stat = &mut stat[..input.len()];
         if input.iter().all(|value| value.is_finite()) {
-            call(input, output, status)?;
-        } else {
+            call(input, output, stat)?;
+        } else if let Some(&finite) = input.iter().find(|value| value.is_finite()) {
             // Put a finite element of the chunk in place of the others.
-            if let Some(&finite) = input.iter().find(|value| value.is_finite()) {
-                let mut buffer = [finite; CHUNK];
-                for (target, &value) in buffer.iter_mut().zip(input) {
-                    if value.is_finite() {
-                        *target = value;
-                    }
+            let mut buffer = [finite; CHUNK];
+            for (target, &value) in buffer.iter_mut().zip(input) {
+                if value.is_finite() {
+                    *target = value;
                 }
-                call(&buffer[..input.len()], output, status)?;
             }
-            for (status, value) in status.iter_mut().zip(input) {
-                if !value.is_finite() {
-                    *status = 1;
-                }
+            call(&buffer[..input.len()], output, stat)?;
+        }
+        for (((input, output), status), &stat) in input.iter().zip(output).zip(status).zip(&*stat) {
+            *status = Status::of_input(&[*input]);
+            if status.is_valid() {
+                *status = Status::from_wcslib(u32::from(stat != 0));
+            }
+            if status.is_valid() {
+                *status = Status::of_output(&[*output]);
+            }
+            if !status.is_valid() {
+                *output = f64::NAN;
             }
         }
-        invalidate(output, status);
     }
     Ok(())
 }
 
+/// Mark results that are not finite, and remove values that are marked.
 fn invalidate(values: &mut [f64], status: &mut [u32]) {
     for (value, status) in values.iter_mut().zip(status) {
         if *status != 0 || !value.is_finite() {
@@ -429,7 +412,7 @@ fn direct(from: SpectralVariable, to: SpectralVariable) -> Option<usize> {
 ///     RestValue::Wavelength(656.46e-9),
 ///     &[700.0e-9],
 /// )?;
-/// assert!((redshift.values[0] - 0.06632).abs() < 1e-5);
+/// assert!((redshift.values()[0] - 0.06632).abs() < 1e-5);
 /// # Ok::<(), wcslib_rust::Error>(())
 /// ```
 ///
@@ -468,16 +451,10 @@ pub fn convert(
     to: SpectralVariable,
     rest: RestValue,
     values: &[f64],
-) -> Result<AxisValues, Error> {
-    let mut output = AxisValues::zeros(values.len());
-    convert_into(
-        from,
-        to,
-        rest,
-        values,
-        &mut output.values,
-        &mut output.status,
-    )?;
+) -> Result<Coordinates, Error> {
+    let mut output = Coordinates::new(values.len(), 1);
+    let (converted, status) = output.slices();
+    convert_into(from, to, rest, values, converted, status)?;
     Ok(output)
 }
 
@@ -486,14 +463,14 @@ pub fn convert(
 /// # Errors
 ///
 /// As [`convert`], and [`Error::InvalidArgument`] if the slices differ in
-/// length. After an error the output holds NaN and every status is 1.
+/// length. After an error the output holds NaN and every status is invalid.
 pub fn convert_into(
     from: SpectralVariable,
     to: SpectralVariable,
     rest: RestValue,
     values: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
 ) -> Result<(), Error> {
     invalidate_on_error(output, status, |output, status| {
         convert_chain(from, to, rest, values, output, status)
@@ -506,14 +483,12 @@ fn convert_chain(
     rest: RestValue,
     values: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
 ) -> Result<(), Error> {
     ffi::init()?;
     let (restfrq, restwav) = match rest.keywords()? {
         (0.0, 0.0) if from.is_velocity() != to.is_velocity() => {
-            return Err(Error::InvalidArgument(
-                "the conversion needs a rest frequency or wavelength",
-            ));
+            return Err(Error::invalid("rest", "is needed for this conversion"));
         }
         // The rest value cancels out between two velocities or two wave
         // variables. Use 1 m, as `spctrne` does.
@@ -590,14 +565,9 @@ impl Step {
         if status == 0 {
             return Ok(());
         }
-        let (a, b, functions) = PAIRS[self.converter / 2];
+        let (_, _, functions) = PAIRS[self.converter / 2];
         let error = spx_error(functions[self.converter % 2], status, ShimError::new());
-        // WCSLIB converts these pairs through the wavelength in vacuum.
-        let two_steps = matches!(
-            (a, b),
-            (Frequency, AirWavelength) | (AirWavelength, Velocity)
-        );
-        if error.kind == ErrorKind::InvalidWorld && (cfg!(wcslib_fixes) || !two_steps) {
+        if error.kind == ErrorKind::InvalidWorld {
             return Ok(());
         }
         Err(error.into())
@@ -655,9 +625,9 @@ impl SpectralVariables {
         ffi::init()?;
         let (restfrq, restwav) = rest.keywords()?;
         if !value.is_finite() {
-            return Err(Error::InvalidArgument("the spectral value is not finite"));
+            return Err(Error::invalid("value", "must be finite"));
         }
-        let code = ffi::field_from_str::<5>(variable.code())?;
+        let code = ffi::field_from_str::<5>("variable", variable.code())?;
         let mut output = Self {
             rest: [0.0; 2],
             has_waves: false,
@@ -686,8 +656,9 @@ impl SpectralVariables {
             return Err(spx_error("specx", status, error).into());
         }
         if output.values.iter().any(|value| !value.is_finite()) {
-            return Err(Error::InvalidArgument(
-                "the spectral value has no finite counterpart in other variables",
+            return Err(Error::invalid(
+                "value",
+                "has no finite counterpart in other variables",
             ));
         }
         output.has_waves = available[0] != 0;
@@ -880,6 +851,7 @@ impl SpectralType {
     ///
     /// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] if they
     /// do not fit together, such as redshift with `W2F`.
+    #[doc(alias = "spctype")]
     pub fn new(variable: SpectralVariable, algorithm: SpectralAlgorithm) -> Result<Self, Error> {
         ctype_text(variable, algorithm).parse()
     }
@@ -984,7 +956,7 @@ impl SpectralType {
         ffi::init()?;
         let (restfrq, restwav) = rest.keywords()?;
         if !input.is_finite() {
-            return Err(Error::InvalidArgument("the reference value is not finite"));
+            return Err(Error::invalid("crval", "must be finite"));
         }
         let ctype = self.field()?;
         let mut output = ReferenceValue {
@@ -1014,15 +986,16 @@ impl SpectralType {
     }
 
     fn field(&self) -> Result<[c_char; 9], Error> {
-        ffi::field_from_str(&self.to_string())
+        ffi::field_from_str("spectral_type", &self.to_string())
     }
 }
 
 const NO_COUNTERPART: Error =
-    Error::InvalidArgument("the reference value has no finite counterpart on the other axis");
+    Error::invalid("crval", "has no finite counterpart on the other axis");
 
 /// Result of [`SpectralType::reference_to_linear`] and its inverse.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ReferenceValue {
     /// The value at the reference point in SI units.
     pub value: f64,
@@ -1063,7 +1036,7 @@ impl FromStr for SpectralType {
     fn from_str(text: &str) -> Result<Self, Error> {
         ffi::init()?;
         let text = text.trim_end_matches(' ');
-        let unknown = Error::InvalidArgument("unknown spectral algorithm code");
+        let unknown = Error::invalid("code", "has an unknown spectral algorithm");
         let algorithm = match text.get(4..) {
             None | Some("") => Some(SpectralAlgorithm::Linear),
             // WCSLIB checks that the letter fits the variable.
@@ -1074,7 +1047,7 @@ impl FromStr for SpectralType {
                 .filter(|&algorithm| algorithm != SpectralAlgorithm::Linear),
         }
         .ok_or(unknown)?;
-        let ctype = ffi::field_from_str::<9>(text)?;
+        let ctype = ffi::field_from_str::<9>("code", text)?;
         let mut code = [0; 5];
         let mut name = [0; 22];
         let mut unit = [0; 8];
@@ -1099,7 +1072,7 @@ impl FromStr for SpectralType {
         }
         Ok(Self {
             variable: SpectralVariable::from_code(&ffi::string_from_field(&code)).ok_or(
-                Error::InvalidArgument("the spectral variable is not supported"),
+                Error::invalid("code", "has a spectral variable that is not supported"),
             )?,
             algorithm,
             linear_in: SpectralVariable::from_basic_letter(linear),
@@ -1108,6 +1081,41 @@ impl FromStr for SpectralType {
             name: ffi::string_from_field(&name),
             unit: ffi::string_from_field(&unit),
         })
+    }
+}
+
+/// The type to translate a spectral axis to.
+///
+/// Convert a [`SpectralVariable`] to leave the algorithm to WCSLIB, which
+/// chooses the one that keeps the pixels where they are. Convert a
+/// [`SpectralType`] to ask for a certain algorithm. It is an error if that does
+/// not fit the axis.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SpectralTarget(String);
+
+impl SpectralTarget {
+    /// The type for WCSLIB, which fills in an open algorithm.
+    fn field(&self) -> Result<[c_char; 9], Error> {
+        ffi::field_from_str("target", &self.0)
+    }
+}
+
+impl From<SpectralVariable> for SpectralTarget {
+    fn from(variable: SpectralVariable) -> Self {
+        Self(format!("{}-???", variable.code()))
+    }
+}
+
+impl From<SpectralType> for SpectralTarget {
+    fn from(spectral_type: SpectralType) -> Self {
+        Self::from(&spectral_type)
+    }
+}
+
+impl From<&SpectralType> for SpectralTarget {
+    fn from(spectral_type: &SpectralType) -> Self {
+        // Blanks stand for a linear axis.
+        Self(format!("{spectral_type:<8}"))
     }
 }
 
@@ -1125,8 +1133,8 @@ pub struct SpectralAxis {
 impl SpectralAxis {
     /// Describe the same axis in another variable. Wraps `spctrne`.
     ///
-    /// The result has the same pixels. The algorithm of the new type follows
-    /// from the old type and the new variable. A rest value is needed between
+    /// The result has the same pixels. For a [`SpectralVariable`], the algorithm
+    /// of the new type follows from the old type. A rest value is needed between
     /// a wave variable and a velocity variable.
     ///
     /// ```
@@ -1153,17 +1161,21 @@ impl SpectralAxis {
     /// finite counterpart, and for a `CDELT` of zero.
     #[doc(alias = "spctrne")]
     #[doc(alias = "spctrn")]
-    pub fn translate(&self, variable: SpectralVariable, rest: RestValue) -> Result<Self, Error> {
+    pub fn translate(
+        &self,
+        target: impl Into<SpectralTarget>,
+        rest: RestValue,
+    ) -> Result<Self, Error> {
+        let mut target = target.into().field()?;
         ffi::init()?;
         let (restfrq, restwav) = rest.keywords()?;
         if !self.crval.is_finite() || !self.cdelt.is_finite() {
-            return Err(Error::InvalidArgument("CRVAL or CDELT is not finite"));
+            return Err(Error::invalid("crval, cdelt", "must be finite"));
         }
         if self.cdelt == 0.0 {
-            return Err(Error::InvalidArgument("CDELT is zero"));
+            return Err(Error::invalid("cdelt", "must not be zero"));
         }
         let source = self.spectral_type.field()?;
-        let mut target = ffi::field_from_str::<9>(&format!("{variable}-???"))?;
         let (mut crval, mut cdelt) = (0.0, 0.0);
         let mut error = ShimError::new();
         // SAFETY: both types are NUL-terminated arrays of nine characters,
@@ -1197,6 +1209,7 @@ impl SpectralAxis {
 
 /// Result of [`translate_aips`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AipsTranslation {
     /// The standard type.
     pub spectral_type: SpectralType,
@@ -1242,7 +1255,7 @@ pub struct AipsTranslation {
 #[doc(alias = "spcaips")]
 pub fn translate_aips(ctype: &str, velref: i32) -> Result<Option<AipsTranslation>, Error> {
     ffi::init()?;
-    let ctype = ffi::field_from_str::<9>(ctype)?;
+    let ctype = ffi::field_from_str::<9>("ctype", ctype)?;
     let mut output = [0; 9];
     let mut specsys = [0; 9];
     // SAFETY: ctype is NUL-terminated, both outputs hold nine characters.
@@ -1325,9 +1338,9 @@ impl Default for GrismParameters {
 /// let axis = Spectral::with_grism("AWAV-GRA".parse()?, 7245.2e-10, RestValue::None, grism)?;
 /// let x = 2.956e-10 * (1.0 - 719.8); // pixel 1
 /// let wavelength = axis.intermediate_to_world(&[x])?;
-/// assert_eq!(wavelength.status, [0]);
+/// assert!(wavelength.all_valid());
 /// // A linear axis would give 512.0 nm.
-/// assert!((wavelength.values[0] - 529.834e-9).abs() < 1e-12);
+/// assert!((wavelength.values()[0] - 529.834e-9).abs() < 1e-12);
 /// # Ok::<(), wcslib_rust::Error>(())
 /// ```
 #[doc(alias = "spcprm")]
@@ -1357,7 +1370,10 @@ impl Spectral {
     #[doc(alias = "spcini")]
     pub fn new(spectral_type: SpectralType, crval: f64, rest: RestValue) -> Result<Self, Error> {
         if spectral_type.algorithm.is_grism() {
-            return Err(Error::InvalidArgument("a grism axis needs its parameters"));
+            return Err(Error::invalid(
+                "spectral_type",
+                "is a grism type, which needs its parameters",
+            ));
         }
         Self::build(spectral_type, crval, rest, None)
     }
@@ -1368,6 +1384,8 @@ impl Spectral {
     ///
     /// As [`Spectral::new`], and [`Error::InvalidArgument`] unless the type
     /// is a grism type.
+    #[doc(alias = "spcset")]
+    #[doc(alias = "spcini")]
     pub fn with_grism(
         spectral_type: SpectralType,
         crval: f64,
@@ -1375,7 +1393,7 @@ impl Spectral {
         grism: GrismParameters,
     ) -> Result<Self, Error> {
         if !spectral_type.algorithm.is_grism() {
-            return Err(Error::InvalidArgument("the axis type is not a grism type"));
+            return Err(Error::invalid("spectral_type", "is not a grism type"));
         }
         Self::build(spectral_type, crval, rest, Some(grism))
     }
@@ -1400,12 +1418,10 @@ impl Spectral {
             ]
         });
         if !crval.is_finite() || pv.iter().flatten().any(|value| !value.is_finite()) {
-            return Err(Error::InvalidArgument(
-                "the reference value or a grism parameter is not finite",
-            ));
+            return Err(Error::invalid("crval, grism", "must be finite"));
         }
-        let variable = ffi::field_from_str::<5>(spectral_type.variable.code())?;
-        let algorithm = ffi::field_from_str::<4>(spectral_type.algorithm.code())?;
+        let variable = ffi::field_from_str::<5>("spectral_type", spectral_type.variable.code())?;
+        let algorithm = ffi::field_from_str::<4>("spectral_type", spectral_type.algorithm.code())?;
         let mut native = ptr::null_mut();
         let mut error = ShimError::new();
         // SAFETY: both codes are NUL-terminated arrays of the declared sizes,
@@ -1437,8 +1453,9 @@ impl Spectral {
         unsafe { native::wcsr_spc_derived(axis.native.as_ptr(), derived.as_mut_ptr()) };
         // The third value is the scale of the intermediate world coordinate.
         if derived.iter().any(|value| !value.is_finite()) || derived[2] == 0.0 {
-            return Err(Error::InvalidArgument(
-                "the parameters of the spectral axis give no finite transformation",
+            return Err(Error::invalid(
+                "crval, grism",
+                "give no finite transformation",
             ));
         }
         Ok(axis)
@@ -1477,9 +1494,10 @@ impl Spectral {
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
     /// elements are reported in the status.
     #[doc(alias = "spcx2s")]
-    pub fn intermediate_to_world(&self, x: &[f64]) -> Result<AxisValues, Error> {
-        let mut output = AxisValues::zeros(x.len());
-        self.intermediate_to_world_into(x, &mut output.values, &mut output.status)?;
+    pub fn intermediate_to_world(&self, intermediate: &[f64]) -> Result<Coordinates, Error> {
+        let mut output = Coordinates::new(intermediate.len(), 1);
+        let (values, status) = output.slices();
+        self.intermediate_to_world_into(intermediate, values, status)?;
         Ok(output)
     }
 
@@ -1490,14 +1508,14 @@ impl Spectral {
     ///
     /// As [`Spectral::intermediate_to_world`], and
     /// [`Error::InvalidArgument`] if the slices differ in length. After an
-    /// error the output holds NaN and every status is 1.
+    /// error the output holds NaN and every status is invalid.
     pub fn intermediate_to_world_into(
         &self,
-        x: &[f64],
+        intermediate: &[f64],
         world: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
-        self.run("spcx2s", native::wcsr_spcx2s, x, world, status)
+        self.run("spcx2s", native::wcsr_spcx2s, intermediate, world, status)
     }
 
     /// Convert spectral coordinates to intermediate world coordinates.
@@ -1508,9 +1526,10 @@ impl Spectral {
     ///
     /// As [`Spectral::intermediate_to_world`].
     #[doc(alias = "spcs2x")]
-    pub fn world_to_intermediate(&self, world: &[f64]) -> Result<AxisValues, Error> {
-        let mut output = AxisValues::zeros(world.len());
-        self.world_to_intermediate_into(world, &mut output.values, &mut output.status)?;
+    pub fn world_to_intermediate(&self, world: &[f64]) -> Result<Coordinates, Error> {
+        let mut output = Coordinates::new(world.len(), 1);
+        let (values, status) = output.slices();
+        self.world_to_intermediate_into(world, values, status)?;
         Ok(output)
     }
 
@@ -1523,10 +1542,10 @@ impl Spectral {
     pub fn world_to_intermediate_into(
         &self,
         world: &[f64],
-        x: &mut [f64],
-        status: &mut [u32],
+        intermediate: &mut [f64],
+        status: &mut [Status],
     ) -> Result<(), Error> {
-        self.run("spcs2x", native::wcsr_spcs2x, world, x, status)
+        self.run("spcs2x", native::wcsr_spcs2x, world, intermediate, status)
     }
 
     fn run(
@@ -1535,7 +1554,7 @@ impl Spectral {
         call: native::Transform,
         input: &[f64],
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         let axis = self.native.as_ptr();
         let call = |input: &[f64], output: &mut [f64], stat: &mut [u32]| {
@@ -1559,7 +1578,7 @@ impl Spectral {
             let error = spc_error(function, status, error);
             match error.kind {
                 // The status of each element tells which ones are invalid.
-                ErrorKind::InvalidPixel | ErrorKind::InvalidWorld if cfg!(wcslib_fixes) => Ok(()),
+                ErrorKind::InvalidPixel | ErrorKind::InvalidWorld => Ok(()),
                 _ => Err(error.into()),
             }
         };
@@ -1603,6 +1622,78 @@ impl fmt::Debug for Spectral {
     }
 }
 
+impl Wcs {
+    /// Variable and algorithm of the spectral axis.
+    ///
+    /// With the reference value and [`RestValue`]
+    /// it gives the transformation of this axis alone, see
+    /// [`Spectral`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] if WCSLIB does not recognize the type.
+    #[doc(alias = "spc")]
+    pub fn spectral_type(&self) -> Result<Option<SpectralType>, Error> {
+        self.spectral_axis()
+            .map(|axis| self.ctype()[axis].parse())
+            .transpose()
+    }
+
+    /// Express the spectral axis in another variable. Wraps `wcssptr`.
+    ///
+    /// Give a [`SpectralVariable`], or a [`SpectralType`] such as `VOPT-F2W`.
+    ///
+    /// Pixels keep their physical meaning: an axis that is linear in
+    /// frequency stays so, and WCSLIB chooses the algorithm code of the new
+    /// [`ctype`](crate::WcsParams::ctype) to match, such as `VOPT-F2W`. The unit
+    /// becomes the SI unit of the new variable. `SPECSYS`, `RESTFRQ` and
+    /// `RESTWAV` stay the same.
+    ///
+    /// WCSLIB does not convert `CNAMEi`, `CRDERi`, `CSYERi` and `CZPHSi` of
+    /// the axis. They still describe the old variable.
+    ///
+    /// ```
+    /// use wcslib_rust::spectral::SpectralVariable;
+    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let mut params = WcsParams::new(1)?;
+    /// params.set_ctype(&["FREQ"])?;
+    /// params.set_crval(&[1.42e9])?;
+    /// let mut wcs = params.into_wcs()?;
+    /// wcs.translate_spectral(SpectralVariable::VacuumWavelength)?;
+    /// assert_eq!(wcs.ctype(), ["WAVE-F2W"]);
+    /// let wave = wcs.pixel_to_world(&[0.0], PixelOrigin::OneBased)?;
+    /// assert!((wave.values()[0] - 299_792_458.0 / 1.42e9).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] without a spectral axis, for a logarithmic
+    /// or tabular one, or if the translation needs a rest frequency or
+    /// wavelength that is not given. Returns [`Error::InvalidArgument`] if the
+    /// reference value has no counterpart in the new variable, such as a velocity
+    /// beyond that of light. The WCS is unchanged after an error.
+    #[doc(alias = "wcssptr")]
+    pub fn translate_spectral(&mut self, target: impl Into<SpectralTarget>) -> Result<(), Error> {
+        // WCSLIB fills in the code that fits the axis.
+        let mut ctype = target.into().field()?;
+        let changed = self.changed("wcssptr", |wcs, error| {
+            // SAFETY: wcs is set up and exclusive. ctype has nine characters
+            // with its terminator.
+            unsafe { native::wcsr_ops_translate_spectral(wcs, ctype.as_mut_ptr(), error) }
+        })?;
+        let values = [changed.crval(), changed.cdelt()];
+        if !values.into_iter().flatten().all(|value| value.is_finite()) {
+            return Err(NO_COUNTERPART);
+        }
+        *self = changed;
+        Ok(())
+    }
+}
+
 fn spx_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
     // SAFETY: the shim accepts any status and returns a static text.
     let (kind, text) = unsafe {
@@ -1626,7 +1717,7 @@ fn spc_error(function: &'static str, status: c_int, error: ShimError) -> Library
 }
 
 mod native {
-    use std::ffi::{c_char, c_double, c_int};
+    use std::ffi::{c_char, c_double, c_int, c_void};
 
     use crate::ffi::ShimError;
 
@@ -1661,6 +1752,11 @@ mod native {
     ) -> c_int;
 
     unsafe extern "C" {
+        pub fn wcsr_ops_translate_spectral(
+            wcs: *mut c_void,
+            ctype: *mut c_char,
+            error: *mut ShimError,
+        ) -> c_int;
         pub fn wcsr_spx_text(status: c_int) -> *const c_char;
         pub fn wcsr_spc_text(status: c_int) -> *const c_char;
         pub fn wcsr_spx_kind(status: c_int) -> c_int;

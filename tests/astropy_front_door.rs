@@ -46,11 +46,11 @@ fn distorted_images_agree_with_astropy() {
             pixels.push([values[0], values[1]]);
             sky.push([values[2], values[3]]);
         }
-        let origin = PixelOrigin::FitsOneBased;
+        let origin = PixelOrigin::OneBased;
         for (row, [lon, lat]) in wcs
             .pixel_to_world(&pixels, origin)
             .unwrap()
-            .iter()
+            .rows()
             .zip(&sky)
         {
             let [a, b] = row.unwrap();
@@ -60,7 +60,7 @@ fn distorted_images_agree_with_astropy() {
         for (row, [x, y]) in wcs
             .world_to_pixel(&sky, origin)
             .unwrap()
-            .iter()
+            .rows()
             .zip(&pixels)
         {
             let [a, b] = row.unwrap();

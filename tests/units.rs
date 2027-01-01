@@ -4,8 +4,9 @@ mod common;
 
 use std::f64::consts::{LN_10, PI};
 
+use wcslib_rust::Error;
+use wcslib_rust::error::ErrorKind;
 use wcslib_rust::units::{self, AmbiguousUnits, Dimension, UnitFunction};
-use wcslib_rust::{Error, ErrorKind};
 
 /// Relative tolerance for analytic values.
 const TOLERANCE: f64 = 1e-14;
@@ -173,11 +174,11 @@ fn parsed_units() {
 
 #[test]
 fn translation_of_ambiguous_letters() {
-    let [seconds, hours, days] = [0, 1, 2].map(|letter| AmbiguousUnits {
-        seconds: letter == 0,
-        hours: letter == 1,
-        days: letter == 2,
-    });
+    let (seconds, hours, days) = (
+        AmbiguousUnits::SECONDS,
+        AmbiguousUnits::HOURS,
+        AmbiguousUnits::DAYS,
+    );
     for (text, options, unit, changed, ambiguous) in [
         ("S", AmbiguousUnits::KEEP, "S", false, true),
         (" M / S", AmbiguousUnits::KEEP, "m/S", true, true),
@@ -243,17 +244,16 @@ fn invalid_units() {
     }
     // An exponent beyond the range of a C int.
     let large = units::parse("m^4294967297");
-    #[cfg(not(wcslib_fixes))]
-    assert!(matches!(large, Err(Error::InvalidArgument(_))));
-    #[cfg(wcslib_fixes)]
     assert_eq!(large.unwrap().exponent(Dimension::Length), 4294967297.0);
     for unit in ["µm", "m\n", &"m ".repeat(36)] {
-        assert!(matches!(units::parse(unit), Err(Error::InvalidArgument(_))));
+        assert!(matches!(
+            units::parse(unit),
+            Err(Error::InvalidArgument { .. })
+        ));
     }
 }
 
 /// A blank that means multiplication survives the translation.
-#[cfg(wcslib_fixes)]
 #[test]
 fn translated_products_parse() {
     for (text, product) in [
@@ -269,7 +269,6 @@ fn translated_products_parse() {
 }
 
 /// Definitions of the derived units in the FITS standard 4.0, tables 3 and 4.
-#[cfg(wcslib_fixes)]
 #[test]
 fn electromagnetic_units() {
     for (unit, definition, scale) in [

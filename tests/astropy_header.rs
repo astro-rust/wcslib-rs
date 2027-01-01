@@ -6,9 +6,7 @@
 
 use std::{env, process::Command};
 
-use wcslib_rust::Error;
-use wcslib_rust::header_parse::{Location, ParseOptions, WcsHeader};
-use wcslib_rust::header_write::{WriteFlags, WriteOptions};
+use wcslib_rust::header::{Location, ParseOptions, WcsHeader, WriteFlags, WriteOptions};
 
 /// One representation found by Astropy: key, axis count, column number of an
 /// image array, column numbers of a pixel list, and the written header.
@@ -80,7 +78,7 @@ fn matches_astropy_headers() {
     let output = String::from_utf8(output.stdout).unwrap();
 
     let write = WriteOptions::new().flags(WriteFlags::SAFE);
-    let (mut headers, mut refused, mut found, mut written) = (0, 0, 0, 0);
+    let (mut headers, mut found, mut written) = (0, 0, 0);
     for block in output.split("header ").skip(1) {
         let (first, rest) = block.split_once('\n').unwrap();
         let fields: Vec<&str> = first.split(' ').collect();
@@ -93,15 +91,8 @@ fn matches_astropy_headers() {
             _ => WcsHeader::parse_bytes(&raw, &options),
         };
         headers += 1;
-        let header = match parse(ParseOptions::default()) {
-            // Without the fixes, tables and distortions are not supported.
-            Err(Error::UnsupportedHeader(reason)) if cfg!(not(wcslib_fixes)) => {
-                println!("{name}: {reason}");
-                refused += 1;
-                continue;
-            }
-            header => header.unwrap_or_else(|error| panic!("{name}: {error}")),
-        };
+        let header =
+            parse(ParseOptions::default()).unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(header.rejected().len().to_string(), rejected, "{name}");
 
         let (standard, relaxed) = rest.split_once("found 1\n").unwrap();
@@ -109,10 +100,7 @@ fn matches_astropy_headers() {
             (ParseOptions::standard(), standard),
             (ParseOptions::relaxed(), relaxed),
         ] {
-            let header = match parse(options) {
-                Err(Error::UnsupportedHeader(_)) if cfg!(not(wcslib_fixes)) => continue,
-                header => header.unwrap(),
-            };
+            let header = parse(options).unwrap();
             let expected: Vec<_> = lines.lines().filter_map(expected).collect();
             assert_eq!(header.representations().len(), expected.len(), "{name}");
             for ((representation, params), expected) in header.iter().zip(expected) {
@@ -121,14 +109,14 @@ fn matches_astropy_headers() {
                 assert_eq!(representation.location, expected.location, "{name}");
                 assert_eq!(params.naxis(), expected.naxis, "{name}");
                 found += 1;
-                let wcs = match params.set() {
+                let wcs = match params.into_wcs() {
                     Ok(wcs) => wcs,
                     Err(error) => {
                         assert_eq!(expected.header, "-", "{name}: {error}");
                         continue;
                     }
                 };
-                let text = wcs.to_header_string(&write).unwrap();
+                let text = wcs.to_header_string_with(&write).unwrap();
                 let reference = from_hex(expected.header);
                 let (actual, reference) = (comparable(text.as_bytes()), comparable(&reference));
                 let first = actual.iter().zip(&reference).find(|(a, b)| a != b);
@@ -138,8 +126,6 @@ fn matches_astropy_headers() {
             }
         }
     }
-    println!(
-        "{headers} headers, {refused} refused, {found} representations, {written} written headers"
-    );
+    println!("{headers} headers, {found} representations, {written} written headers");
     assert!(headers > 40 && written > 90);
 }

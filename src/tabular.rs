@@ -20,9 +20,9 @@
 //! // Four wavelengths in m at the positions 1 to 4.
 //! let table = Tabular::new(&[TableAxis::new(4)], &[0.21, 2e-6, 5e-7, 1e-9])?;
 //! let world = table.intermediate_to_world(&[1.0, 2.5])?;
-//! assert_eq!(world.status, [0, 0]);
-//! assert_eq!(world.coords[0], 0.21);
-//! assert!((world.coords[1] - 1.25e-6).abs() < 1e-18);
+//! assert!(world.all_valid());
+//! assert_eq!(world.values()[0], 0.21);
+//! assert!((world.values()[1] - 1.25e-6).abs() < 1e-18);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -30,60 +30,57 @@
 //!
 //! A FITS header with `CTYPEi = 'xxxx-TAB'` names binary tables that hold the
 //! arrays. [`WcsParams::table_requests`] lists them, any FITS reader loads
-//! them, and [`WcsParams::set_with_tables`] connects the two:
+//! them, and [`WcsParams::into_wcs_with_tables`] connects the two:
 //!
 //! ```
 //! use wcslib_rust::tabular::TableData;
-//! use wcslib_rust::{Error, PixelOrigin, WcsParams};
+//! use wcslib_rust::{Error, PixelOrigin, WcsParams, header};
 //!
 //! # fn main() -> Result<(), Error> {
-//! let cards = [
+//! let cards = header::cards([
 //!     "CTYPE1  = 'WAVE-TAB'",
 //!     "CRPIX1  = 1.0",
 //!     "CRVAL1  = 1.0",
 //!     "PS1_0   = 'WCS-TABLE'",
 //!     "PS1_1   = 'WAVELENGTH'",
-//! ]
-//! .map(|text| {
-//!     let mut card = [b' '; 80];
-//!     card[..text.len()].copy_from_slice(text.as_bytes());
-//!     card
-//! });
-//! # if matches!(WcsParams::from_fits_cards(&cards), Err(Error::UnsupportedHeader(_))) {
-//! #     return Ok(());
-//! # }
-//! let params = WcsParams::from_fits_cards(&cards)?;
-//! let wcs = params.set_with_tables(|request| {
+//! ])?;
+//! let params = WcsParams::from_header_cards(&cards)?;
+//! let wcs = params.into_wcs_with_tables(|request| {
 //!     assert_eq!((request.extname.as_str(), request.extver), ("WCS-TABLE", 1));
 //!     assert_eq!(request.column, "WAVELENGTH");
 //!     // Read this column with a FITS library.
-//!     Ok::<_, Error>(TableData {
-//!         values: vec![4.0e-7, 5.0e-7, 7.0e-7],
-//!         shape: vec![1, 3],
-//!     })
+//!     Ok::<_, Error>(TableData::new([4.0e-7, 5.0e-7, 7.0e-7], [1, 3]))
 //! })?;
-//! let world = wcs.pixel_to_world(&[2.5], PixelOrigin::FitsOneBased)?;
-//! assert!((world.coords[0] - 6.0e-7).abs() < 1e-18);
+//! let world = wcs.pixel_to_world(&[2.5], PixelOrigin::OneBased)?;
+//! assert!((world.values()[0] - 6.0e-7).abs() < 1e-18);
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! With a system WCSLIB, tabular coordinates in headers are refused until a
-//! WCSLIB release checks their parameters while parsing.
+//! # Not included
+//!
+//! `tabsize` and `tabenq` report internal state of the C struct. `tabperr` prints
+//! what [`Error`] shows. `fits_read_wcstab` needs CFITSIO.
+//! [`WcsParams::into_wcs_with_tables`] takes the arrays from any FITS reader.
 
 use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-use crate::error::{Error, ErrorKind, LibraryError};
+use crate::coordinates::{Coordinates, Status};
+use crate::error::{Error, ErrorKind, Unsupported};
 use crate::ffi::{self, ShimError};
 use crate::params::WcsParams;
-use crate::wcs::{Coordinates, Wcs};
+use crate::wcs::Wcs;
 
 /// Largest number of axes of one table.
 ///
 /// The cost of a transform grows by up to a factor of 4 per axis.
 pub const MAX_TABLE_AXES: usize = 8;
+
+/// Largest number of lookup tables of a WCS. WCSLIB has one digit for the
+/// number of the table in its code of an axis type.
+const MAX_TABLES: usize = 10;
 
 /// Bound of the magnitude of table values. Differences stay finite.
 const MAX_VALUE: f64 = 1e300;
@@ -181,7 +178,7 @@ impl Tabular {
     /// ];
     /// let table = Tabular::new(&axes, &coords)?;
     /// let world = table.intermediate_to_world(&[1.5, 77.0, 25.0])?;
-    /// assert_eq!(world.coords, [0.5, 77.0, 7.0]);
+    /// assert_eq!(world.values(), [0.5, 77.0, 7.0]);
     /// # Ok::<(), wcslib_rust::Error>(())
     /// ```
     ///
@@ -197,7 +194,7 @@ impl Tabular {
     pub fn new(axes: &[TableAxis], coords: &[f64]) -> Result<Self, Error> {
         ffi::init()?;
         if axes.is_empty() || axes.len() > MAX_TABLE_AXES {
-            return Err(Error::InvalidArgument("a table has 1 to 8 axes"));
+            return Err(Error::invalid("axes", "needs 1 to 8 table axes"));
         }
         let lengths: Vec<usize> = axes.iter().map(|axis| axis.length).collect();
         check_coordinates(axes.len(), &lengths, coords)?;
@@ -206,15 +203,19 @@ impl Tabular {
             let element = c_int::try_from(axis.element.unwrap_or(position))
                 .ok()
                 .filter(|&element| element < MAX_WIDTH)
-                .ok_or(Error::InvalidArgument("row element above 31"))?;
+                .ok_or(Error::invalid("axes", "has a row element above 31"))?;
             if map.contains(&element) {
-                return Err(Error::InvalidArgument(
-                    "two table axes for the same row element",
+                return Err(Error::invalid(
+                    "axes",
+                    "has two table axes for the same row element",
                 ));
             }
             map.push(element);
             if !is_table_value(axis.reference) {
-                return Err(Error::InvalidArgument("table reference is not finite"));
+                return Err(Error::invalid(
+                    "axes",
+                    "has a reference value that is not finite",
+                ));
             }
             if let Some(index) = &axis.index {
                 check_index(index)?;
@@ -331,7 +332,7 @@ impl Tabular {
 
     /// The coordinate array in the order of [`Tabular::new`].
     #[must_use]
-    pub fn coords(&self) -> &[f64] {
+    pub fn coordinates(&self) -> &[f64] {
         // SAFETY: self owns a struct that is set up. The array has the
         // number of values that new() checked, unchanged while borrowed.
         unsafe {
@@ -370,9 +371,7 @@ impl Tabular {
     ///
     /// # Errors
     ///
-    /// As for [`Self::intermediate_to_world`]. With a system WCSLIB the
-    /// inverse of a one-axis table with an index vector is refused until a
-    /// WCSLIB release defines it for the whole table.
+    /// As for [`Self::intermediate_to_world`].
     #[doc(alias = "tabs2x")]
     pub fn world_to_intermediate(&self, world: &[f64]) -> Result<Coordinates, Error> {
         self.allocate(world, true)
@@ -391,7 +390,7 @@ impl Tabular {
         &self,
         intermediate: &[f64],
         world: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(intermediate, world, status, false)
     }
@@ -406,17 +405,15 @@ impl Tabular {
         &self,
         world: &[f64],
         intermediate: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(world, intermediate, status, true)
     }
 
     fn allocate(&self, input: &[f64], inverse: bool) -> Result<Coordinates, Error> {
-        let mut output = Coordinates {
-            coords: vec![0.0; input.len()],
-            status: vec![0; input.len() / self.width],
-        };
-        self.transform(input, &mut output.coords, &mut output.status, inverse)?;
+        let mut output = Coordinates::new(input.len(), self.width);
+        let (values, status) = output.slices();
+        self.transform(input, values, status, inverse)?;
         Ok(output)
     }
 
@@ -424,24 +421,17 @@ impl Tabular {
         &self,
         input: &[f64],
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
         inverse: bool,
     ) -> Result<(), Error> {
         let width = self.width;
         if !input.len().is_multiple_of(width) {
-            return Err(Error::InvalidArgument(
-                "the input is not a whole number of coordinate rows",
-            ));
+            return Err(Error::invalid("input", "is not a whole number of rows"));
         }
         if output.len() != input.len() || status.len() != input.len() / width {
-            return Err(Error::InvalidArgument(
-                "an output slice does not match the length of the input",
-            ));
-        }
-        #[cfg(not(wcslib_fixes))]
-        if inverse && self.has_single_index() {
-            return Err(Error::InvalidArgument(
-                "this WCSLIB version cannot invert a one-axis table with an index vector",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         // SAFETY: self owns a struct that is set up.
@@ -464,11 +454,10 @@ impl Tabular {
             let finite = &mut finite[..input.len()];
             finite.copy_from_slice(input);
             for (row, status) in finite.chunks_exact_mut(width).zip(status.iter_mut()) {
-                *status = map
-                    .iter()
-                    .filter(|&&element| !row[element].is_finite())
-                    .fold(0, |mask, &element| mask | 1 << element);
-                if *status != 0 {
+                // Elements of no axis may have any value.
+                let bits = Status::of_input(row).bits() & all;
+                *status = Status::from_input_bits(bits);
+                if !status.is_valid() {
                     row.fill(0.0);
                 }
             }
@@ -505,26 +494,17 @@ impl Tabular {
                 .zip(status.iter_mut())
                 .zip(&row_status)
             {
-                if *status == 0
+                if status.is_valid()
                     && (invalid != 0 || map.iter().any(|&element| !row[element].is_finite()))
                 {
-                    *status = all;
+                    *status = Status::from_wcslib(all);
                 }
-                if *status != 0 {
+                if !status.is_valid() {
                     row.fill(f64::NAN);
                 }
             }
         }
         Ok(())
-    }
-
-    #[cfg(not(wcslib_fixes))]
-    fn has_single_index(&self) -> bool {
-        // SAFETY: self owns a struct that is set up with at least one axis.
-        unsafe {
-            native::wcsr_tab_axes(self.as_ptr()) == 1
-                && !native::wcsr_tab_index(self.as_ptr(), 0).is_null()
-        }
     }
 
     /// Whether two tables have the same axes and values within `tolerance`.
@@ -535,7 +515,7 @@ impl Tabular {
     #[doc(alias = "tabcmp")]
     #[must_use]
     pub fn approx_eq(&self, other: &Self, tolerance: f64) -> bool {
-        let (first, second) = (self.coords(), other.coords());
+        let (first, second) = (self.coordinates(), other.coordinates());
         // tabcmp does not see a difference between NaN and other values.
         first.len() == second.len()
             && first
@@ -560,7 +540,7 @@ impl Tabular {
     ///
     /// Returns [`Error::Allocation`] without memory for the text.
     #[doc(alias = "tabprt")]
-    pub fn to_text(&self) -> Result<String, Error> {
+    pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: self owns a struct that is set up.
         let ((), text) = ffi::capture(|| unsafe { native::wcsr_tab_print(self.as_ptr()) })?;
         Ok(text)
@@ -577,26 +557,22 @@ fn is_table_value(value: f64) -> bool {
 /// Check the shape and values of a coordinate array.
 fn check_coordinates(axes: usize, lengths: &[usize], coords: &[f64]) -> Result<(), Error> {
     if lengths.contains(&0) {
-        return Err(Error::InvalidArgument("a table axis has no elements"));
+        return Err(Error::invalid("axes", "has a table axis without elements"));
     }
     // WCSLIB counts array elements, and twice as many extrema, with an int.
     let count = lengths
         .iter()
         .try_fold(axes, |count, &length| count.checked_mul(length))
         .filter(|&count| count <= c_int::MAX as usize / 2)
-        .ok_or(Error::InvalidArgument("the coordinate array is too large"))?;
+        .ok_or(Error::invalid("coordinates", "are too many"))?;
     if coords.len() != count {
-        return Err(Error::InvalidArgument(
-            "the coordinate array does not match the table axes",
-        ));
+        return Err(Error::invalid("coordinates", "do not match the table axes"));
     }
     if coords
         .iter()
         .any(|&value| !value.is_nan() && !is_table_value(value))
     {
-        return Err(Error::InvalidArgument(
-            "the coordinate array has infinities",
-        ));
+        return Err(Error::invalid("coordinates", "must not be infinite"));
     }
     Ok(())
 }
@@ -606,11 +582,11 @@ fn check_index(index: &[f64]) -> Result<(), Error> {
     let [first, .., last] = index else {
         return match index {
             [value] if is_table_value(*value) => Ok(()),
-            _ => Err(Error::InvalidArgument("an index vector is not finite")),
+            _ => Err(Error::invalid("index", "must be finite")),
         };
     };
     if !index.iter().all(|&value| is_table_value(value)) {
-        return Err(Error::InvalidArgument("an index vector is not finite"));
+        return Err(Error::invalid("index", "must be finite"));
     }
     let monotonic = if first < last {
         index.is_sorted()
@@ -620,7 +596,7 @@ fn check_index(index: &[f64]) -> Result<(), Error> {
     if monotonic {
         Ok(())
     } else {
-        Err(Error::InvalidArgument("an index vector is not monotonic"))
+        Err(Error::invalid("index", "must be monotonic"))
     }
 }
 
@@ -664,7 +640,7 @@ impl fmt::Debug for Tabular {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Tabular")
             .field("axes", &self.axes())
-            .field("coords", &self.coords())
+            .field("coords", &self.coordinates())
             .finish()
     }
 }
@@ -686,6 +662,7 @@ pub enum TableArray {
 /// it to [`WcsParams::supply_table`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[doc(alias = "wtbarr")]
+#[non_exhaustive]
 pub struct TableRequest {
     /// `EXTNAME` of the binary table extension, from `PSi_0`.
     pub extname: String,
@@ -701,9 +678,8 @@ pub struct TableRequest {
     pub kind: TableArray,
     /// FITS axis number `i` of the WCS, counted from 1. For a coordinate
     /// array, the first axis that uses the table.
-    pub axis: usize,
-    /// Axis number of [`axis`](Self::axis) within the table, `PVi_3`, counted
-    /// from 1.
+    pub fits_axis: usize,
+    /// Zero-based index of the axis within the table, `PVi_3` minus one.
     pub table_axis: usize,
     /// Number of dimensions of the array: 1 for an index vector, and one more
     /// than the number of table axes for a coordinate array.
@@ -717,13 +693,14 @@ impl fmt::Display for TableRequest {
         write!(
             f,
             "column {} of {} (EXTVER {}, EXTLEVEL {}) for axis {}",
-            self.column, self.extname, self.extver, self.extlevel, self.axis
+            self.column, self.extname, self.extver, self.extlevel, self.fits_axis
         )
     }
 }
 
 /// An array read from a FITS binary table.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TableData {
     /// The array elements in FITS order: the first dimension varies fastest.
     pub values: Vec<f64>,
@@ -732,12 +709,23 @@ pub struct TableData {
     pub shape: Vec<usize>,
 }
 
+impl TableData {
+    /// Array elements and lengths, both in FITS order.
+    #[must_use]
+    pub fn new(values: impl Into<Vec<f64>>, shape: impl Into<Vec<usize>>) -> Self {
+        Self {
+            values: values.into(),
+            shape: shape.into(),
+        }
+    }
+}
+
 /// # Lookup tables
 ///
 /// A header with `-TAB` axes names arrays in binary table extensions of the
 /// same FITS file. This crate does not read FITS files. After parsing, load
 /// the arrays that [`Self::table_requests`] lists and pass them to
-/// [`Self::supply_table`], or do both with [`Self::set_with_tables`]. See the
+/// [`Self::supply_table`], or do both with [`Self::into_wcs_with_tables`]. See the
 /// [module documentation](crate::tabular#tables-of-a-fits-header).
 impl WcsParams {
     /// The arrays that are still missing, in the order to supply them. Wraps
@@ -747,42 +735,30 @@ impl WcsParams {
     #[must_use]
     pub fn table_requests(&self) -> Vec<TableRequest> {
         // A copied struct has no wtb, so use the parameters of the axes.
-        let text = |axis: usize, index: usize| {
-            self.ps()
-                .into_iter()
-                .rfind(|card| (card.axis, card.index) == (axis, index))
-                .map_or(String::new(), |card| card.value)
-        };
-        let number = |axis: usize, index: usize| {
-            self.pv()
-                .into_iter()
-                .rfind(|card| (card.axis, card.index) == (axis, index))
-                .map_or(1, |card| (card.value + 0.5) as i32)
-        };
         let mut requests = Vec::new();
         for table in 0..self.table_count() {
             let view = self.table_view(table);
             let request = |axis: usize, table_axis: usize, kind, dimensions, column| TableRequest {
-                extname: text(axis, 0),
-                extver: number(axis, 1),
-                extlevel: number(axis, 2),
+                extname: self.table_text(axis, 0),
+                extver: self.table_number(axis, 1),
+                extlevel: self.table_number(axis, 2),
                 column,
                 row: 1,
                 kind,
-                axis,
+                fits_axis: axis,
                 table_axis,
                 dimensions,
                 table,
             };
-            // Pairs of WCS axis and table axis, both counted from 1.
+            // Pairs of WCS axis, counted from 1, and zero-based table axis.
             let mut axes: Vec<(usize, usize)> =
-                view.map.iter().map(|&axis| axis + 1).zip(1..).collect();
+                view.map.iter().map(|&axis| axis + 1).zip(0..).collect();
             axes.sort_unstable();
             if let Some(&(axis, table_axis)) = axes.first()
                 && !view.has_coordinates
             {
                 let dimensions = axes.len() + 1;
-                let column = text(axis, 1);
+                let column = self.table_text(axis, 1);
                 requests.push(request(
                     axis,
                     table_axis,
@@ -792,8 +768,8 @@ impl WcsParams {
                 ));
             }
             for (axis, table_axis) in axes {
-                let column = text(axis, 2);
-                if !column.is_empty() && !view.has_index[table_axis - 1] {
+                let column = self.table_text(axis, 2);
+                if !column.is_empty() && !view.has_index[table_axis] {
                     requests.push(request(axis, table_axis, TableArray::Index, 1, column));
                 }
             }
@@ -803,8 +779,7 @@ impl WcsParams {
 
     /// Supply one array of [`Self::table_requests`]. WCSLIB gets a copy.
     ///
-    /// `values` and `shape` are as in [`TableData`]. The shape of a
-    /// coordinate array is `[M, K1, ..., KM]` for `M` table axes. `[K1]` is
+    /// The shape of a coordinate array is `[M, K1, ..., KM]` for `M` table axes. `[K1]` is
     /// accepted for a table with one axis. The shape of an index vector is
     /// the length of its table axis.
     ///
@@ -814,28 +789,23 @@ impl WcsParams {
     /// this WCS or was supplied before, for an index vector before the
     /// coordinate array of its table, for a wrong shape, and for values that
     /// [`Tabular::new`] refuses. The WCS is unchanged then.
-    pub fn supply_table(
-        &mut self,
-        request: &TableRequest,
-        values: &[f64],
-        shape: &[usize],
-    ) -> Result<(), Error> {
+    pub fn supply_table(&mut self, request: &TableRequest, data: &TableData) -> Result<(), Error> {
+        let TableData { values, shape } = data;
         if !self.table_requests().contains(request) {
-            return Err(Error::InvalidArgument(
-                "the WCS does not request this array",
-            ));
+            return Err(Error::invalid("request", "is not one of this WCS"));
         }
         let view = self.table_view(request.table);
         let mut error = ShimError::new();
         let status = match request.kind {
             TableArray::Coordinates => {
                 let axes = view.map.len();
-                let lengths = match shape {
+                let lengths = match &shape[..] {
                     [_] if axes == 1 => shape,
                     [first, lengths @ ..] if *first == axes && lengths.len() == axes => lengths,
                     _ => {
-                        return Err(Error::InvalidArgument(
-                            "the shape of the coordinate array does not match the table axes",
+                        return Err(Error::invalid(
+                            "data",
+                            "has a shape that does not match the table axes",
                         ));
                     }
                 };
@@ -856,14 +826,16 @@ impl WcsParams {
             }
             TableArray::Index => {
                 if !view.has_coordinates {
-                    return Err(Error::InvalidArgument(
-                        "supply the coordinate array of the table before its index vectors",
+                    return Err(Error::invalid(
+                        "request",
+                        "needs the coordinate array of this table first",
                     ));
                 }
-                let axis = request.table_axis - 1;
-                if shape != [view.lengths[axis]] || values.len() != view.lengths[axis] {
-                    return Err(Error::InvalidArgument(
-                        "the length of the index vector does not match the coordinate array",
+                let axis = request.table_axis;
+                if shape[..] != [view.lengths[axis]] || values.len() != view.lengths[axis] {
+                    return Err(Error::invalid(
+                        "data",
+                        "has a length that does not match the coordinate array",
                     ));
                 }
                 check_index(values)?;
@@ -887,52 +859,101 @@ impl WcsParams {
         }
     }
 
-    /// Load all missing arrays with `load`, then [`set`](Self::set) up the WCS.
+    /// Load all missing arrays with `load`, then set up the WCS.
     ///
     /// This is the place to plug in a FITS reader. `load` can fail with its
-    /// own error type. Without `-TAB` axes it is not called.
+    /// own error type. Without `-TAB` axes it is not called. If a `-TAB` axis
+    /// belongs to no table yet, [`Self::find_tables`] runs first.
     ///
     /// # Errors
     ///
     /// Returns the first error of `load`, or an error of
-    /// [`Self::supply_table`] or [`Self::set`].
+    /// [`Self::supply_table`] or [`Self::into_wcs`].
     #[doc(alias = "fits_read_wcstab")]
-    pub fn set_with_tables<E: From<Error>>(
+    pub fn into_wcs_with_tables<E: From<Error>>(
         mut self,
         mut load: impl FnMut(&TableRequest) -> Result<TableData, E>,
     ) -> Result<Wcs, E> {
+        if self.table_count() == 0 && self.has_table_axis() {
+            self.find_tables()?;
+        }
         for request in self.table_requests() {
             let data = load(&request)?;
-            self.supply_table(&request, &data.values, &data.shape)?;
+            self.supply_table(&request, &data)?;
         }
-        Ok(self.set()?)
+        Ok(self.into_wcs()?)
     }
 
     /// Derive the lookup tables again after a change of `CTYPE`, `CRVAL`,
     /// `PV` or `PS`. Wraps `wcstab`.
     ///
-    /// Parsing a header does this already. Call it for a WCS with `-TAB` axes
-    /// that is built from scratch. All arrays have to be supplied afterwards.
+    /// Parsing a header does this already. Call it before
+    /// [`Self::table_requests`] for a WCS with `-TAB` axes that is built from
+    /// scratch, and after [`set_ps`](Self::set_ps) or [`set_pv`](Self::set_pv)
+    /// named other arrays, which discards the tables. All arrays have to be
+    /// supplied afterwards.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Library`] if the parameters of the `-TAB` axes are
-    /// incomplete or inconsistent, and [`Error::UnsupportedHeader`] if the
-    /// linked WCSLIB does not check them.
+    /// incomplete or inconsistent.
     #[doc(alias = "wcstab")]
     pub fn find_tables(&mut self) -> Result<(), Error> {
-        #[cfg(not(wcslib_fixes))]
-        return Err(Error::UnsupportedHeader("tabular coordinates"));
-        #[cfg(wcslib_fixes)]
-        {
-            let mut error = ShimError::new();
-            // SAFETY: self owns an initialized struct. The setters keep the
-            // axis numbers of the parameters in range.
-            match unsafe { native::wcsr_wcs_find_tables(self.as_mut_ptr(), &mut error) } {
-                0 => Ok(()),
-                status => Err(ffi::wcshdr_error("wcstab", status, error)),
-            }
+        let mut error = ShimError::new();
+        // SAFETY: self owns an initialized struct. The setters keep the axis
+        // numbers of the parameters in range.
+        match unsafe { native::wcsr_wcs_find_tables(self.as_mut_ptr(), &mut error) } {
+            0 => Ok(()),
+            status => Err(ffi::wcshdr_error("wcstab", status, error)),
         }
+    }
+
+    /// The last parameter `PSi_m` of an axis, counted from 1, or empty text.
+    fn table_text(&self, axis: usize, index: usize) -> String {
+        self.ps()
+            .into_iter()
+            .rfind(|card| (card.fits_axis, card.index) == (axis, index))
+            .map_or(String::new(), |card| card.value)
+    }
+
+    /// The last parameter `PVi_m` of an axis as a number. The default is 1.
+    fn table_number(&self, axis: usize, index: usize) -> i32 {
+        self.pv()
+            .into_iter()
+            .rfind(|card| (card.fits_axis, card.index) == (axis, index))
+            .map_or(1, |card| (card.value + 0.5) as i32)
+    }
+
+    /// Change the parameters with `set`. Discard the lookup tables if they
+    /// belong to other parameters.
+    pub(crate) fn keep_tables_in_step(
+        &mut self,
+        set: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if self.table_count() == 0 {
+            return set(self);
+        }
+        let axes: Vec<usize> = (0..self.table_count())
+            .flat_map(|table| self.table_view(table).map)
+            .map(|axis| axis + 1)
+            .collect();
+        let names = |params: &Self| -> Vec<_> {
+            axes.iter()
+                .map(|&axis| {
+                    (
+                        [0, 1, 2].map(|index| params.table_text(axis, index)),
+                        [1, 2, 3].map(|index| params.table_number(axis, index)),
+                    )
+                })
+                .collect()
+        };
+        let before = names(self);
+        set(self)?;
+        if names(self) != before {
+            // SAFETY: self owns an initialized struct with its tables.
+            unsafe { native::wcsr_wcs_drop_tables(self.as_mut_ptr()) };
+        }
+        Ok(())
     }
 
     fn table_view(&self, table: usize) -> TableView {
@@ -967,38 +988,27 @@ struct TableView {
     has_index: Vec<bool>,
 }
 
-/// Check that every `-TAB` axis has a complete table. For [`WcsParams::set`].
+/// Check that every `-TAB` axis has a complete table. For [`WcsParams::into_wcs`]
+/// and the other functions that set up the struct.
 pub(crate) fn check_tables(params: &WcsParams) -> Result<(), Error> {
     let tables: Vec<TableView> = (0..params.table_count())
         .map(|table| params.table_view(table))
         .collect();
+    if tables.len() > MAX_TABLES {
+        return Err(Error::Unsupported(Unsupported::TooManyTables));
+    }
     if tables.iter().any(|table| table.map.len() > MAX_TABLE_AXES) {
-        return Err(Error::UnsupportedHeader(
-            "lookup tables with more than 8 axes",
-        ));
+        return Err(Error::Unsupported(Unsupported::TooManyTableAxes));
     }
     let without_table = params.ctype().iter().enumerate().any(|(axis, ctype)| {
         ctype.as_bytes().get(4..) == Some(b"-TAB")
             && !tables.iter().any(|table| table.map.contains(&axis))
     });
-    let missing: Vec<String> = params
-        .table_requests()
-        .iter()
-        .map(TableRequest::to_string)
-        .collect();
-    let message = if without_table {
-        "a -TAB axis has no lookup table, see WcsParams::find_tables".to_owned()
-    } else if missing.is_empty() {
-        return Ok(());
-    } else {
-        format!("lookup tables are not supplied: {}", missing.join(", "))
-    };
-    Err(Error::Library(LibraryError {
-        function: "wcsset",
-        kind: ErrorKind::InvalidTable,
-        status: 0,
-        message,
-    }))
+    let requests = params.table_requests();
+    if without_table || !requests.is_empty() {
+        return Err(Error::MissingTables { requests });
+    }
+    Ok(())
 }
 
 impl Wcs {
@@ -1011,7 +1021,7 @@ impl Wcs {
     ///
     /// Returns an error if WCSLIB cannot allocate the copies.
     #[doc(alias = "tab")]
-    pub fn tables(&self) -> Result<Vec<Tabular>, Error> {
+    pub fn to_tables(&self) -> Result<Vec<Tabular>, Error> {
         (0..self.table_count())
             .map(|table| {
                 let width = self
@@ -1082,8 +1092,8 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_wcs_table(wcs: *const c_void, index: c_int) -> *const c_void;
-        #[cfg(wcslib_fixes)]
         pub fn wcsr_wcs_find_tables(wcs: *mut c_void, error: *mut ShimError) -> c_int;
+        pub fn wcsr_wcs_drop_tables(wcs: *mut c_void);
         pub fn wcsr_wcs_supply_coord(
             wcs: *mut c_void,
             index: c_int,

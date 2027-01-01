@@ -5,7 +5,8 @@ use std::ptr::{self, NonNull};
 
 use crate::error::Error;
 use crate::ffi::{self, ShimError, str_from_field};
-use crate::header;
+
+use super::parser::check_characters;
 
 /// The value of a keyword.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +27,7 @@ pub enum FitsValue {
 
 /// What is wrong with the syntax of a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RecordDefect {
     /// Invalid characters in the keyword.
     #[doc(alias = "FITSHDR_KEYWORD")]
@@ -47,6 +49,7 @@ pub enum RecordDefect {
 /// Keyword, value and comment of a FITS header card.
 #[derive(Debug, Clone, PartialEq)]
 #[doc(alias = "fitskey")]
+#[non_exhaustive]
 pub struct FitsRecord {
     /// The keyword without trailing spaces, at most 8 characters.
     pub keyword: String,
@@ -69,7 +72,7 @@ pub struct FitsRecord {
 /// record per card, including blank ones and `COMMENT`.
 ///
 /// ```
-/// use wcslib_rust::header_parse::{FitsValue, fits_records};
+/// use wcslib_rust::header::{FitsValue, fits_records};
 ///
 /// # fn main() -> Result<(), wcslib_rust::Error> {
 /// let bytes = format!("{:80}{:80}", "EXPTIME = 12.5 / [s] Exposure", "OBSERVER= 'O''Hara'");
@@ -91,7 +94,7 @@ pub struct FitsRecord {
 #[doc(alias = "fitshdr")]
 pub fn fits_records(cards: &[[u8; 80]]) -> Result<Vec<FitsRecord>, Error> {
     ffi::init()?;
-    header::check_characters(cards)?;
+    check_characters(cards)?;
     let count = cards.len() as c_int;
     let mut list = ptr::null_mut();
     // SAFETY: count fits in c_int and describes the cards, list is a local
@@ -102,7 +105,7 @@ pub fn fits_records(cards: &[[u8; 80]]) -> Result<Vec<FitsRecord>, Error> {
         // SAFETY: the shim accepts any status and returns a static string.
         let (kind, text) = unsafe {
             (
-                crate::ErrorKind::from_shim(native::wcsr_records_kind(status)),
+                crate::error::ErrorKind::from_shim(native::wcsr_records_kind(status)),
                 ffi::status_text(native::wcsr_records_text(status)),
             )
         };

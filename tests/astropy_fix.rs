@@ -73,12 +73,17 @@ fn matches_astropy_fix() {
         };
         let size = fields(lines.next(), "size");
         let report = params
-            .fix(&FixOptions {
-                ambiguous_units: AmbiguousUnits::AS_TIME,
-                image_size: Some(size.iter().map(|size| size.parse().unwrap()).collect()),
-            })
+            .fix(
+                &FixOptions::new()
+                    .ambiguous_units(AmbiguousUnits::AS_TIME)
+                    .image_size(
+                        size.iter()
+                            .map(|size| size.parse().unwrap())
+                            .collect::<Vec<usize>>(),
+                    ),
+            )
             .unwrap();
-        for fixer in Fixer::ALL {
+        for &fixer in Fixer::ALL {
             let expected = text(&fields(lines.next(), fixer.name())[0]);
             assert_eq!(astropy_text(&report[fixer]), expected, "{name} {fixer}");
             changed += usize::from(report[fixer].is_changed());
@@ -87,7 +92,7 @@ fn matches_astropy_fix() {
         compared += 1;
 
         let line = lines.next();
-        let wcs = match params.set() {
+        let wcs = match params.into_wcs() {
             Ok(wcs) => wcs,
             Err(error) => {
                 assert_eq!(line, Some("unset"), "{name}: {error}");

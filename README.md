@@ -38,16 +38,17 @@ the development environment, see the [contribution guide](https://github.com/ast
 
 ### System WCSLIB
 
-Disable default features to use WCSLIB 8.10 or later found by `pkg-config`.
-
-On macOS, install the [Homebrew WCSLIB formula](https://formulae.brew.sh/formula/wcslib)
-and `pkgconf`. On Linux, use a WCSLIB development package at 8.10 or later or
-build from the [release source](https://github.com/astro-rust/wcslib-mirror/tree/v8.10).
+The crate needs WCSLIB 8.10 with the
+[fixes of the astro-rust mirror](https://github.com/astro-rust/wcslib-mirror/compare/v8.10...fixes),
+which the bundled source includes. WCSLIB releases and the packages of
+distributions do not have them yet. To link an installed library, build it from
+the [`fixes` branch](https://github.com/astro-rust/wcslib-mirror/tree/fixes),
+disable default features and confirm the choice with an environment variable.
+The library is found by `pkg-config`.
 
 ```sh
-brew install wcslib pkgconf
 pkg-config --modversion wcslib
-cargo test --locked --no-default-features
+WCSLIB_SYSTEM_HAS_FIXES=1 cargo test --locked --no-default-features
 ```
 
 For a custom installation, add its `lib/pkgconfig` directory to `PKG_CONFIG_PATH` and
@@ -64,7 +65,7 @@ Running examples and doctests builds or links WCSLIB normally.
 
 ## Transform pixels
 
-Give `CelestialWcs::from_fits_cards` the space-padded, 80-byte ASCII cards of a FITS image
+Give `CelestialWcs::from_header_cards` the space-padded, 80-byte ASCII cards of a FITS image
 header. For contiguous header bytes, use `CelestialWcs::from_header_bytes`. It accepts
 complete cards, including standard space padding after END. CFITSIO's
 `fits_hdr2str` can supply the logical cards. Pass only the header bytes and omit
@@ -84,10 +85,11 @@ This example constructs a TAN header, transforms a batch and round-trips the
 two valid rows.
 
 ```rust
-use wcslib_rust::{CoordinateError, PixelOrigin, CelestialWcs};
+use wcslib_rust::error::CoordinateError;
+use wcslib_rust::{header, CelestialWcs, PixelOrigin};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cards = [
+    let cards = header::cards([
         "SIMPLE  =                    T",
         "BITPIX  =                  -64",
         "NAXIS   =                    2",
@@ -103,24 +105,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "CDELT2  =                0.025",
         "RADESYS = 'ICRS'",
         "END",
-    ]
-    .map(|text| {
-        let mut card = [b' '; 80];
-        card[..text.len()].copy_from_slice(text.as_bytes());
-        card
-    });
+    ])?;
 
-    let wcs = CelestialWcs::from_fits_cards(&cards)?;
+    let wcs = CelestialWcs::from_header_cards(&cards)?;
     let origin = PixelOrigin::ZeroBased;
     let pixels = [[0.0, 0.0], [0.0, 10.0], [f64::NAN, 0.0]];
     let world = wcs.pixel_to_world(&pixels, origin)?;
-    let sky = [world[0]?, world[1]?];
+    let sky = &world.values()[..2];
     assert!((sky[0][0] - 83.0).abs() < 1e-10);
     assert!((sky[0][1] - 22.0).abs() < 1e-10);
-    assert_eq!(world[2], Err(CoordinateError::NonFiniteInput));
+    assert_eq!(world.get(2), Some(Err(CoordinateError::NonFiniteInput)));
 
-    let back = wcs.world_to_pixel(&sky, origin)?;
-    for (row, &[x, y]) in back.into_iter().zip(&pixels[..2]) {
+    let back = wcs.world_to_pixel(sky, origin)?;
+    for (row, &[x, y]) in back.rows().zip(&pixels[..2]) {
         let [actual_x, actual_y] = row?;
         assert!((actual_x - x).abs() < 1e-10 && (actual_y - y).abs() < 1e-10);
     }
@@ -148,10 +145,8 @@ when `CTYPE1` is declination and `CTYPE2` is right ascension. `radesys` gives
 the reference system when applicable. Retain the header for metadata such as
 `EQUINOX`.
 
-For pixel-to-world, a WCSLIB row mask refers to the input pixel axes. For
-world-to-pixel, use `celestial_axis_indices()` to interpret the mask for the
-longitude and latitude inputs. Bit 0 corresponds to FITS axis 1 and bit 1 to
-FITS axis 2. A failed celestial projection can flag both elements.
+The `Status` of a row flags the elements of the input row that were rejected.
+A failed celestial projection flags both.
 [WCSLIB pixel-to-world status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L733-L737) ·
 [WCSLIB world-to-pixel status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L802-L806)
 
@@ -251,7 +246,7 @@ columns to check the sample coordinates.
 pkg-config --modversion wcslib
 cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o /tmp/wcs-direct
 /tmp/wcs-direct
-cargo run --release --no-default-features --example throughput
+WCSLIB_SYSTEM_HAS_FIXES=1 cargo run --release --no-default-features --example throughput
 ```
 
 ## License
