@@ -150,6 +150,15 @@ impl Status {
         }
     }
 
+    /// The same error for all `naxis` elements of the row.
+    pub(crate) const fn for_whole_row(self, naxis: usize) -> Self {
+        if self.is_valid() {
+            self
+        } else {
+            Self::new(u32::MAX >> (32 - naxis), self.cause)
+        }
+    }
+
     /// Flag the latitude of a `[longitude, latitude]` input.
     pub(crate) const fn latitude_of_input() -> Self {
         Self::new(0b10, Cause::Latitude)

@@ -56,6 +56,7 @@ pub mod guide;
 #[doc(alias = "wcshdr")]
 #[doc(alias = "fitshdr")]
 pub mod header;
+pub mod image;
 pub mod keywords;
 #[doc(alias = "lin")]
 pub mod linear;
