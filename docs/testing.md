@@ -19,9 +19,9 @@
 
 | Code | Lines | Functions |
 | --- | ---: | ---: |
-| Rust | 6107 of 6245 (98%) | 1058 of 1078 (98%) |
+| Rust | 6106 of 6245 (98%) | 1058 of 1078 (98%) |
 | C shim | 1513 of 1625 (93%) | 259 of 259 (100%) |
-| WCSLIB | 24070 of 31380 (77%) | 398 of 553 (72%) |
+| WCSLIB | 24129 of 31444 (77%) | 398 of 553 (72%) |
 
 The examples in the documentation are not counted. Most of what is missing in the
 first two are failed allocations and errors that an earlier check prevents. The part of

@@ -14,7 +14,7 @@ positions on the sky, frequencies and times.
 | | |
 | --- | --- |
 | Why | To fill a gap: we found no crate on crates.io that gives access to WCSLIB, the library behind [`astropy.wcs`](https://docs.astropy.org/en/stable/wcs/). This one wraps it instead of writing it again. [What is wrapped and what is not][wrapped] |
-| State | Version 0.1, new and experimental. [Tested](https://github.com/astro-rust/wcslib-rs/blob/main/docs/testing.md) on Linux, macOS, Windows and WebAssembly. The API can still change |
+| State | Version 0.1 of the crate, new and experimental. It bundles WCSLIB 8.10. [Tested](https://github.com/astro-rust/wcslib-rs/blob/main/docs/testing.md) on Linux, macOS, Windows and WebAssembly. The API can still change |
 | License | MIT or Apache-2.0. WCSLIB, linked statically by default, is **LGPL-3.0-or-later**, see [Licenses](#licenses) |
 
 ```rust
