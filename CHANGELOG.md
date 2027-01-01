@@ -5,15 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## 0.1.0 (unreleased)
 
 - `CelestialWcs` for images and `Wcs` for any number of axes: pixel to world and
-  back, one position or many, with a status for each row.
+  back for one position or many, into new or given memory, as rows or as separate
+  columns. Each row has a `Status` with the reason of a failure.
 - All projections, distortions (SIP, TPV, TNX, ZPX, DSS, TPD), spectral,
-  logarithmic and `-TAB` axes of WCSLIB 8.10.
-- Header reading at three levels of strictness, for images, image arrays in
-  tables and pixel lists, with a reason for each rejected card.
-- Header repair with a report, and header writing that keeps the transformation.
-- `Wcs::builder` and `WcsParams` for a WCS from keyword values.
+  logarithmic and `-TAB` axes of WCSLIB 8.10. `WcsParams::load_tables` takes the
+  `-TAB` arrays from any FITS reader.
+- `WcsHeader` for all representations of a header: images, image arrays in tables
+  and pixel lists, at three levels of strictness, with a reason for each rejected card.
+- `from_header_cards` and `from_header_bytes` for standard headers. Their
+  `_lenient` forms also read and repair others, and return the `Repairs`.
+- `to_header` writes a header that keeps the transformation.
+- `Wcs::builder` and `WcsParams` for a WCS from keyword values. Rest values,
+  dates in MJD and other numbers without a default are an `Option`.
 - Sub-images, comparison, mixed solutions, spectral translation and a change of
   the celestial system.
 - Parts of WCSLIB on their own: units, projections, spherical geometry, spectral
   conversions, linear transformations, distortions and lookup tables.
+- Errors that can be matched, with WCSLIB's message. `describe` prints everything
+  that WCSLIB knows about a value.
+- A guide with an example for each common task. The C name of each wrapped function
+  is a search term of the documentation.
 - `wcslib-src` builds WCSLIB 8.10 with fixes on Linux, macOS, Windows and Emscripten.

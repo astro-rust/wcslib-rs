@@ -152,7 +152,7 @@ builds an example page and runs the tests in Node.
 
 205 of the 283 functions in the C headers are wrapped or used. The guide lists
 [what is wrapped and what is left out][wrapped], with the reasons. Search for the C
-name, such as `wcsp2s`. For a single projection, search for `prjx2s`.
+name of a wrapped function, such as `wcsp2s` or `tanx2s`.
 
 ## Licenses
 
