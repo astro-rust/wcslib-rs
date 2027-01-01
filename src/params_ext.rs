@@ -53,7 +53,7 @@ use std::ptr::NonNull;
 use crate::celestial::LatpoleUse;
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError};
-use crate::params::{Keyword, WcsParams, axis_texts, check_count, keyword, slice};
+use crate::params::{Keyword, WcsParams, axis_texts, check_count, check_stored, keyword, slice};
 use crate::projection::{self, Projection};
 use crate::spectral::SpectralType;
 use crate::sphere::EulerAngles;
@@ -86,7 +86,7 @@ macro_rules! axis_optional_doubles {
         /// axis, `None` or finite.
         pub fn $set(&mut self, values: &[Option<f64>]) -> Result<(), Error> {
             unsafe extern "C" {
-                fn $c_set(wcs: *mut std::ffi::c_void, values: *const f64);
+                fn $c_set(wcs: *mut std::ffi::c_void, values: *const f64) -> c_int;
             }
             let values: Vec<f64> = values
                 .iter()
@@ -95,8 +95,7 @@ macro_rules! axis_optional_doubles {
             keyword!($get).check_count(values.len(), self.naxis())?;
             keyword!($get).check_finite(&values)?;
             // SAFETY: values has the naxis elements that the shim copies.
-            unsafe { $c_set(self.as_mut_ptr(), values.as_ptr()) };
-            Ok(())
+            check_stored(unsafe { $c_set(self.as_mut_ptr(), values.as_ptr()) })
         }
     };
 }
