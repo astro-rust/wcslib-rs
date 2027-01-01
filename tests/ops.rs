@@ -205,7 +205,9 @@ fn sub_takes_a_distortion_along() {
         &[1.0, sky[1], sky[0]],
         1e-10,
     );
-    assert!(wcs.celestial().is_err());
+    let plane = wcs.celestial().unwrap();
+    let [lon, lat] = plane.pixel_to_world_one([100.0, 50.0], FITS).unwrap();
+    assert_near(&[lon, lat], &sky, 1e-10);
 }
 
 #[test]
@@ -417,7 +419,7 @@ fn a_translated_velocity_ignores_velref() {
     let mut params = WcsParams::new(1).unwrap();
     params.set_ctype(&["FREQ-V2F"]).unwrap();
     params.set_crval(&[1.3e9]).unwrap();
-    params.set_restfrq(RESTFRQ);
+    params.set_restfrq(RESTFRQ).unwrap();
     params.set_velref(258).unwrap();
     let mut wcs = params.set().unwrap();
     wcs.translate_spectral(SpectralVariable::Velocity).unwrap();
@@ -550,8 +552,8 @@ fn galactic_pole_and_frequency_as_twcsfix() {
     params
         .set_crval(&[192.25 * 3600.0, 27.4 * 3600.0, 5_569.271_04])
         .unwrap();
-    params.set_restfrq(RESTFRQ);
-    params.set_equinox(Some(1950.0));
+    params.set_restfrq(RESTFRQ).unwrap();
+    params.set_equinox(Some(1950.0)).unwrap();
     // NCP is SIN with this parameter.
     let cotangent = 1.0 / 27.4_f64.to_radians().tan();
     params
@@ -684,9 +686,9 @@ mod mixed {
         params
             .set_crval(&[0.214982042, -30.0, -2e3, 150.0])
             .unwrap();
-        params.set_lonpole(Some(150.0));
-        params.set_latpole(999.0);
-        params.set_restfrq(RESTFRQ);
+        params.set_lonpole(Some(150.0)).unwrap();
+        params.set_latpole(999.0).unwrap();
+        params.set_restfrq(RESTFRQ).unwrap();
         let mut pv = vec![
             PvCard {
                 axis: 4,

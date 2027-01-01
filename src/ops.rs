@@ -25,7 +25,7 @@
 //! params.set_cunit(&["GHz", "deg", "deg"])?;
 //! params.set_crval(&[1.4, 83.0, 22.0])?;
 //! params.set_cdelt(&[0.001, -0.02, 0.02])?;
-//! params.set_restfrq(1.42040575e9);
+//! params.set_restfrq(1.42040575e9)?;
 //! let mut cube = params.set()?;
 //! assert_eq!(cube.axes()[0].kind, AxisKind::Spectral);
 //! assert_eq!(cube.axes()[0].unit, "Hz");
@@ -513,13 +513,13 @@ impl Wcs {
     }
 
     /// Extract the plane of the sky, for example from a cube. Wraps `wcssub`
-    /// with `WCSSUB_CELESTIAL`.
+    /// with `WCSSUB_CELESTIAL`. A distortion of the sky plane is kept.
     ///
     /// # Errors
     ///
     /// Returns [`Error::UnsupportedHeader`] if the WCS has no celestial axes
-    /// or [`CelestialWcs`] does not support them, for example with a
-    /// distortion or a `CUBEFACE` axis. Returns [`Error::Library`] if the
+    /// or [`CelestialWcs`] does not support them, for example with a `-TAB`
+    /// lookup table or a `CUBEFACE` axis. Returns [`Error::Library`] if the
     /// sky plane is not separable from the other axes, see [`Wcs::sub`].
     #[doc(alias = "WCSSUB_CELESTIAL")]
     pub fn celestial(&self) -> Result<CelestialWcs, Error> {
@@ -536,8 +536,9 @@ impl Wcs {
     /// `tolerance`, in the unit of the keyword. A tolerance of zero asks for
     /// equal numbers.
     ///
-    /// WCSLIB does not compare distortions. If a parameter `PVi_m` or `PSi_m`
-    /// is given twice with different values, a WCS does not even equal itself.
+    /// WCSLIB does not compare distortions. If a header gives a parameter
+    /// `PVi_m` or `PSi_m` twice with different values, its WCS does not even
+    /// equal itself. The setters refuse such parameters.
     ///
     /// ```
     /// use wcslib_rust::WcsParams;
