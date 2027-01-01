@@ -80,7 +80,10 @@ fn matches_astropy_fix() {
             .unwrap();
         for fixer in Fixer::ALL {
             let expected = text(&fields(lines.next(), fixer.name())[0]);
-            assert_eq!(astropy_text(&report[fixer]), expected, "{name} {fixer}");
+            // The message of unitfix has no closing quote in WCSLIB 8.10.
+            let complete = |message: &str| message.trim_end_matches('\'').to_owned();
+            let actual = complete(astropy_text(&report[fixer]));
+            assert_eq!(actual, complete(&expected), "{name} {fixer}");
             changed += usize::from(report[fixer].is_changed());
             failed += usize::from(report[fixer].error().is_some());
         }
