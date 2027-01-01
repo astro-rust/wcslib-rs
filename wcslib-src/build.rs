@@ -78,7 +78,7 @@ fn find_installed() -> Vec<PathBuf> {
          https://github.com/astro-rust/wcslib-mirror, which no WCSLIB release has yet. \
          Use the default feature `bundled`, or install a library built from this branch \
          and set WCSLIB_SYSTEM_HAS_FIXES=1. The commands are in \
-         https://github.com/astro-rust/wcslib_rust#system-library"
+         https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library"
     );
     pkg_config::Config::new()
         .atleast_version("8.10")

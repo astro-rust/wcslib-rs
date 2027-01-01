@@ -6,23 +6,13 @@
 //! [`WcsParams`]: WcsParams
 //! [`into_wcs`]: WcsParams::into_wcs
 //! [`WcsHeader`]: header::WcsHeader
-//! [`PixelOrigin`]: PixelOrigin
 //! [`Coordinates`]: Coordinates
 //! [`Points`]: Points
 //! [`Status`]: Status
 //! [`AxisSelector`]: AxisSelector
 //! [`Error`]: enum@Error
-//! [`Distortion`]: distortion::Distortion
-//! [`Linear`]: linear::Linear
-//! [`Projection`]: projection::Projection
-//! [`Celestial`]: celestial::Celestial
-//! [`Spectral`]: spectral::Spectral
-//! [`Tabular`]: tabular::Tabular
-//! [`Wcs::pixel_to_world_steps`]: Wcs::pixel_to_world_steps
-//! [`cunit`]: WcsParams::cunit
 //! [`library()`]: library()
 //! [`image`]: mod@image
-//! [`logarithmic`]: mod@logarithmic
 //! [guide]: mod@guide
 //! [`from_header_bytes_lenient`]: CelestialWcs::from_header_bytes_lenient
 //! [wrapped]: guide#what-is-wrapped
@@ -48,6 +38,11 @@
     clippy::float_cmp,
     reason = "exact values mark a keyword that is not given and a neutral element"
 )]
+
+// Run the examples of the usage page as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/usage.md")]
+mod usage {}
 
 // Keep the native provider's WCSLIB link in the final library.
 extern crate wcslib_src as _;

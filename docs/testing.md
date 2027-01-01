@@ -1,0 +1,64 @@
+# Testing
+
+## The crate
+
+| Test | Compares with | Where | CI |
+| --- | --- | --- | --- |
+| WCSLIB's test programs, ported | Their expected output | `tests/*.rs` | Linux, macOS, Windows |
+| Combinations of features | Values from the definitions in the WCS papers | `tests/combinations.rs` | Linux, macOS, Windows |
+| Examples in the documentation | Assertions | `src/`, `README.md`, `docs/usage.md` | Linux, macOS, Windows |
+| Astropy | `astropy.wcs`. It also calls WCSLIB, so this tests the wrapper, not the mathematics | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
+| Sanitizers | Nothing: they stop at memory errors, leaks and undefined behavior in the C code | `scripts/test-sanitizers.sh` | Linux |
+| System library | The same tests with an installed WCSLIB that has the fixes | `.github/workflows/ci.yml` | Linux |
+| WebAssembly | The same tests in Node, without two that need threads | `scripts/check-browser.sh` | Linux |
+
+[Commands](../AGENTS.md#commands)
+
+## WCSLIB itself
+
+The bundled WCSLIB, [8.10 with fixes](wcslib-fixes.md), is tested too.
+
+| Test | Result |
+| --- | --- |
+| A program for each change | Nearly every change to the library has a small program that fails without it and passes with it |
+| WCSLIB's own C and Fortran tests | Pass, some with corrected expected values |
+| Astropy's WCS tests | 692 of 699 pass. `FIXES.md` explains the seven others |
+
+These results are from
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md).
+
+### Comparison with the release
+
+One program runs many FITS headers through the release and the branch: it reads each
+header, transforms pixels both ways and writes the header again. Each difference is
+traced to the commit that causes it.
+
+### A second implementation
+
+A difference does not say which result is right. Where no other reference exists, the
+transformation is computed again by a separate program. It was written from WCS
+Papers I to III and the distortion conventions, without code of WCSLIB.
+
+### Fuzzing
+
+A fuzzer changes headers at random and keeps those that reach new code. It stops
+when a sanitizer sees a memory error. That suits a parser, which can meet anything.
+
+```mermaid
+flowchart LR
+    seeds["Test headers"] --> change["Random change"] --> parse["fitshdr, wcspih, wcsbth"]
+    parse --> use["wcsfix, wcsset,<br/>transform, wcshdo"] --> check{"Memory error?"}
+    check -- "no" --> change
+    check -- "yes" --> save["Save the header, stop"]
+```
+
+```sh
+git clone --branch fixes https://github.com/astro-rust/wcslib-mirror.git
+cd wcslib-mirror
+touch configure  # Otherwise make may run it again, without these options
+./configure --disable-fortran --disable-flex --without-pgplot --without-cfitsio
+make -C C FUZZCC=clang FUZZTIME=600 fuzz
+```
+
+`FUZZCC` needs libFuzzer. Apple's Clang has none: use
+`/opt/homebrew/opt/llvm/bin/clang` from Homebrew.

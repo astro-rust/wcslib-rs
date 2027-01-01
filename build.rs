@@ -33,7 +33,7 @@ fn main() {
             "It needs a C11 compiler, and the headers of WCSLIB 8.10 with the fixes of \
              https://github.com/astro-rust/wcslib-mirror/tree/fixes. If the output above names \
              WCSHDRERR_BAD_NAXIS, the installed library does not have them: see \
-             https://github.com/astro-rust/wcslib_rust#system-library, or use the default \
+             https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library, or use the default \
              feature `bundled`."
         };
         panic!("could not compile the C part of wcslib_rust. {hint}\n\n{error}");
