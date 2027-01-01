@@ -13,7 +13,7 @@ Rust API. This one has none.
 ## The bundled source
 
 It is **WCSLIB 8.10 plus the fixes listed in
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/ec5ce0322be4cc1d48138e086fca403c7d3b3220/FIXES.md)**.
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md)**.
 The astro-rust project made them. Mark Calabretta has not reviewed them.
 
 - The branch [`fixes`](https://github.com/astro-rust/wcslib-mirror/tree/fixes) of
@@ -24,7 +24,7 @@ The astro-rust project made them. Mark Calabretta has not reviewed them.
 
   ```sh
   git clone https://github.com/astro-rust/wcslib-mirror.git
-  git -C wcslib-mirror checkout ec5ce0322be4cc1d48138e086fca403c7d3b3220
+  git -C wcslib-mirror checkout 264d898bf6217e781865f93705a392ea6cc04c98
   ```
 
 - `getwcstab.c`, which needs CFITSIO, the Fortran wrappers, PGSBOX and the utility

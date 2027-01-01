@@ -871,3 +871,68 @@ fn table_keywords_are_never_cut() {
         }
     }
 }
+
+/// Only the sign card of a DSS header tells a southern plate. The solution is
+/// a plate scale without further terms, so the plate center and a pixel on its
+/// meridian follow from the cards.
+#[test]
+fn dss_plate_center_has_the_sign_of_its_card() {
+    let scale = 67.2_f64; // arcsec per mm
+    let size = 15.0_f64; // microns per pixel
+    let (corner, center) = ([6498.0, 19120.0], 177_500.0);
+    for (sign, factor) in [("'-'", -1.0), ("'-       '", -1.0), ("'+'", 1.0)] {
+        let wcs = Wcs::from_header_cards(&cards(&format!(
+            "NAXIS   = 2\nCNPIX1  = {:.1}\nCNPIX2  = {:.1}\nPPO3    = {center:.1}\nPPO6    = {center:.1}\n\
+             XPIXELSZ= {size:.1}\nYPIXELSZ= {size:.1}\n\
+             PLTRAH  = 5\nPLTRAM  = 22\nPLTRAS  = 16.12\n\
+             PLTDECSN= {sign}\nPLTDECD = 14\nPLTDECM = 57\nPLTDECS = 10.8\n\
+             AMDX1   = {scale}\nAMDX2   = 0.0\nAMDX3   = 0.0\n\
+             AMDY1   = {scale}\nAMDY2   = 0.0\nAMDY3   = 0.0\n",
+            corner[0], corner[1]
+        )))
+        .unwrap();
+        let longitude = 15.0 * (5.0 + 22.0 / 60.0 + 16.12 / 3600.0);
+        let latitude = factor * (14.0 + 57.0 / 60.0 + 10.8 / 3600.0);
+
+        // The corner keywords count from the edge of a pixel, FITS from its center.
+        let [x, y] = corner.map(|corner| center / size - corner + 0.5);
+        let world = wcs.pixel_to_world(&[x, y, x, y + 1000.0], FITS).unwrap();
+        let north = (1000.0 * size / 1000.0 * scale / 3600.0).to_radians();
+        let expected = [
+            longitude,
+            latitude,
+            longitude,
+            latitude + north.atan().to_degrees(),
+        ];
+        for (actual, expected) in world.values().iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 1e-10,
+                "{sign}: {actual} {expected}"
+            );
+        }
+    }
+}
+
+/// `WATi_nnn` of a type without distortion leave the one of `CQDISi` alone.
+#[test]
+fn wat_strings_without_a_distortion_keep_the_others() {
+    // x + 0.1 x^2 y, in degrees.
+    let polynomial = "CQDIS1  = 'Polynomial'\nDQ1     = 'NAXES: 2'\nDQ1     = 'AXIS.1: 1'\n\
+                      DQ1     = 'AXIS.2: 2'\nDQ1     = 'NTERMS: 1'\nDQ1     = 'TERM.1.COEFF: 0.1'\n\
+                      DQ1     = 'TERM.1.VAR.1: 2'\nDQ1     = 'TERM.1.VAR.2: 1'\n";
+    // On x in pixels: x + 0.001 x^2.
+    let sip = "A_2_0   = 1.0E-3\n";
+    let corrected = |x: f64, y: f64| [x + 0.1 * x * x * y, y];
+    for wat in [
+        "",
+        "WAT1_001= 'wtype=tan axtype=ra'\nWAT2_001= 'wtype=tan axtype=dec'\n",
+        "WAT1_001= 'wtype=linear'\n",
+    ] {
+        let wcs = tangent("TAN", &format!("{polynomial}{wat}")).unwrap();
+        assert_near(intermediate(&wcs, [1.0, 20.0]), corrected(0.49, -0.3));
+
+        let wcs = tangent("TAN", &format!("{sip}{polynomial}{wat}")).unwrap();
+        let x = -0.01 * (-49.0 + 1e-3 * 49.0 * 49.0);
+        assert_near(intermediate(&wcs, [1.0, 20.0]), corrected(x, -0.3));
+    }
+}
