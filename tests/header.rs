@@ -112,6 +112,7 @@ fn check_values(header: &WcsHeader, output: &str) {
 
 /// Write each representation, parse it and compare locations and transforms.
 fn check_round_trip(header: &WcsHeader, parse: impl Fn(&[[u8; 80]]) -> WcsHeader) {
+    assert_eq!(header.into_iter().len(), header.representations().len());
     for (representation, params) in header {
         let wcs = params.unwrap().into_wcs().unwrap();
         let written = wcs.to_header().unwrap();

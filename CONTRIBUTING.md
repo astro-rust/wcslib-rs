@@ -113,17 +113,22 @@ to docs.rs, those at the top of `src/lib.rs` to the items. Change both.
 ## Measure the speed
 
 ```sh
-cargo run --locked --release --example throughput
+python3 scripts/benchmark.py
 ```
 
-`benchmarks/direct.c` does the same work with direct calls of WCSLIB on Linux and
-macOS. Link both to the same system library:
+This compares the wrapper with direct calls of WCSLIB. The results are in
+[docs/performance.md](docs/performance.md).
+
+## Measure the coverage
 
 ```sh
-cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o "$TMPDIR/wcs-direct"
-"$TMPDIR/wcs-direct"
-WCSLIB_SYSTEM_HAS_FIXES=1 cargo run --locked --release --no-default-features --example throughput
+CC=/path/to/clang python3 scripts/coverage.py
 ```
+
+This prints the lines and functions that the tests run in the Rust code, the C
+shim and WCSLIB. Add `--html` for a report by line. It needs
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and a Clang with the
+LLVM version that `rustc -vV` shows, on macOS the one of `brew install llvm`.
 
 ## Run the tests under sanitizers
 
