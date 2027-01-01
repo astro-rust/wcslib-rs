@@ -370,10 +370,30 @@ impl SplitCdOptions {
         self
     }
 
-    /// Reorder the world axes to make `PCi_j` as diagonal as possible.
+    /// Try to reorder the world axes to make `PCi_j` as diagonal as possible,
+    /// with longitude directly before latitude.
     ///
-    /// All keywords of the world axes, such as `CTYPEi`, move along. The
-    /// longitude axis always comes directly before the latitude axis.
+    /// All keywords of the world axes, such as `CTYPEi`, move along. If two
+    /// axes would take the same place, WCSLIB may keep the original order.
+    /// Check the axis indices after the split.
+    ///
+    /// ```
+    /// use wcslib::fix::SplitCdOptions;
+    /// use wcslib::{PixelOrigin, WcsParams};
+    ///
+    /// # fn main() -> Result<(), wcslib::Error> {
+    /// let mut params = WcsParams::new(3)?;
+    /// params.set_ctype(&["DEC--TAN", "FREQ", "RA---TAN"])?;
+    /// // Both frequency and longitude depend on the first pixel coordinate.
+    /// params.set_cd(&[0.0, 0.0, 0.1, 1e6, 0.0, 0.0, 0.0001, -0.1, 0.0])?;
+    /// params.split_cd(SplitCdOptions::new().permute_axes())?;
+    /// let wcs = params.into_wcs()?;
+    /// let frequency = wcs.spectral_axis().unwrap();
+    /// let world = wcs.pixel_to_world_one([2.0, 0.0, 0.0], PixelOrigin::OneBased)?;
+    /// assert!((world[frequency] - 2e6).abs() < 1e-6);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn permute_axes(mut self) -> Self {
         self.permute_axes = true;

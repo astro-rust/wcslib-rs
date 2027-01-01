@@ -53,7 +53,7 @@ pub enum AxisKind {
     Time,
     /// Polarization, `STOKES`.
     Stokes,
-    /// Anything else. WCSLIB treats it as a linear axis.
+    /// Any other quantity. See [`Axis::algorithm`] for the transformation.
     Other,
 }
 
@@ -176,6 +176,23 @@ fn axis_algorithm(code: i32) -> AxisAlgorithm {
 
 impl Wcs {
     /// Describe each axis, in FITS order. Reads `wcsprm::types`.
+    ///
+    /// An axis of an unknown kind can still be logarithmic.
+    ///
+    /// ```
+    /// use wcslib::axis::{AxisAlgorithm, AxisKind};
+    /// use wcslib::{PixelOrigin, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib::Error> {
+    /// let wcs = Wcs::builder(1).ctype(["MASS-LOG"]).crval([1.0]).build()?;
+    /// let axis = &wcs.axes()[0];
+    /// assert_eq!(axis.kind, AxisKind::Other);
+    /// assert_eq!(axis.algorithm, AxisAlgorithm::Logarithmic);
+    /// let [mass] = wcs.pixel_to_world_one([1.0], PixelOrigin::OneBased)?;
+    /// assert!((mass - std::f64::consts::E).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn axes(&self) -> Vec<Axis> {
         self.axis_types()
