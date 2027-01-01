@@ -5,7 +5,7 @@ use std::ptr::{self, NonNull};
 
 use crate::alternate::Alternate;
 use crate::error::{Error, Unsupported};
-use crate::ffi::{self, ShimError};
+use crate::ffi::{self, ShimError, WCSHDR};
 use crate::header::{ParseFlags, RejectedCard};
 use crate::params::{WcsParams, slice};
 use crate::wcs::Wcs;
@@ -14,11 +14,13 @@ use crate::wcs::Wcs;
 const CARD: usize = 80;
 
 macro_rules! header_constructors {
-    ($read:path) => {
+    ($read:path, $lenient:literal) => {
         /// Read the primary WCS from contiguous 80-byte FITS header cards.
         ///
         /// Supply the header alone, without a trailing NUL. Space padding
-        /// after the `END` card is accepted.
+        /// after the `END` card is accepted. For text with line breaks, use
+        /// [`header::cards`](crate::header::cards) and
+        /// [`Self::from_header_cards`].
         ///
         /// # Errors
         ///
@@ -44,7 +46,7 @@ macro_rules! header_constructors {
         ///
         /// For headers written with older conventions, such as `RADECSYS`,
         /// `PC001001` or `CROTA2` with other non-standard cards, use
-        /// [`Wcs::from_header_cards_lenient`](crate::Wcs::from_header_cards_lenient).
+        #[doc = $lenient]
         ///
         /// # Errors
         ///
@@ -60,11 +62,17 @@ macro_rules! header_constructors {
 pub(crate) use header_constructors;
 
 impl WcsParams {
-    header_constructors!(read_params);
+    header_constructors!(
+        read_params,
+        "[`Wcs::from_header_cards_lenient`](crate::Wcs::from_header_cards_lenient)."
+    );
 }
 
 impl Wcs {
-    header_constructors!(read_wcs);
+    header_constructors!(
+        read_wcs,
+        "[`Wcs::from_header_cards_lenient`](crate::Wcs::from_header_cards_lenient)."
+    );
 }
 
 /// The `ctrl` argument of the parsers to report each rejected card.
@@ -281,11 +289,7 @@ fn run(
     } else {
         ffi::capture(call)?
     };
-    match status {
-        0 => (),
-        native::NO_MEMORY => return Err(Error::Allocation),
-        _ => return Err(ffi::wcshdr_error(function, status, ShimError::new())),
-    }
+    WCSHDR.check(function, status, &ShimError::new())?;
     let list = NonNull::new(list).ok_or(Error::Allocation)?;
     // SAFETY: the list was just returned by the shim.
     let count = unsafe { native::wcsr_list_count(list.as_ptr()) };
@@ -399,8 +403,7 @@ fn guard_lookup_distortion(card: &[u8; CARD]) -> Result<(), Error> {
 /// Refuse more axes than WCSLIB supports with a clear error.
 fn guard_axis_count(card: &[u8; CARD]) -> Result<(), Error> {
     let key = keyword(card);
-    // SAFETY: the shim returns a constant.
-    let limit = unsafe { native::wcsr_max_axes() }.unsigned_abs();
+    let limit = ffi::max_axes().unsigned_abs();
     let counts_axes = key == "NAXIS"
         || key
             .strip_prefix("WCSAXES")
@@ -481,11 +484,7 @@ pub(crate) fn starts_with_number(key: &str, prefix: &str) -> bool {
 mod native {
     use std::ffi::{c_char, c_int, c_void};
 
-    /// Status of the shim if it could not allocate.
-    pub const NO_MEMORY: c_int = -1;
-
     unsafe extern "C" {
-        pub fn wcsr_max_axes() -> c_int;
         pub fn wcsr_parse(
             header: *mut c_char,
             count: c_int,
@@ -517,6 +516,14 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_header_with_line_breaks_names_the_way_out() {
+        let text = b"CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n";
+        let error = Wcs::from_header_bytes(text).unwrap_err();
+        assert_eq!(error, Error::TruncatedCard(text.len()));
+        assert!(error.to_string().contains("header::cards"));
+    }
 
     /// WCSLIB ends the cards that it leaves with a NUL, also if it leaves all.
     #[test]

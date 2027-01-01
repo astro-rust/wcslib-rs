@@ -50,9 +50,9 @@ use crate::celestial_wcs::CelestialWcs;
 use crate::coordinates::{Coordinates, PixelOrigin, Points, Status};
 use crate::distortion::{Distortion, DistortionParams, Record, RecordValue};
 use crate::error::{CoordinateError, Error, Unsupported};
-use crate::ffi::ShimError;
+use crate::ffi::WCS;
 use crate::linear::Linear;
-use crate::wcs::{Wcs, check_status};
+use crate::wcs::Wcs;
 
 /// Which points [`CelestialWcs::footprint`] takes as the corners of an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -212,7 +212,8 @@ impl Wcs {
     ///
     /// Returns [`Error::InvalidArgument`] unless the pixel has one value per
     /// axis, [`Error::Coordinate`] if the pixel or a point next to it is
-    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB fails otherwise.
+    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB
+    /// fails otherwise.
     #[doc(alias = "local_partial_pixel_derivatives")]
     pub fn pixel_derivatives(&self, pixel: &[f64], origin: PixelOrigin) -> Result<Vec<f64>, Error> {
         let naxis = self.naxis();
@@ -328,13 +329,11 @@ impl Wcs {
         if let Some(mut prior) = prior {
             shift(&mut prior, slices);
             let distortion = Distortion::new(&prior)?;
-            let mut error = ShimError::new();
             // SAFETY: both structs are valid, and params is exclusive. The
             // shim copies the distortion.
-            let status = unsafe {
-                native::wcsr_wcs_set_prior(params.as_mut_ptr(), distortion.as_ptr(), &mut error)
-            };
-            check_status("lindist", status, error)?;
+            WCS.call("lindist", |error| unsafe {
+                native::wcsr_wcs_set_prior(params.as_mut_ptr(), distortion.as_ptr(), error)
+            })?;
         }
         let mut wcs = params.into_wcs()?;
         wcs.set_bounds_checks(self.bounds_checks());
@@ -471,9 +470,9 @@ impl Wcs {
         for group in self.table_axes().into_iter().chain([celestial]) {
             for column in 0..naxis {
                 let any = group.iter().any(|row| matrix[row * naxis + column]);
-                group
-                    .iter()
-                    .for_each(|row| matrix[row * naxis + column] = any);
+                for row in &group {
+                    matrix[row * naxis + column] = any;
+                }
             }
         }
         matrix
@@ -484,9 +483,8 @@ impl Wcs {
 /// pixel in the records `OFFSET.j`, with a default of 0.
 fn shift(prior: &mut DistortionParams, slices: &[PixelSlice]) {
     for function in prior.axes.iter_mut().flatten() {
-        let number = |value: Option<RecordValue>, default: f64| {
-            value.map_or(default, |value| value.as_f64())
-        };
+        let number =
+            |value: Option<RecordValue>, default: f64| value.map_or(default, RecordValue::as_f64);
         let variables = number(function.get("NAXES"), 0.0) as usize;
         for variable in 1..=variables.min(slices.len()) {
             let pixel_axis =
@@ -524,6 +522,10 @@ fn unit_vector([longitude, latitude]: [f64; 2]) -> [f64; 3] {
     let (sin_lon, cos_lon) = longitude.to_radians().sin_cos();
     let (sin_lat, cos_lat) = latitude.to_radians().sin_cos();
     [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]
+}
+
+fn length([x, y, z]: [f64; 3]) -> f64 {
+    x.hypot(y).hypot(z)
 }
 
 impl CelestialWcs {
@@ -614,7 +616,8 @@ impl CelestialWcs {
     /// # Errors
     ///
     /// Returns [`Error::Coordinate`] if the pixel or a point next to it is
-    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB fails otherwise.
+    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB
+    /// fails otherwise.
     #[doc(alias = "local_partial_pixel_derivatives")]
     pub fn pixel_derivatives(
         &self,
@@ -668,7 +671,7 @@ impl CelestialWcs {
     /// As for [`Self::pixel_derivatives`].
     pub fn pixel_scales_at(&self, pixel: [f64; 2], origin: PixelOrigin) -> Result<[f64; 2], Error> {
         let steps = self.direction_derivatives(pixel, origin)?;
-        Ok(steps.map(|[x, y, z]| x.hypot(y).hypot(z).to_degrees()))
+        Ok(steps.map(|step| length(step).to_degrees()))
     }
 
     /// The area of one pixel on the sky in square degrees. Otherwise as
@@ -678,8 +681,13 @@ impl CelestialWcs {
     ///
     /// As for [`Self::pixel_derivatives`].
     pub fn pixel_area_at(&self, pixel: [f64; 2], origin: PixelOrigin) -> Result<f64, Error> {
-        let [[a, b, c], [d, e, f]] = self.direction_derivatives(pixel, origin)?;
-        let area = (b * f - c * e).hypot(c * d - a * f).hypot(a * e - b * d);
+        let [u, v] = self.direction_derivatives(pixel, origin)?;
+        // The length of the cross product.
+        let area = length([
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]);
         Ok(area.to_degrees().to_degrees())
     }
 
@@ -730,6 +738,19 @@ impl CelestialWcs {
     ///
     /// The sides of a wide image are curves on the sky, which the corners do
     /// not show.
+    ///
+    /// ```
+    /// use wcslib_rust::image::ImageCorners;
+    /// use wcslib_rust::{CelestialWcs, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
+    /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
+    /// let outline = wcs.footprint_outline([20, 10], ImageCorners::PixelEdges, 50)?;
+    /// assert_eq!(outline.len(), 4 * 50);
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// # Errors
     ///

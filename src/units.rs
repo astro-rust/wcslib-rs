@@ -41,9 +41,13 @@
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt;
 
-use crate::error::{Error, ErrorKind, LibraryError};
-use crate::ffi::{self, FIELD, ShimError};
+use crate::error::Error;
+#[cfg(doc)]
+use crate::error::ErrorKind;
+use crate::ffi::{self, FIELD, ShimError, status_codes};
 use crate::flags::flags;
+
+status_codes!(CODES, wcsr_units_kind, wcsr_units_text);
 
 /// Conversion of values from one unit to another.
 ///
@@ -119,21 +123,17 @@ pub fn conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
         offset: 0.0,
         power: 1.0,
     };
-    let mut error = ShimError::new();
     // SAFETY: both strings are NUL-terminated and all outputs are valid.
-    let status = unsafe {
+    CODES.call("wcsunitse", |error| unsafe {
         native::wcsr_units_conversion(
             have.as_ptr(),
             want.as_ptr(),
             &mut result.scale,
             &mut result.offset,
             &mut result.power,
-            &mut error,
+            error,
         )
-    };
-    if status != 0 {
-        return Err(library_error("wcsunitse", status, error).into());
-    }
+    })?;
     Ok(result)
 }
 
@@ -201,21 +201,17 @@ pub fn parse(unit: &str) -> Result<ParsedUnit, Error> {
     let mut function = 0;
     let mut scale = 0.0;
     let mut exponents = [0.0; Dimension::ALL.len()];
-    let mut error = ShimError::new();
     // SAFETY: the string is NUL-terminated, all outputs are valid, and the
     // shim checks at compile time that it writes one exponent per dimension.
-    let status = unsafe {
+    CODES.call("wcsulexe", |error| unsafe {
         native::wcsr_units_parse(
             unit.as_ptr(),
             &mut function,
             &mut scale,
             exponents.as_mut_ptr(),
-            &mut error,
+            error,
         )
-    };
-    if status != 0 {
-        return Err(library_error("wcsulexe", status, error).into());
-    }
+    })?;
     let function = match function {
         0 => None,
         1 => Some(UnitFunction::Log10),
@@ -453,7 +449,7 @@ pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<TranslatedUnit
         )
     };
     if status > 0 {
-        return Err(library_error("wcsutrne", status, error).into());
+        return Err(CODES.error("wcsutrne", status, &error).into());
     }
     let translated = ffi::string_from_field(&field);
     let is_ambiguous = status == native::AMBIGUOUS;
@@ -477,12 +473,6 @@ fn unit_field(unit: &str) -> Result<[c_char; FIELD], Error> {
     ffi::field_from_str("unit", unit)
 }
 
-fn library_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
-    // SAFETY: the shim returns null or a constant string of WCSLIB.
-    let fallback = unsafe { ffi::status_text(native::wcsr_units_errmsg(status)) };
-    error.into_library_error(function, ErrorKind::InvalidUnit, status, &fallback)
-}
-
 /// # Safety
 ///
 /// `text` must point to a constant NUL-terminated string.
@@ -502,7 +492,6 @@ mod native {
     pub const AMBIGUOUS: c_int = -2;
 
     unsafe extern "C" {
-        pub fn wcsr_units_errmsg(status: c_int) -> *const c_char;
         pub fn wcsr_units_dimension_name(dimension: c_int) -> *const c_char;
         pub fn wcsr_units_dimension_unit(dimension: c_int) -> *const c_char;
         pub fn wcsr_units_parse(

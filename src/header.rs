@@ -85,6 +85,8 @@ mod write;
 
 use std::ffi::c_int;
 use std::fmt;
+use std::iter::Enumerate;
+use std::slice;
 
 use crate::alternate::Alternate;
 use crate::celestial_wcs::CelestialWcs;
@@ -329,12 +331,14 @@ impl ParseOptions {
     ///
     /// Good to check whether a header conforms to the standard. Many real
     /// images have `CROTAn` or `EPOCH` and do not.
+    #[must_use]
     pub fn strict() -> Self {
         Self::new(ParseFlags::STRICT)
     }
 
     /// Accept the published standard with its deprecated keywords, and ignore
     /// everything else ([`ParseFlags::NONE`]).
+    #[must_use]
     pub fn standard() -> Self {
         Self::new(ParseFlags::NONE)
     }
@@ -343,6 +347,7 @@ impl ParseOptions {
     /// everything else ([`ParseFlags::ALL`]).
     ///
     /// Astropy does this by default.
+    #[must_use]
     pub fn relaxed() -> Self {
         Self::new(ParseFlags::ALL)
     }
@@ -542,6 +547,7 @@ impl WcsHeader {
 
     /// Key and location of all representations, in WCSLIB's order: images,
     /// image arrays by column, pixel lists, each sorted by key.
+    #[must_use]
     pub fn representations(&self) -> &[Representation] {
         &self.representations
     }
@@ -658,17 +664,20 @@ impl WcsHeader {
     /// All representations with their keyword values, in the order of
     /// [`Self::representations`].
     ///
-    /// The result is an error if WCSLIB cannot allocate.
-    pub fn iter(&self) -> impl Iterator<Item = (&Representation, Result<WcsParams, Error>)> {
-        self.representations
-            .iter()
-            .enumerate()
-            .map(|(index, representation)| (representation, self.parsed.params(index)))
+    /// The values are copied step by step. The result is an error if WCSLIB
+    /// cannot allocate.
+    #[must_use]
+    pub fn iter(&self) -> RepresentationIter<'_> {
+        RepresentationIter {
+            parsed: &self.parsed,
+            representations: self.representations.iter().enumerate(),
+        }
     }
 
     /// The cards that WCSLIB rejected, in header order.
     ///
     /// Which cards these are depends on the [`ParseFlags`].
+    #[must_use]
     pub fn rejected(&self) -> &[RejectedCard] {
         &self.rejected
     }
@@ -678,6 +687,7 @@ impl WcsHeader {
     ///
     /// Rejected cards are not among them. Combine these cards with those of
     /// [`Wcs::to_header`] to replace the WCS of a header.
+    #[must_use]
     pub fn other_cards(&self) -> &[[u8; 80]] {
         &self.parsed.remaining
     }
@@ -685,11 +695,41 @@ impl WcsHeader {
 
 impl<'a> IntoIterator for &'a WcsHeader {
     type Item = (&'a Representation, Result<WcsParams, Error>);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
+    type IntoIter = RepresentationIter<'a>;
 
-    /// As [`WcsHeader::iter`], with all values copied first.
+    /// As [`WcsHeader::iter`].
     fn into_iter(self) -> Self::IntoIter {
-        self.iter().collect::<Vec<_>>().into_iter()
+        self.iter()
+    }
+}
+
+/// Iterator over the representations of a [`WcsHeader`], made by
+/// [`WcsHeader::iter`].
+pub struct RepresentationIter<'a> {
+    parsed: &'a ParsedHeader,
+    representations: Enumerate<slice::Iter<'a, Representation>>,
+}
+
+impl<'a> Iterator for RepresentationIter<'a> {
+    type Item = (&'a Representation, Result<WcsParams, Error>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (index, representation) = self.representations.next()?;
+        Some((representation, self.parsed.params(index)))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.representations.size_hint()
+    }
+}
+
+impl ExactSizeIterator for RepresentationIter<'_> {}
+
+impl fmt::Debug for RepresentationIter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RepresentationIter")
+            .field("representations", &self.representations)
+            .finish_non_exhaustive()
     }
 }
 

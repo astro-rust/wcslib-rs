@@ -4,9 +4,11 @@ use std::ffi::{c_char, c_int, c_longlong, c_uint, c_void};
 use std::ptr::{self, NonNull};
 
 use crate::error::Error;
-use crate::ffi::{self, ShimError, str_from_field};
+use crate::ffi::{self, ShimError, status_codes, str_from_field};
 
 use super::parser::check_characters;
+
+status_codes!(CODES, wcsr_records_kind, wcsr_records_text);
 
 /// The value of a keyword.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,18 +103,7 @@ pub fn fits_records(cards: &[[u8; 80]]) -> Result<Vec<FitsRecord>, Error> {
     // value.
     let status = unsafe { native::wcsr_records_parse(cards.as_ptr().cast(), count, &mut list) };
     let keys = NonNull::new(list).map(Keys);
-    if status != 0 {
-        // SAFETY: the shim accepts any status and returns a static string.
-        let (kind, text) = unsafe {
-            (
-                crate::error::ErrorKind::from_shim(native::wcsr_records_kind(status)),
-                ffi::status_text(native::wcsr_records_text(status)),
-            )
-        };
-        return Err(ShimError::new()
-            .into_library_error("fitshdr", kind, status, &text)
-            .into());
-    }
+    CODES.check("fitshdr", status, &ShimError::new())?;
     let keys = keys.ok_or(Error::Allocation)?;
     let mut records: Vec<FitsRecord> = Vec::with_capacity(cards.len());
     for index in 0..count {
@@ -181,6 +172,11 @@ struct NativeRecord {
     text: [c_char; 80],
     comment: [c_char; 88],
 }
+
+const _: () = assert!(
+    size_of::<NativeRecord>()
+        == size_of::<[c_int; 3]>() + 12 + size_of::<c_longlong>() + size_of::<[f64; 2]>() + 80 + 88
+);
 
 impl NativeRecord {
     fn new() -> Self {
@@ -270,7 +266,5 @@ mod native {
             output: *mut NativeRecord,
         ) -> c_int;
         pub fn wcsr_records_free(keys: *mut c_void);
-        pub fn wcsr_records_kind(status: c_int) -> c_int;
-        pub fn wcsr_records_text(status: c_int) -> *const c_char;
     }
 }

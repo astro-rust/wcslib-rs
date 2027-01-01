@@ -17,7 +17,27 @@
 //! [`from_header_bytes_lenient`]: CelestialWcs::from_header_bytes_lenient
 //! [wrapped]: guide#what-is-wrapped
 #![doc = include_str!("../README.md")]
-#![warn(missing_docs)]
+#![warn(missing_docs, clippy::pedantic)]
+#![warn(clippy::undocumented_unsafe_blocks, clippy::unnecessary_safety_comment)]
+#![allow(
+    clippy::borrow_as_ptr,
+    reason = "a borrow that becomes a pointer argument lives until the end of the call"
+)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "counts and indices are checked before they become a number of C"
+)]
+#![allow(
+    clippy::similar_names,
+    reason = "`axis` and `axes` are the right words"
+)]
+#![allow(
+    clippy::float_cmp,
+    reason = "exact values mark a keyword that is not given and a neutral element"
+)]
 
 // Run the examples of the usage page as tests.
 #[cfg(doctest)]
@@ -105,8 +125,9 @@ pub struct Library {
 /// assert!(library.version >= (8, 10, 0));
 /// ```
 #[doc(alias = "wcslib_version")]
+#[must_use]
 pub fn library() -> Library {
-    let [major, minor, patch] = ffi::version().map(i32::unsigned_abs);
+    let [major, minor, patch] = ffi::version();
     Library {
         version: (major, minor, patch),
         bundled: cfg!(wcslib_bundled),

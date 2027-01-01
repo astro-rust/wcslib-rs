@@ -233,6 +233,14 @@ fn an_invalid_keyword_changes_nothing() {
     ));
     assert!(is_invalid(params.set_image_array_column(Some(1000))));
     assert_eq!(params.pixel_list_columns(), [None; 2]);
+
+    params.set_aux_keywords(&pih_aux()).unwrap();
+    let invalid = AuxKeywords {
+        rsun_ref: Some(f64::NAN),
+        ..AuxKeywords::default()
+    };
+    assert!(params.set_aux_keywords(&invalid).is_err());
+    assert_eq!(params.aux_keywords(), pih_aux());
 }
 
 #[test]

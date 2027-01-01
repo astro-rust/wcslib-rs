@@ -2,8 +2,6 @@
 // spectral frame, the auxiliary struct, and the parts that wcsset() sets up.
 #include "wcsr.h"
 
-#include <stddef.h>
-
 // Axes -----------------------------------------------------------------------
 
 WCSR_AXIS_TEXTS(cname)

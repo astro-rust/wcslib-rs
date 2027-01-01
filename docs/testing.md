@@ -18,8 +18,8 @@
 
 | Code | Lines | Functions |
 | --- | ---: | ---: |
-| Rust | 6217 of 6359 (98%) | 1014 of 1030 (98%) |
-| C shim | 1421 of 1641 (87%) | 255 of 259 (98%) |
+| Rust | 6107 of 6245 (98%) | 1058 of 1078 (98%) |
+| C shim | 1513 of 1625 (93%) | 259 of 259 (100%) |
 | WCSLIB | 24070 of 31380 (77%) | 398 of 553 (72%) |
 
 The examples in the documentation are not counted. Most of what is missing in the

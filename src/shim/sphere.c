@@ -1,3 +1,4 @@
+// Rotations and offsets on the sphere: sph.h. These functions cannot fail.
 #include <sph.h>
 #include <wcstrig.h>
 

@@ -21,19 +21,14 @@ _Static_assert(NDIMENSION == WCSUNITS_NTYPE,
 // Results of wcsr_units_translate() besides an error status.
 enum { WCSR_UNITS_UNCHANGED = -1, WCSR_UNITS_TRANSLATED = 0, WCSR_UNITS_AMBIGUOUS = -2 };
 
-static int finish(int status, struct wcserr **err, struct wcsr_error *error)
+int wcsr_units_kind(int status)
 {
-    wcsr_copy_error(*err, error);
-    wcserr_clear(err);
-    return status;
+    return status > 0 ? WCSR_KIND_INVALID_UNIT : WCSR_KIND_OTHER;
 }
 
-const char *wcsr_units_errmsg(int status)
+const char *wcsr_units_text(int status)
 {
-    if (status < 0 || status > UNITSERR_UNSAFE_TRANS) {
-        return NULL;
-    }
-    return wcsunits_errmsg[status];
+    return status >= 0 && status <= UNITSERR_UNSAFE_TRANS ? wcsunits_errmsg[status] : NULL;
 }
 
 const char *wcsr_units_dimension_name(int dimension)
@@ -57,7 +52,7 @@ int wcsr_units_parse(const char *unit, int *function, double *scale,
             exponents[i] = units[dimensions[i]];
         }
     }
-    return finish(status, &err, error);
+    return wcsr_take_error(status, &err, error);
 }
 
 int wcsr_units_conversion(const char *have, const char *want, double *scale,
@@ -65,7 +60,7 @@ int wcsr_units_conversion(const char *have, const char *want, double *scale,
 {
     struct wcserr *err = NULL;
     int status = wcsunitse(have, want, scale, offset, power, &err);
-    return finish(status, &err, error);
+    return wcsr_take_error(status, &err, error);
 }
 
 // Translates in place. unit is a character array of 72 bytes.
@@ -80,5 +75,5 @@ int wcsr_units_translate(int seconds, int hours, int days, char unit[72],
     } else if (status < 0) {
         status = WCSR_UNITS_UNCHANGED;
     }
-    return finish(status, &err, error);
+    return wcsr_take_error(status, &err, error);
 }
