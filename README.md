@@ -104,7 +104,7 @@ Xcode command line tools on macOS, the Visual Studio C++ Build Tools on Windows
 (MSVC target). For the browser, see [below](#browser).
 
 The bundled library is WCSLIB 8.10 with
-[fixes](https://github.com/astro-rust/wcslib-mirror/blob/faa31ea6a503b888ae172837695ae2615b93e9ff/FIXES.md). The
+[fixes](https://github.com/astro-rust/wcslib-mirror/blob/600a99e6f467834857beeb3f012d5fe037e5728b/FIXES.md). The
 list ends with the changes that existing programs may notice. [`library()`]
 returns the version in use. In a Git checkout, run `git submodule update --init` first.
 
@@ -116,7 +116,7 @@ have them yet, so build the commit that this crate is tested with:
 ```sh
 git clone https://github.com/astro-rust/wcslib-mirror.git
 cd wcslib-mirror
-git checkout faa31ea6a503b888ae172837695ae2615b93e9ff
+git checkout 600a99e6f467834857beeb3f012d5fe037e5728b
 ./configure --prefix="$HOME/wcslib" --disable-fortran --disable-flex \
     --without-pgplot --without-cfitsio
 make && make install
