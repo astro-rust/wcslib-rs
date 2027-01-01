@@ -819,3 +819,55 @@ fn sip_provides_the_second_axis() {
     assert!((world.values()[0] - 20.28).abs() < 1e-12);
     assert_eq!(world.values()[1], 20.0);
 }
+
+/// Parameters in column 100: written if the keyword has at most eight
+/// characters, an error if not, because FITS has no other form for it.
+#[test]
+fn table_keywords_are_never_cut() {
+    for (key, index, in_array, in_list) in [
+        (' ', 10, Ok("1V100_10"), Ok("TV100_10")),
+        ('A', 9, Ok("1V100_9A"), Ok("TV100_9A")),
+        ('A', 10, Err("1V100_10A"), Err("TV100_10A")),
+    ] {
+        let image = Wcs::from_header_cards(&cards(&format!(
+            "CTYPE1  = 'RA---TPV'\nCTYPE2  = 'DEC--TPV'\nCDELT1  = -0.01\nCDELT2  = 0.01\n\
+             {:<8}= 0.005\n",
+            format!("PV1_{index}")
+        )))
+        .unwrap();
+        let world = |wcs: &Wcs| wcs.pixel_to_world(&[40.0, 80.0], FITS).unwrap();
+        for (is_list, expected) in [(false, in_array), (true, in_list)] {
+            let mut params = image.to_params().unwrap();
+            params.set_alternate(key).unwrap();
+            if is_list {
+                params
+                    .set_pixel_list_columns(&[Some(100), Some(101)])
+                    .unwrap();
+            } else {
+                params.set_image_array_column(Some(100)).unwrap();
+            }
+            let wcs = params.into_wcs().unwrap();
+            match (wcs.to_header(), expected) {
+                (Ok(written), Ok(keyword)) => {
+                    assert!(names(&written, keyword), "{keyword}");
+                    let header =
+                        WcsHeader::parse_table_cards(&written, &ParseOptions::standard()).unwrap();
+                    assert_eq!(header.representations().len(), 1, "{keyword}");
+                    let (_, params) = header.iter().next().unwrap();
+                    let again = params.unwrap().into_wcs().unwrap();
+                    assert_near(
+                        world(&again).values().try_into().unwrap(),
+                        world(&wcs).values().try_into().unwrap(),
+                    );
+                }
+                // The error has the message of WCSLIB.
+                (Err(Error::Library(error)), Err(keyword)) => {
+                    assert_eq!(error.function, "wcshdo");
+                    assert_eq!(error.kind, ErrorKind::InvalidParameter);
+                    assert!(error.message.contains(keyword), "{error}");
+                }
+                (result, expected) => panic!("{result:?}, expected {expected:?}"),
+            }
+        }
+    }
+}
