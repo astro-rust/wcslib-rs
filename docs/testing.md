@@ -9,6 +9,7 @@
 | Examples in the documentation | Assertions | `src/`, `README.md`, `docs/usage.md` | Linux, macOS, Windows |
 | Astropy | `astropy.wcs`. It also calls WCSLIB, so this tests the wrapper, not the mathematics | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
 | Sanitizers | Nothing: they stop at memory errors, leaks and undefined behavior in the C code | `scripts/test-sanitizers.sh` | Linux |
+| System library | The same tests with an installed WCSLIB that has the fixes | `.github/workflows/ci.yml` | Linux |
 | WebAssembly | The same tests in Node, without two that need threads | `scripts/check-browser.sh` | Linux |
 
 [Commands](../AGENTS.md#commands)
@@ -54,6 +55,7 @@ flowchart LR
 ```sh
 git clone --branch fixes https://github.com/astro-rust/wcslib-mirror.git
 cd wcslib-mirror
+touch configure  # Otherwise make may run it again, without these options
 ./configure --disable-fortran --disable-flex --without-pgplot --without-cfitsio
 make -C C FUZZCC=clang FUZZTIME=600 fuzz
 ```

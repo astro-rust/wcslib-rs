@@ -1,0 +1,121 @@
+# Publishes both crates when a tag v* is pushed. RELEASING.md explains each step.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Everything except the publication and the GitHub release
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  check:
+    name: Tag, version and change log
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      pending: ${{ steps.check.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # with main
+          submodules: true
+          persist-credentials: false
+      - id: check
+        env:
+          DRY_RUN: ${{ inputs.dry-run || false }}
+        run: |
+          if [[ "$DRY_RUN" == true ]]; then
+            python3 scripts/release.py check
+          else
+            python3 scripts/release.py check --ref "$GITHUB_REF"
+          fi
+      - run: python3 scripts/release.py notes | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    name: CI
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  # Packs and builds both crates as Cargo does before an upload, without a token.
+  package:
+    name: Dry run of the publication
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo publish --locked --workspace --dry-run
+
+  publish:
+    name: Publish on crates.io
+    needs: [check, ci, package]
+    if: ${{ !inputs.dry-run && needs.check.outputs.pending != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # for the short-lived token of crates.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # Cargo publishes wcslib-src first and waits until it is in the index.
+      # The job above built the archives, so no build script runs with the token.
+      - run: |
+          for name in $PENDING; do packages+=(--package "$name"); done
+          cargo publish --locked --no-verify "${packages[@]}"
+        env:
+          PENDING: ${{ needs.check.outputs.pending }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  github-release:
+    name: GitHub release
+    needs: [check, ci, package, publish]
+    # Also when both crates were on crates.io before, as for the first version.
+    if: >-
+      ${{ !cancelled() && !inputs.dry-run
+      && needs.ci.result == 'success' && needs.package.result == 'success'
+      && (needs.publish.result == 'success'
+      || (needs.publish.result == 'skipped' && needs.check.outputs.pending == '')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 scripts/release.py notes > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -48,9 +48,9 @@ You need the latest stable Rust and a C11 compiler. The C source is in the crate
 
 | Platform that CI tests | C compiler |
 | --- | --- |
-| Linux, x86-64 | GCC or Clang |
+| Linux, x86-64 and ARM64 | GCC or Clang |
 | macOS, Apple silicon | Xcode command line tools |
-| Windows, x86-64, MSVC target | Visual Studio C++ Build Tools |
+| Windows, x86-64 | Visual Studio C++ Build Tools, or GCC for the GNU target |
 | WebAssembly, `wasm32-unknown-emscripten` | Emscripten, see [Browser](#browser) |
 
 ## Find your way

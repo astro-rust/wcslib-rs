@@ -49,7 +49,7 @@ compiler, and [uv](https://docs.astral.sh/uv/) for the Python checks.
 | Node and browser, with Emscripten | `bash scripts/check-browser.sh "$(mktemp -d)"` |
 | System library, [set up](docs/wcslib-fixes.md#use-a-system-library) first | `cargo test --locked --no-default-features` |
 
-CI runs all of them except the second implementation and the system library. Before a pull request, run the tests, format,
+CI runs all of them except the second implementation. Before a pull request, run the tests, format,
 lint and documentation, and the checks of what you changed.
 
 ## Rules

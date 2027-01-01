@@ -15,5 +15,5 @@ The first version: an experimental wrapper of the C library WCSLIB 8.10.
 - **Work with a WCS**: build it from values, select axes, cut out and bin, compare,
   translate spectral axes, pixel sizes and footprints.
 
-The crate `wcslib-src` 8.10.0 compiles WCSLIB 8.10 with fixes that its author has
+The crate `wcslib-src` compiles WCSLIB 8.10 with fixes that its author has
 not reviewed. CI tests Linux, macOS, Windows and Emscripten.

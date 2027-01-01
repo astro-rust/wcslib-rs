@@ -27,6 +27,7 @@ tested with:
 git clone https://github.com/astro-rust/wcslib-mirror.git
 cd wcslib-mirror
 git checkout 264d898bf6217e781865f93705a392ea6cc04c98
+touch configure  # Otherwise make may run it again, without these options
 ./configure --prefix="$HOME/wcslib" --disable-fortran --disable-flex \
     --without-pgplot --without-cfitsio
 make && make install
