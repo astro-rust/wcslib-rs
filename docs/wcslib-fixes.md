@@ -12,7 +12,7 @@ WCSLIB.
 | Who made the fixes? | The astro-rust project, with the help of AI coding agents, as the commits say. WCSLIB's author, Mark Calabretta, has not reviewed them |
 | Does he get them? | Yes, they are being sent to him. The column "Upstream status" of [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/fixes/FIXES.md) says which were reported |
 | Do results change? | Some do. `FIXES.md` ends with the changes that existing programs may notice |
-| How were they checked? | See [testing](testing.md#how-wcslib-was-tested) |
+| How were they checked? | See [testing](testing.md#wcslib-itself) |
 | Where is the original? | At the [home page of WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/), and in the mirror at the tag [`v8.10`](https://github.com/astro-rust/wcslib-mirror/tree/v8.10) |
 
 ## How the crate uses them
