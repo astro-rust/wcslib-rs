@@ -2,7 +2,7 @@
 
 The C library [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) by Mark
 Calabretta, built and linked for the crate
-[`wcslib_rust`](https://github.com/astro-rust/wcslib_rust). Use that crate for a
+[`wcslib_rust`](https://github.com/astro-rust/wcslib-rs). Use that crate for a
 Rust API. This one has none.
 
 | Feature | Library |
@@ -11,6 +11,12 @@ Rust API. This one has none.
 | none | An installed WCSLIB 8.10 or later with the same fixes, found with `pkg-config`. Confirm the fixes with `WCSLIB_SYSTEM_HAS_FIXES=1` |
 
 ## The bundled source
+
+The version of this crate is its own, not that of WCSLIB.
+
+| `wcslib-src` | WCSLIB |
+| --- | --- |
+| 0.1.0 | 8.10 with fixes |
 
 It is **WCSLIB 8.10 plus the fixes listed in
 [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md)**.

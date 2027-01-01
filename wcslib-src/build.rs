@@ -30,7 +30,7 @@ fn main() {
              https://github.com/astro-rust/wcslib-mirror, which no WCSLIB release has yet. \
              Use the default feature `bundled`, or install a library built from this branch \
              and set WCSLIB_SYSTEM_HAS_FIXES=1. The commands are in \
-             https://github.com/astro-rust/wcslib_rust#system-library"
+             https://github.com/astro-rust/wcslib-rs#system-library"
         );
         let emscripten = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "emscripten");
         pkg_config::Config::new()
