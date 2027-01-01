@@ -9,7 +9,7 @@ use wcslib_rust::header::{
     WriteFlags, WriteOptions, fits_records,
 };
 use wcslib_rust::keywords::PsCard;
-use wcslib_rust::{Alternate, Error, PixelOrigin, Wcs, WcsParams};
+use wcslib_rust::{Alternate, CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
 
 const IMAGE: &str = "NAXIS   = 2\n\
     CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n\
@@ -813,4 +813,45 @@ fn keyword_records_of_wcslib() {
     // The cards after END that the program does not see.
     let trailing = records.filter(|record| record.defects.contains(&RecordDefect::AfterEnd));
     assert_eq!(trailing.count(), 3);
+}
+
+/// FITS allows only the characters 32 to 126 in a card. Every function that
+/// reads one returns an error before WCSLIB sees another character.
+#[test]
+fn cards_with_control_characters_are_an_error() {
+    let valid = cards("PV2_2   =    0.20902885741097\nPV2_2A  =    0.20902885741097");
+    let options = [
+        ParseOptions::strict(),
+        ParseOptions::standard(),
+        ParseOptions::relaxed(),
+        ParseOptions::relaxed().report_ignored(),
+    ];
+    for byte in (0..b' ').chain(127..=255) {
+        // In the keyword, in the value, and at the end of the card.
+        for position in [3, 32, 79] {
+            let mut cards = valid.clone();
+            cards[1][position] = byte;
+            let bytes = cards.as_flattened();
+            let mut errors = vec![
+                fits_records(&cards).err(),
+                Wcs::from_header_cards(&cards).err(),
+                Wcs::from_header_bytes(bytes).err(),
+                Wcs::from_header_cards_lenient(&cards).err(),
+                Wcs::from_header_bytes_lenient(bytes).err(),
+                WcsParams::from_header_cards(&cards).err(),
+                CelestialWcs::from_header_cards(&cards).err(),
+            ];
+            for options in &options {
+                errors.extend([
+                    WcsHeader::parse_cards(&cards, options).err(),
+                    WcsHeader::parse_bytes(bytes, options).err(),
+                    WcsHeader::parse_table_cards(&cards, options).err(),
+                    WcsHeader::parse_table_bytes(bytes, options).err(),
+                ]);
+            }
+            for error in errors {
+                assert_eq!(error, Some(Error::InvalidCard(1)), "{byte} at {position}");
+            }
+        }
+    }
 }
