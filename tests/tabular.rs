@@ -5,6 +5,7 @@ mod common;
 use common::cards;
 #[cfg(wcslib_fixes)]
 use wcslib_rust::ErrorKind;
+use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::tabular::{TableAxis, Tabular};
 use wcslib_rust::{CelestialWcs, Error, Wcs, WcsParams};
 
@@ -231,7 +232,7 @@ fn inconsistent_table_parameters_are_errors() {
             #[cfg(wcslib_fixes)]
             assert!(
                 matches!(&error, Error::Library(error) if error.kind == ErrorKind::InvalidTable)
-                    || error == Error::RejectedWcsCards(1),
+                    || matches!(error, Error::RejectedWcsCards { count: 1, .. }),
                 "{error}"
             );
             #[cfg(not(wcslib_fixes))]
@@ -461,7 +462,10 @@ PS1_1A  = 'WAVELENGTH'";
             .unwrap();
         assert_eq!(outside.status, [0b011, 0b100]);
 
-        let alternate = WcsParams::from_fits_cards_with_key(&cards(TWO_TABLES), 'A').unwrap();
+        let alternate = WcsHeader::parse(&cards(TWO_TABLES), &ParseOptions::default())
+            .unwrap()
+            .params('A')
+            .unwrap();
         assert_eq!(alternate.table_requests()[0].extname, "OTHER");
     }
 
@@ -637,7 +641,9 @@ PS1_1A  = 'WAVELENGTH'";
             let _ = CelestialWcs::from_fits_cards(&cards);
             let _ = Wcs::from_header_bytes(&cards.concat());
             let key = [' ', 'A'][random.below(2)];
-            let Ok(params) = WcsParams::from_fits_cards_with_key(&cards, key) else {
+            let Ok(params) = WcsHeader::parse(&cards, &ParseOptions::default())
+                .and_then(|header| header.params(key))
+            else {
                 continue;
             };
             let mut length = 0;
