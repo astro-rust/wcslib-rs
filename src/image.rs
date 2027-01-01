@@ -610,11 +610,23 @@ impl CelestialWcs {
     /// axes have the same scale and a right angle, and there is no distortion.
     ///
     /// The matrix of the pixel scales times its transpose, divided by the area
-    /// of a pixel, is then the unit matrix. `tolerance` is the largest
-    /// difference of an element. Astropy uses 1e-5 by default, and returns the
-    /// opposite answer.
+    /// of a pixel, is then the unit matrix. Each absolute difference must be
+    /// strictly below `tolerance`, so use a positive value. Astropy uses 1e-5
+    /// by default and returns the opposite answer.
     ///
     /// TPV, TNX, ZPX and DSS are distortions here, but not in Astropy.
+    ///
+    /// ```
+    /// use wcslib::{CelestialWcs, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib::Error> {
+    /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).cdelt([-0.25, 0.25]);
+    /// let image = CelestialWcs::try_from(wcs.build()?)?;
+    /// assert!(image.has_square_pixels(1e-5));
+    /// assert!(!image.has_square_pixels(0.0));
+    /// # Ok(())
+    /// # }
+    /// ```
     #[doc(alias = "is_proj_plane_distorted")]
     #[must_use]
     pub fn has_square_pixels(&self, tolerance: f64) -> bool {
@@ -717,8 +729,9 @@ impl CelestialWcs {
         Ok(steps.map(|step| length(step).to_degrees()))
     }
 
-    /// The area of one pixel on the sky in square degrees. Otherwise as
-    /// [`Self::pixel_scales_at`].
+    /// Local area scale on the sky in square degrees per pixel, from the
+    /// direction derivatives used by [`Self::pixel_scales_at`]. A finite pixel
+    /// can cover a different area.
     ///
     /// # Errors
     ///
