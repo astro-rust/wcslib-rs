@@ -315,7 +315,7 @@ fn celestial_setup_agrees_with_a_standalone_transformation() {
         params.set_ctype(&["GLON-CAR", "GLAT-CAR"]).unwrap();
         params.set_crval(&crval).unwrap();
         params.set_lonpole(Some(lonpole));
-        params.set_latpole(Some(latpole));
+        params.set_latpole(latpole);
         let mut builder = Celestial::builder(ProjectionBuilder::new(ProjectionCode::Car), crval)
             .lonpole(lonpole)
             .latpole(latpole);
