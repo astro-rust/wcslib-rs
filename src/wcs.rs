@@ -188,7 +188,7 @@ impl Wcs {
         Some(ffi::str_from_field(field))
     }
 
-    /// Zero-based index of the spectral axis.
+    /// Zero-based index of the first spectral axis. [`Self::spectral`] extracts all of them.
     #[doc(alias = "spec")]
     pub fn spectral_axis(&self) -> Option<usize> {
         self.axis(native::wcsr_get_spec)

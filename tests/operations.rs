@@ -184,6 +184,19 @@ fn tiles_can_be_far_apart() {
 }
 
 #[test]
+fn spectral_keeps_all_spectral_axes_in_order() -> Result<(), Error> {
+    let wcs = Wcs::builder(3)
+        .ctype(["TIME", "WAVE", "FREQ"])
+        .cdelt([10.0, 0.5, 4.0])
+        .build()?;
+    assert_eq!(wcs.spectral_axis(), Some(1));
+    let spectra = wcs.spectral()?;
+    assert_eq!(spectra.ctype(), ["WAVE", "FREQ"]);
+    assert_eq!(spectra.pixel_to_world_one([2.0, 3.0], FITS)?, [1.0, 12.0]);
+    Ok(())
+}
+
+#[test]
 fn celestial_is_the_sky_plane_of_a_cube() {
     let cube = four_axes().into_wcs().unwrap();
     let sky = cube.celestial().unwrap();
