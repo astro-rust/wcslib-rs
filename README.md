@@ -141,8 +141,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 [Astropy high-level WCS API](https://docs.astropy.org/en/stable/wcs/wcsapi.html)
 
 For an equatorial WCS, the Rust result is `[RA_deg, Dec_deg]` even when the
-header lists latitude first or uses another angular unit. `ctype` gives the
-axis types in longitude and latitude order. `celestial_axis_indices()` gives
+header lists latitude first or uses another angular unit. `longitude_ctype`
+and `latitude_ctype` give the axis types. `celestial_axis_indices()` gives
 both zero-based FITS axis indices in that same order, for example `[1, 0]`
 when `CTYPE1` is declination and `CTYPE2` is right ascension. `radesys` gives
 the reference system when applicable. Retain the header for metadata such as
