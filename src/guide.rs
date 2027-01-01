@@ -157,8 +157,7 @@
 //! A header can describe its pixels several times. [`WcsHeader`](crate::header::WcsHeader) parses it once.
 //!
 //! ```
-//! use wcslib_rust::header::{ParseOptions, WcsHeader};
-//! use wcslib_rust::{CelestialWcs, header};
+//! use wcslib_rust::header::{self, ParseOptions, WcsHeader};
 //!
 //! let cards = header::cards([
 //!     "CTYPE1  = 'RA---TAN'",
@@ -169,7 +168,7 @@
 //! let header = WcsHeader::parse_cards(&cards, &ParseOptions::default())?;
 //! let keys: String = header.alternates().map(char::from).collect();
 //! assert_eq!(keys, " G"); // a space is the primary
-//! let galactic = CelestialWcs::try_from(header.wcs('G')?)?;
+//! let galactic = header.celestial('G')?; // `wcs('G')` for other axes than the sky
 //! assert_eq!(galactic.longitude_ctype(), "GLON-TAN");
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
@@ -204,11 +203,12 @@
 //! # Load the tables of a `-TAB` axis
 //!
 //! A `-TAB` axis keeps its coordinates in a binary table of the same file. The
-//! closure gets each request and reads the column with your FITS library.
+//! closure gets each request and reads the column with your FITS library. It can use
+//! `?` on any error.
 //!
 //! ```
 //! use wcslib_rust::tabular::TableData;
-//! use wcslib_rust::{Error, PixelOrigin, WcsParams, header};
+//! use wcslib_rust::{PixelOrigin, WcsParams, header};
 //!
 //! let cards = header::cards([
 //!     "CTYPE1  = 'WAVE-TAB'",
@@ -217,11 +217,13 @@
 //!     "PS1_0   = 'WCS-TABLE'",
 //!     "PS1_1   = 'WAVELENGTH'",
 //! ])?;
-//! let wcs = WcsParams::from_header_cards(&cards)?.into_wcs_with_tables(|request| {
+//! let mut params = WcsParams::from_header_cards(&cards)?;
+//! params.load_tables(|request| {
 //!     assert_eq!((&*request.extname, &*request.column), ("WCS-TABLE", "WAVELENGTH"));
 //!     // Lengths in the order of TDIMn, the reverse of a NumPy shape.
-//!     Ok::<_, Error>(TableData::new([4.0e-7, 5.0e-7, 7.0e-7], [1, 3]))
+//!     Ok(TableData::new([4.0e-7, 5.0e-7, 7.0e-7], [1, 3]))
 //! })?;
+//! let wcs = params.into_wcs()?;
 //! let [wavelength] = wcs.pixel_to_world_one([2.5], PixelOrigin::OneBased)?;
 //! assert!((wavelength - 6.0e-7).abs() < 1e-18);
 //! # Ok::<(), wcslib_rust::Error>(())
@@ -476,6 +478,7 @@
 //! | Speed with distortions | WCSLIB transforms distorted coordinates one row at a time. Expect much more time per row |
 //! | `CD` and `PC` in one header | Not allowed by the standard, but accepted. See [`MatrixForm`](crate::keywords::MatrixForm) |
 //! | Header without a WCS | The short constructors return [`Error::NoPrimaryWcs`], where WCSLIB itself has a linear default |
+//! | A part that is not there | An operation that needs it, such as [`Wcs::spectral`], returns an error. A view, such as [`Wcs::spectral_axis`], returns `None`. See [`error`](mod@crate::error) |
 //! | Pixels outside the image | Valid: the image size does not limit a transform |
 //!
 //! # Coming from Astropy
@@ -484,7 +487,7 @@
 //! | --- | --- |
 //! | `WCS(header)` | [`Wcs::from_header_bytes_lenient`], which also returns what it repaired. [`Wcs::from_header_bytes`] refuses such headers |
 //! | `WCS(header, key='A')` | [`WcsHeader::wcs`](crate::header::WcsHeader::wcs)`('A')` |
-//! | `WCS(header, fobj=hdulist)` | [`WcsParams::into_wcs_with_tables`] for `-TAB`. Distortions in lookup tables are not supported |
+//! | `WCS(header, fobj=hdulist)` | [`WcsParams::load_tables`] for `-TAB`. Distortions in lookup tables are not supported |
 //! | `WCS(naxis=2)` | [`Wcs::builder`]`(2)` or [`WcsParams::new`]`(2)` |
 //! | `w.all_pix2world(xy, 0)` | [`Wcs::pixel_to_world`]`(xy, PixelOrigin::ZeroBased)`, with the distortions |
 //! | `w.wcs_pix2world(xy, 1)` | The same with `OneBased`. To leave out a SIP distortion, as this function does, remove its cards |
@@ -501,7 +504,7 @@
 //! | `w.wcs.sptr('VOPT-F2W')` | [`Wcs::translate_spectral`] |
 //! | `w.wcs.mix(...)` | [`Wcs::solve_mixed`] |
 //! | `w.wcs.compare(other)` | [`Wcs::compare`] |
-//! | `w.wcs.ctype`, `crval`, `cdelt`, `restfrq`, ... | Methods of [`WcsParams`] with the same names, and `set_ctype`, ... |
+//! | `w.wcs.ctype`, `crval`, `cdelt`, `restfrq`, ... | Methods of [`WcsParams`] with the same names, and `set_ctype`, ... A rest value that is not given is `None`, not 0 |
 //! | `w.wcs.get_pv()`, `get_ps()` | [`WcsParams::pv`], [`WcsParams::ps`] |
 //! | `w.wcs.lng`, `lat`, `spec` | [`Wcs::longitude_axis`], [`Wcs::latitude_axis`], [`Wcs::spectral_axis`], `None` instead of −1 |
 //! | `w.wcs.axis_types` | [`Wcs::axes`] |
@@ -516,7 +519,7 @@
 //!
 //! # Coming from WCSLIB in C
 //!
-//! Search for the C name, such as `wcsp2s`. For a single projection, search for `prjx2s`.
+//! Search for the C name of a wrapped function, such as `wcsp2s` or `tanx2s`.
 //!
 //! | C | Here |
 //! | --- | --- |
@@ -536,7 +539,7 @@
 //! | `wcsfix`, `wcsfixi` | [`WcsParams::fix`] |
 //! | `wcspcx` | [`WcsParams::split_cd`] |
 //! | `wcssptr`, `wcsccs` | [`Wcs::translate_spectral`], [`Wcs::change_celestial_system`] |
-//! | `wcstab`, `fits_read_wcstab` | [`WcsParams::into_wcs_with_tables`] |
+//! | `wcstab`, `fits_read_wcstab` | [`WcsParams::load_tables`] |
 //! | `wcsunitse`, `wcsulexe`, `wcsutrne` | [`units::conversion`](crate::units::conversion), [`parse`](crate::units::parse), [`translate`](crate::units::translate) |
 //! | `prjx2s`, `celx2s`, `spcx2s`, `linp2x`, `tabx2s` | [`Projection`](crate::projection::Projection), [`Celestial`](crate::celestial::Celestial), [`Spectral`](crate::spectral::Spectral), [`Linear`](crate::linear::Linear), [`Tabular`](crate::tabular::Tabular) |
 //! | `sphdpa`, `sphpad` | [`distance_and_position_angle`](crate::sphere::distance_and_position_angle), [`offset_by`](crate::sphere::offset_by) |
@@ -573,7 +576,7 @@
 //! | `wcstrim` | Frees members that other functions read |
 //! | `wcssize`, `auxsize`, `wcsenq`, `wcserr_size` | Report internal state of the C structs |
 //! | `wcsperr`, `wcserr_prt` | Print what [`Error`] shows |
-//! | `fits_read_wcstab` | Needs CFITSIO. [`into_wcs_with_tables`](WcsParams::into_wcs_with_tables) takes the arrays from any reader |
+//! | `fits_read_wcstab` | Needs CFITSIO. [`load_tables`](WcsParams::load_tables) takes the arrays from any reader |
 //! | `wcserr_set`, `wcserr_copy`, `wcsprintf`, `wcsfprintf`, `wcsutil_*` | For internal use by WCSLIB |
 //! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | Trigonometric functions in degrees, used inside WCSLIB |
 //! | PGSBOX, Fortran wrappers, utility programs | Not part of the C library |
