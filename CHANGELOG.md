@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 The first release of `wcslib` provides an experimental Rust API for WCSLIB 8.10.
 
 - **Transform** pixels to world coordinates and back, one or many, with a status
-  for each row. Use `CelestialWcs` for sky images and `Wcs` for any number of axes.
+  for each row. Use `CelestialWcs` for sky images and `Wcs` for up to 31 axes.
 - **Use all 28 projections**, distortions (SIP, TPV, TNX, ZPX, DSS, TPD) and
   spectral, logarithmic and `-TAB` axes.
 - **Read and write WCS cards** for images, table columns and pixel lists, with
