@@ -46,10 +46,7 @@ macro_rules! header_constructors {
         ///
         /// For headers written with older conventions, such as `RADECSYS`,
         /// `PC001001` or `CROTA2` with other non-standard cards, use
-        #[doc = concat!(
-                    "[`", $lenient, "::from_header_cards_lenient`](crate::", $lenient,
-                    "::from_header_cards_lenient)."
-                )]
+        #[doc = $lenient]
         ///
         /// # Errors
         ///
@@ -65,11 +62,17 @@ macro_rules! header_constructors {
 pub(crate) use header_constructors;
 
 impl WcsParams {
-    header_constructors!(read_params, "Wcs");
+    header_constructors!(
+        read_params,
+        "[`Wcs::from_header_cards_lenient`](crate::Wcs::from_header_cards_lenient)."
+    );
 }
 
 impl Wcs {
-    header_constructors!(read_wcs, "Wcs");
+    header_constructors!(
+        read_wcs,
+        "[`Wcs::from_header_cards_lenient`](crate::Wcs::from_header_cards_lenient)."
+    );
 }
 
 /// The `ctrl` argument of the parsers to report each rejected card.
