@@ -152,7 +152,9 @@ impl Wcs {
     /// Parsing the cards gives a WCS that transforms coordinates identically,
     /// unless `options` ask for fewer than 17 digits. The cards describe an
     /// image, an image array in a table column or a pixel list, as the header
-    /// did that the WCS was read from.
+    /// did that the WCS was read from. To change that, set the column numbers
+    /// with [`WcsParams::set_colnum`](crate::WcsParams::set_colnum) or
+    /// [`WcsParams::set_colax`](crate::WcsParams::set_colax).
     ///
     /// The cards contain only WCS keywords and a comment, without `NAXIS` and
     /// `END`. They differ from the original ones:
@@ -172,8 +174,8 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for an unsupported number of digits,
-    /// or for text that does not fit on a card because it contains quotes, and
-    /// [`Error::Library`] for a failure in WCSLIB.
+    /// for text that does not fit on a card because it contains quotes, and if
+    /// only some axes have a column number, and [`Error::Library`] for a failure in WCSLIB.
     #[doc(alias = "wcshdo")]
     pub fn to_header(&self, options: &WriteOptions) -> Result<Vec<[u8; 80]>, Error> {
         self.write_header(options, |bytes| bytes.as_chunks::<80>().0.to_vec())
@@ -206,6 +208,15 @@ impl Wcs {
                 format => Ok(format),
             }
         })?;
+        let columns = self.colax();
+        if self.colnum().is_none()
+            && columns.iter().any(Option::is_some)
+            && columns.iter().any(Option::is_none)
+        {
+            return Err(Error::InvalidArgument(
+                "only some axes of a pixel list have a column number",
+            ));
+        }
         #[cfg(not(wcslib_fixes))]
         if self
             .pv()

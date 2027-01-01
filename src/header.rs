@@ -6,7 +6,7 @@ use std::ptr::{self, NonNull};
 use crate::error::Error;
 use crate::ffi::{self, ShimError};
 use crate::header_parse::{Alternate, ParseFlags};
-use crate::params::WcsParams;
+use crate::params::{WcsParams, slice};
 use crate::wcs::Wcs;
 
 /// Number of characters in a FITS header card.
@@ -145,19 +145,22 @@ impl ParsedHeader {
     /// Column number of an image array in a table, otherwise 0.
     pub(crate) fn array_column(&self, index: usize) -> usize {
         // SAFETY: the element is initialized and lives in the list.
-        let column = unsafe { native::wcsr_header_colnum(self.as_ptr(index)) };
+        let column = unsafe { native::wcsr_get_colnum(self.as_ptr(index)) };
         usize::try_from(column).unwrap_or(0)
     }
 
     /// Column numbers of the axes of a pixel list, otherwise empty.
     pub(crate) fn pixel_list_columns(&self, index: usize) -> Vec<usize> {
         let wcs = self.as_ptr(index);
-        // SAFETY: the element is initialized and lives in the list.
-        let naxis = unsafe { native::wcsr_get_naxis(wcs) };
-        (0..naxis)
-            // SAFETY: as above, and the axis is below naxis.
-            .map(|axis| unsafe { native::wcsr_header_colax(wcs, axis) })
-            .filter_map(|column| usize::try_from(column).ok().filter(|&column| column > 0))
+        // SAFETY: the element is initialized and lives in the list, and the
+        // member is null or holds one number per axis.
+        let columns = unsafe {
+            let naxis = usize::try_from(native::wcsr_get_naxis(wcs)).unwrap_or(0);
+            slice(native::wcsr_get_colax(wcs), naxis)
+        };
+        columns
+            .iter()
+            .filter_map(|&column| usize::try_from(column).ok().filter(|&column| column > 0))
             .collect()
     }
 
@@ -506,8 +509,8 @@ mod native {
             rejected: *mut c_int,
             output: *mut *mut c_void,
         ) -> c_int;
-        pub fn wcsr_header_colnum(wcs: *const c_void) -> c_int;
-        pub fn wcsr_header_colax(wcs: *const c_void, axis: c_int) -> c_int;
+        pub fn wcsr_get_colnum(wcs: *const c_void) -> c_int;
+        pub fn wcsr_get_colax(wcs: *const c_void) -> *const c_int;
         pub fn wcsr_get_naxis(wcs: *const c_void) -> c_int;
         pub fn wcsr_get_alt(wcs: *const c_void) -> c_int;
         pub fn wcsr_list_count(list: *const c_void) -> c_int;

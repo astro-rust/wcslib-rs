@@ -8,6 +8,7 @@ use pih::pih_cards;
 #[cfg(wcslib_fixes)]
 use wcslib_rust::Wcs;
 use wcslib_rust::celestial::{Celestial, LatpoleUse};
+use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::params_ext::{
     AuxKeywords, CelestialSetup, LinearSetup, ObserverKeywords, SpectralFrameKeywords, TimeKeywords,
 };
@@ -15,7 +16,10 @@ use wcslib_rust::projection::{ProjectionBuilder, ProjectionCode};
 use wcslib_rust::{Error, MatrixForm, PixelOrigin, PvCard, WcsParams};
 
 fn pih(key: char) -> WcsParams {
-    WcsParams::from_fits_cards_with_key(&pih_cards(), key).unwrap()
+    WcsHeader::parse(&pih_cards(), &ParseOptions::default())
+        .unwrap()
+        .params(key)
+        .unwrap()
 }
 
 /// The global keywords as printed in the header.

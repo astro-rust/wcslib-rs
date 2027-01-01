@@ -481,6 +481,27 @@ fn written_numbers_have_the_precision_asked_for() {
     }
 }
 
+/// The same WCS for an image and for columns of a table.
+#[test]
+fn column_numbers_choose_the_form_of_the_header() {
+    let mut params = WcsParams::from_fits_cards(&cards(IMAGE)).unwrap();
+    let keywords = |params: &WcsParams| {
+        let cards = params
+            .clone()
+            .set()
+            .unwrap()
+            .to_header(&WriteOptions::new())?;
+        Ok::<String, Error>(cards.iter().map(|card| text(&card[..8])).collect())
+    };
+    assert!(keywords(&params).unwrap().contains("CTYPE1  "));
+    params.set_colax(&[Some(3), Some(14)]).unwrap();
+    assert!(keywords(&params).unwrap().contains("TCTY14  "));
+    params.set_colax(&[None, Some(14)]).unwrap();
+    assert!(matches!(keywords(&params), Err(Error::InvalidArgument(_))));
+    params.set_colnum(Some(7)).unwrap();
+    assert!(keywords(&params).unwrap().contains("1CTY7   "));
+}
+
 /// The long forms of keywords in a table.
 #[cfg(wcslib_fixes)]
 #[test]

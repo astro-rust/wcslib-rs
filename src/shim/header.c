@@ -137,17 +137,6 @@ struct wcsprm *wcsr_list_get(struct wcsr_list *list, int index)
     return list->all + index;
 }
 
-int wcsr_header_colnum(const struct wcsprm *wcs)
-{
-    return wcs->colnum;
-}
-
-// Column of a pixel list for a zero-based axis below naxis, otherwise 0.
-int wcsr_header_colax(const struct wcsprm *wcs, int axis)
-{
-    return wcs->colax != NULL ? wcs->colax[axis] : 0;
-}
-
 // Writing --------------------------------------------------------------------
 
 // Whether text fits on a card with its quotes doubled.

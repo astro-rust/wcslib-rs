@@ -40,7 +40,10 @@ fn all_attributes_agree_with_astropy() {
 
     let mut compared = 0;
     for (name, key) in [("-", ' '), ("A", 'A'), ("I", 'I')] {
-        let params = WcsParams::from_fits_cards_with_key(&cards, key).unwrap();
+        let params = WcsHeader::parse(&cards, &ParseOptions::default())
+            .unwrap()
+            .params(key)
+            .unwrap();
         let given = keyword_values(&params);
         let wcs = params.set().unwrap();
         let mut set = keyword_values(&wcs);
