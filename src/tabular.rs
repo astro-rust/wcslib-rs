@@ -15,7 +15,7 @@
 //! of the array.
 //!
 //! ```
-//! use wcslib_rust::tabular::{TableAxis, Tabular};
+//! use wcslib::tabular::{TableAxis, Tabular};
 //!
 //! // Four wavelengths in m at the positions 1 to 4.
 //! let table = Tabular::new(&[TableAxis::new(4)], &[0.21, 2e-6, 5e-7, 1e-9])?;
@@ -23,7 +23,7 @@
 //! assert!(world.all_valid());
 //! assert_eq!(world.values()[0], 0.21);
 //! assert!((world.values()[1] - 1.25e-6).abs() < 1e-18);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Tables of a FITS header
@@ -33,8 +33,8 @@
 //! them, and [`WcsParams::load_tables`] connects the two:
 //!
 //! ```
-//! use wcslib_rust::tabular::TableData;
-//! use wcslib_rust::{Error, PixelOrigin, WcsParams, header};
+//! use wcslib::tabular::TableData;
+//! use wcslib::{Error, PixelOrigin, WcsParams, header};
 //!
 //! # fn main() -> Result<(), Error> {
 //! let cards = header::cards([
@@ -169,7 +169,7 @@ impl Tabular {
     /// marks positions without coordinates.
     ///
     /// ```
-    /// use wcslib_rust::tabular::{TableAxis, Tabular};
+    /// use wcslib::tabular::{TableAxis, Tabular};
     ///
     /// // Rows of 3 elements. The table converts the elements 0 and 2.
     /// let axes = [
@@ -184,7 +184,7 @@ impl Tabular {
     /// let table = Tabular::new(&axes, &coords)?;
     /// let world = table.intermediate_to_world(&[1.5, 77.0, 25.0])?;
     /// assert_eq!(world.values(), [0.5, 77.0, 7.0]);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     ///
     /// # Errors
@@ -471,13 +471,13 @@ impl Tabular {
     /// values, index vectors and coordinates. NaN equals NaN.
     ///
     /// ```
-    /// use wcslib_rust::tabular::{TableAxis, Tabular};
+    /// use wcslib::tabular::{TableAxis, Tabular};
     ///
     /// let table = Tabular::new(&[TableAxis::new(2)], &[1.0, 2.0])?;
     /// let other = Tabular::new(&[TableAxis::new(2)], &[1.0, 2.001])?;
     /// assert!(table.approx_eq(&other, 0.01));
     /// assert!(table != other);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     #[doc(alias = "tabcmp")]
     #[must_use]
@@ -821,8 +821,8 @@ impl WcsParams {
     /// Load the tables before [`Self::fix`], of which some fixers need them.
     ///
     /// ```
-    /// use wcslib_rust::tabular::TableData;
-    /// use wcslib_rust::{Error, WcsParams, header};
+    /// use wcslib::tabular::TableData;
+    /// use wcslib::{Error, WcsParams, header};
     ///
     /// # fn main() -> Result<(), Error> {
     /// let text = "CTYPE1  = 'WAVE-TAB'\nPS1_0   = 'T'\nPS1_1   = 'WAVELENGTH'";

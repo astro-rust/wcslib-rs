@@ -3,14 +3,14 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
-use wcslib_rust::distortion::{
+use wcslib::distortion::{
     AxisDistortion, Distortion, DistortionKind, DistortionParams, Domain, RecordValue, Sampling,
     Stage,
 };
-use wcslib_rust::error::{ErrorKind, LibraryError};
-use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::linear::Linear;
-use wcslib_rust::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs};
+use wcslib::error::{ErrorKind, LibraryError};
+use wcslib::header::{ParseOptions, WcsHeader};
+use wcslib::linear::Linear;
+use wcslib::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// Absolute (pixels) and relative tolerance `ATOL` and `FTOL` of `tdis1.c`. As

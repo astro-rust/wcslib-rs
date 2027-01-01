@@ -8,8 +8,8 @@
 use std::process::Command;
 use std::str::Lines;
 
-use wcslib_rust::tabular::TableData;
-use wcslib_rust::{Error, PixelOrigin, Status, WcsParams};
+use wcslib::tabular::TableData;
+use wcslib::{Error, PixelOrigin, Status, WcsParams};
 
 /// Relative to the larger of 1 and the value.
 const TOLERANCE: f64 = 1e-9;

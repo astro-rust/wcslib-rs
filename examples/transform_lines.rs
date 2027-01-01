@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::{fs, io};
 
-use wcslib_rust::{PixelOrigin, Wcs, header};
+use wcslib::{PixelOrigin, Wcs, header};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut headers = HashMap::new();

@@ -6,10 +6,10 @@
 //! [`into_wcs`](WcsParams::into_wcs). Astropy does the same in `WCS(header, fix=True)`.
 //!
 //! ```
-//! use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer};
-//! use wcslib_rust::WcsParams;
+//! use wcslib::fix::{FixOptions, FixOutcome, Fixer};
+//! use wcslib::WcsParams;
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let mut header = String::new();
 //! for card in [
 //!     "WCSAXES = 3",
@@ -297,8 +297,8 @@ impl fmt::Display for FixReport {
 /// Options of [`WcsParams::fix`].
 ///
 /// ```
-/// use wcslib_rust::fix::FixOptions;
-/// use wcslib_rust::units::AmbiguousUnits;
+/// use wcslib::fix::FixOptions;
+/// use wcslib::units::AmbiguousUnits;
 ///
 /// let options = FixOptions::new()
 ///     .ambiguous_units(AmbiguousUnits::AS_TIME)
@@ -535,10 +535,10 @@ impl WcsParams {
     /// an error they stay as they were.
     ///
     /// ```
-    /// use wcslib_rust::fix::SplitCdOptions;
-    /// use wcslib_rust::WcsParams;
+    /// use wcslib::fix::SplitCdOptions;
+    /// use wcslib::WcsParams;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let (sin, cos) = 30_f64.to_radians().sin_cos();
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;

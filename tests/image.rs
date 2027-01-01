@@ -3,11 +3,11 @@
 mod common;
 
 use common::{cards, keyrec_cards};
-use wcslib_rust::error::{CoordinateError, Unsupported};
-use wcslib_rust::image::{ImageCorners, PixelSlice};
-use wcslib_rust::projection::BoundsChecks;
-use wcslib_rust::tabular::TableData;
-use wcslib_rust::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
+use wcslib::error::{CoordinateError, Unsupported};
+use wcslib::image::{ImageCorners, PixelSlice};
+use wcslib::projection::BoundsChecks;
+use wcslib::tabular::TableData;
+use wcslib::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
@@ -379,7 +379,7 @@ fn pixels_of_another_image() {
         other => panic!("{other:?}"),
     };
     let image = || Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]);
-    let sky = |wcs: wcslib_rust::WcsBuilder| CelestialWcs::try_from(wcs.build().unwrap()).unwrap();
+    let sky = |wcs: wcslib::WcsBuilder| CelestialWcs::try_from(wcs.build().unwrap()).unwrap();
     for (other, difference) in [
         (Wcs::builder(3), "number of axes"),
         (Wcs::builder(2).ctype(["DEC--TAN", "RA---TAN"]), "CTYPE"),

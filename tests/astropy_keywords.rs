@@ -17,10 +17,10 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use pih::pih_cards;
-use wcslib_rust::celestial::LatpoleUse;
-use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::keywords::MatrixForm;
-use wcslib_rust::{Wcs, WcsParams};
+use wcslib::celestial::LatpoleUse;
+use wcslib::header::{ParseOptions, WcsHeader};
+use wcslib::keywords::MatrixForm;
+use wcslib::{Wcs, WcsParams};
 
 /// Attribute name to printed value, as in `keywords.py`.
 type Values = BTreeMap<String, String>;

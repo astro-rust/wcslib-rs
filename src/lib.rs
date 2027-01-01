@@ -121,7 +121,7 @@ pub struct Library {
 /// The version and origin of the linked WCSLIB. Wraps `wcslib_version`.
 ///
 /// ```
-/// let library = wcslib_rust::library();
+/// let library = wcslib::library();
 /// assert!(library.version >= (8, 10, 0));
 /// ```
 #[doc(alias = "wcslib_version")]

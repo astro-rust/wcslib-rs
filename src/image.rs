@@ -19,10 +19,10 @@
 //! `astropy.wcs.utils`, and are computed from the results of WCSLIB.
 //!
 //! ```
-//! use wcslib_rust::image::{ImageCorners, PixelSlice};
-//! use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+//! use wcslib::image::{ImageCorners, PixelSlice};
+//! use wcslib::{CelestialWcs, PixelOrigin, Wcs};
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let wcs = CelestialWcs::try_from(
 //!     Wcs::builder(2)
 //!         .ctype(["RA---TAN", "DEC--TAN"])
@@ -123,12 +123,12 @@ impl Linear {
     /// included. [`Self::matrix`] is the same without a sequent distortion.
     ///
     /// ```
-    /// use wcslib_rust::linear::Linear;
+    /// use wcslib::linear::Linear;
     ///
     /// let linear = Linear::new(&[1.0, 1.0], &[0.0, -2.0, 1.0, 0.0], &[0.5, 3.0])?;
     /// assert_eq!(linear.pixel_scale_matrix(), [0.0, -1.0, 3.0, 0.0]);
     /// assert_eq!(linear.pixel_scales(), [3.0, 1.0]);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     #[must_use]
     pub fn pixel_scale_matrix(&self) -> Vec<f64> {
@@ -197,9 +197,9 @@ impl Wcs {
     /// derivative has no use. See [`CelestialWcs::pixel_scales_at`].
     ///
     /// ```
-    /// use wcslib_rust::{PixelOrigin, Wcs};
+    /// use wcslib::{PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// // 5 MHz per pixel.
     /// let wcs = Wcs::builder(1).ctype(["FREQ"]).crval([1.4e9]).cdelt([5e6]).build()?;
     /// let derivatives = wcs.pixel_derivatives(&[20.0], PixelOrigin::ZeroBased)?;
@@ -262,10 +262,10 @@ impl Wcs {
     /// of its image here. Astropy limits it to `NAXISn` if the header has it.
     ///
     /// ```
-    /// use wcslib_rust::image::PixelSlice;
-    /// use wcslib_rust::{PixelOrigin, Wcs};
+    /// use wcslib::image::PixelSlice;
+    /// use wcslib::{PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let spectrum = Wcs::builder(1).ctype(["FREQ"]).crval([1.4e9]).cdelt([1e6]).build()?;
     /// // Mean of the channels 10 to 13, 14 to 17 and so on.
     /// let binned = spectrum.slice(&[PixelSlice::new(10.0).step(4.0)])?;
@@ -356,9 +356,9 @@ impl Wcs {
     /// of that step. All its elements are flagged if it is the second one.
     ///
     /// ```
-    /// use wcslib_rust::{PixelOrigin, Wcs};
+    /// use wcslib::{PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let fine = Wcs::builder(1).ctype(["FREQ"]).crval([1.4e9]).cdelt([1e6]).build()?;
     /// let coarse = Wcs::builder(1).ctype(["FREQ"]).crval([1.4e9]).cdelt([4e6]).build()?;
     /// let pixels = fine.pixel_to_pixel(&coarse, &[8.0], PixelOrigin::OneBased)?;
@@ -437,9 +437,9 @@ impl Wcs {
     /// `true`.
     ///
     /// ```
-    /// use wcslib_rust::Wcs;
+    /// use wcslib::Wcs;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let cube = Wcs::builder(3).ctype(["RA---TAN", "DEC--TAN", "FREQ"]).build()?;
     /// assert_eq!(cube.axis_correlation(), [
     ///     true, true, false,
@@ -542,9 +542,9 @@ impl CelestialWcs {
     /// For other places, and with a distortion, see [`Self::pixel_scales_at`].
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, Wcs};
+    /// use wcslib::{CelestialWcs, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).cdelt([-0.25, 0.5]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
     /// assert_eq!(wcs.pixel_scales(), [0.25, 0.5]);
@@ -598,9 +598,9 @@ impl CelestialWcs {
     /// with one element per pixel axis. See [`Wcs::pixel_derivatives`].
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+    /// use wcslib::{CelestialWcs, PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2)
     ///     .ctype(["RA---CAR", "DEC--CAR"])
     ///     .cdelt([-0.1, 0.1]);
@@ -654,9 +654,9 @@ impl CelestialWcs {
     /// because it does not use the longitude.
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+    /// use wcslib::{CelestialWcs, PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// // At latitude 60, a degree of longitude is half as long.
     /// let wcs = Wcs::builder(2).ctype(["RA---CAR", "DEC--CAR"]).cdelt([-0.1, 0.1]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
@@ -704,10 +704,10 @@ impl CelestialWcs {
     /// for all corners of most images of the whole sky.
     ///
     /// ```
-    /// use wcslib_rust::image::ImageCorners;
-    /// use wcslib_rust::{CelestialWcs, Wcs};
+    /// use wcslib::image::ImageCorners;
+    /// use wcslib::{CelestialWcs, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2).ctype(["RA---CAR", "DEC--CAR"]).crval([20.0, 0.0]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
     /// let corners = wcs.footprint([10, 5], ImageCorners::PixelCenters)?;
@@ -740,10 +740,10 @@ impl CelestialWcs {
     /// not show.
     ///
     /// ```
-    /// use wcslib_rust::image::ImageCorners;
-    /// use wcslib_rust::{CelestialWcs, Wcs};
+    /// use wcslib::image::ImageCorners;
+    /// use wcslib::{CelestialWcs, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
     /// let outline = wcs.footprint_outline([20, 10], ImageCorners::PixelEdges, 50)?;
@@ -803,9 +803,9 @@ impl CelestialWcs {
     /// systems: use [`Wcs::change_celestial_system`] on one of them first.
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+    /// use wcslib::{CelestialWcs, PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let image = |ctype, scale| {
     ///     let wcs = Wcs::builder(2).ctype(ctype).crval([30.0, 30.0]).cdelt([scale; 2]);
     ///     CelestialWcs::try_from(wcs.build()?)

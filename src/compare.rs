@@ -67,10 +67,10 @@ impl Wcs {
     /// does not even equal itself. The setters refuse such parameters.
     ///
     /// ```
-    /// use wcslib_rust::compare::{CompareOptions, CrpixComparison};
-    /// use wcslib_rust::WcsParams;
+    /// use wcslib::compare::{CompareOptions, CrpixComparison};
+    /// use wcslib::WcsParams;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let map = WcsParams::new(2)?;
     /// let mut tile = map.clone();
     /// tile.set_crpix(&[-512.0, 0.0])?;

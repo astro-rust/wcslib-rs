@@ -3,10 +3,10 @@
 
 mod common;
 
-use wcslib_rust::celestial::{Celestial, CelestialBuilder, LatpoleUse};
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
-use wcslib_rust::{Error, Status};
+use wcslib::celestial::{Celestial, CelestialBuilder, LatpoleUse};
+use wcslib::error::ErrorKind;
+use wcslib::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib::{Error, Status};
 
 fn grid() -> Vec<[f64; 2]> {
     (-18..=18)

@@ -6,15 +6,13 @@ mod common;
 
 use std::fmt::Debug;
 
-use wcslib_rust::celestial::Celestial;
-use wcslib_rust::distortion::{
-    AxisDistortion, Distortion, DistortionKind, DistortionParams, Stage,
-};
-use wcslib_rust::linear::Linear;
-use wcslib_rust::projection::{Projection, ProjectionCode};
-use wcslib_rust::spectral::{RestValue, Spectral, SpectralVariable, convert, convert_into};
-use wcslib_rust::tabular::{TableAxis, Tabular};
-use wcslib_rust::{
+use wcslib::celestial::Celestial;
+use wcslib::distortion::{AxisDistortion, Distortion, DistortionKind, DistortionParams, Stage};
+use wcslib::linear::Linear;
+use wcslib::projection::{Projection, ProjectionCode};
+use wcslib::spectral::{RestValue, Spectral, SpectralVariable, convert, convert_into};
+use wcslib::tabular::{TableAxis, Tabular};
+use wcslib::{
     CelestialWcs, Error, PixelOrigin, Status, Wcs, coordinates::CoordinateStepsMut, logarithmic,
 };
 

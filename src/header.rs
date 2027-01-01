@@ -19,10 +19,10 @@
 //! do with coordinates.
 //!
 //! ```
-//! use wcslib_rust::header::{ParseFlags, ParseOptions, WcsHeader};
-//! use wcslib_rust::PixelOrigin;
+//! use wcslib::header::{ParseFlags, ParseOptions, WcsHeader};
+//! use wcslib::PixelOrigin;
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let text = [
 //!     "NAXIS   =                    1",
 //!     "CTYPE1  = 'FREQ    '",
@@ -225,9 +225,9 @@ flags! {
 /// Useful for a header in a text file, and for examples and tests.
 ///
 /// ```
-/// use wcslib_rust::{Wcs, header};
+/// use wcslib::{Wcs, header};
 ///
-/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// # fn main() -> Result<(), wcslib::Error> {
 /// let text = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'";
 /// let wcs = Wcs::from_header_cards(&header::cards(text.lines())?)?;
 /// assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
@@ -296,7 +296,7 @@ impl Columns {
 /// How to parse a header.
 ///
 /// ```
-/// use wcslib_rust::header::{Columns, KeywordTypes, ParseFlags, ParseOptions};
+/// use wcslib::header::{Columns, KeywordTypes, ParseFlags, ParseOptions};
 ///
 /// // Accept all extensions of the standard and report what is still ignored.
 /// let relaxed = ParseOptions::relaxed().report_ignored();

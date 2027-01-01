@@ -1,4 +1,4 @@
-//! Opt-in comparison of `wcslib_rust::image` with Astropy. See
+//! Opt-in comparison of `wcslib::image` with Astropy. See
 //! `tests/astropy/README.md` for the environment.
 //!
 //! ```sh
@@ -11,8 +11,8 @@ mod common;
 use std::{env, process::Command};
 
 use common::cards;
-use wcslib_rust::image::{ImageCorners, PixelSlice};
-use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+use wcslib::image::{ImageCorners, PixelSlice};
+use wcslib::{CelestialWcs, PixelOrigin, Wcs};
 
 const ORIGIN: PixelOrigin = PixelOrigin::ZeroBased;
 /// As in `image.py`.

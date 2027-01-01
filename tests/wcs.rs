@@ -3,9 +3,9 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::error::{ErrorKind, Unsupported};
-use wcslib_rust::keywords::{MatrixForm, PsCard, PvCard};
-use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
+use wcslib::error::{ErrorKind, Unsupported};
+use wcslib::keywords::{MatrixForm, PsCard, PvCard};
+use wcslib::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;

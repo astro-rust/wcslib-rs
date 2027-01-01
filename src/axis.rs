@@ -5,10 +5,10 @@
 //! the spectral axis.
 //!
 //! ```
-//! use wcslib_rust::axis::AxisKind;
-//! use wcslib_rust::{AxisSelector, PixelOrigin, Wcs};
+//! use wcslib::axis::AxisKind;
+//! use wcslib::{AxisSelector, PixelOrigin, Wcs};
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! // A cube with the spectral axis first.
 //! let cube = Wcs::builder(3)
 //!     .ctype(["FREQ", "RA---TAN", "DEC--TAN"])
@@ -202,10 +202,10 @@ impl Wcs {
     /// `self` it comes, `None` for [`AxisSelector::New`].
     ///
     /// ```
-    /// use wcslib_rust::axis::AxisKind;
-    /// use wcslib_rust::{AxisSelector, WcsParams};
+    /// use wcslib::axis::AxisKind;
+    /// use wcslib::{AxisSelector, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(4)?;
     /// params.set_ctype(&["GLON-CAR", "GLAT-CAR", "VRAD", "STOKES"])?;
     /// let wcs = params.into_wcs()?;

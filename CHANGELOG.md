@@ -4,7 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## 0.1.0 (unreleased)
 
-The first version: an experimental wrapper of the C library WCSLIB 8.10.
+The first version of the crate `wcslib`: an experimental wrapper of the C library
+WCSLIB 8.10.
 
 - **Transform** pixels to world coordinates and back, one or many, with a status
   for each row: `CelestialWcs` for images of the sky, `Wcs` for any number of axes.

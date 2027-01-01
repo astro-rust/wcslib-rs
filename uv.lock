@@ -166,7 +166,7 @@ wheels = [
 ]
 
 [[package]]
-name = "wcslib-rust-dev"
+name = "wcslib-rs-dev"
 version = "0.0.0"
 source = { virtual = "." }
 

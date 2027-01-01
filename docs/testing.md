@@ -7,6 +7,7 @@
 | WCSLIB's test programs, ported | Their expected output | `tests/*.rs` | Linux, macOS, Windows |
 | Combinations of features | Values from the definitions in the WCS papers | `tests/combinations.rs` | Linux, macOS, Windows |
 | Examples in the documentation | Assertions | `src/`, `README.md`, `docs/usage.md` | Linux, macOS, Windows |
+| [Validation](validation.md) | A Python program written from the WCS papers, without code of WCSLIB | `validation/` | Linux |
 | Astropy | `astropy.wcs`. It also calls WCSLIB, so this tests the wrapper, not the mathematics | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
 | Sanitizers | Nothing: they stop at memory errors, leaks and undefined behavior in the C code | `scripts/test-sanitizers.sh` | Linux |
 | System library | The same tests with an installed WCSLIB that has the fixes | `.github/workflows/ci.yml` | Linux |
@@ -18,9 +19,9 @@
 
 | Code | Lines | Functions |
 | --- | ---: | ---: |
-| Rust | 6107 of 6245 (98%) | 1058 of 1078 (98%) |
+| Rust | 6106 of 6245 (98%) | 1058 of 1078 (98%) |
 | C shim | 1513 of 1625 (93%) | 259 of 259 (100%) |
-| WCSLIB | 24070 of 31380 (77%) | 398 of 553 (72%) |
+| WCSLIB | 24129 of 31444 (77%) | 398 of 553 (72%) |
 
 The examples in the documentation are not counted. Most of what is missing in the
 first two are failed allocations and errors that an earlier check prevents. The part of
@@ -37,34 +38,42 @@ The bundled WCSLIB, [8.10 with fixes](wcslib-fixes.md), is tested too.
 
 | Test | Result |
 | --- | --- |
-| A program for each change | Nearly every change to the library has a small program that fails without it and passes with it |
+| A program for each change | 182 of the 187 changes to the library have a small program that fails before the change and passes after it. Five have none |
 | WCSLIB's own C and Fortran tests | Pass, some with corrected expected values |
 | Astropy's WCS tests | 692 of 699 pass. `FIXES.md` explains the seven others |
+| [Comparison with the release](#comparison-with-the-release) | Every difference has a known commit |
+| [A second implementation](#a-second-implementation) | Agrees for 6,678 of 7,079 headers. One cause is still open, and 5 headers are undecided |
+| [Fuzzing](#fuzzing) | No error in 10 minutes |
 
 These results are from
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md).
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md#how-the-fixes-were-checked),
+which has the details and the commit of each run. The last three were run on earlier
+commits of the branch.
 
 ### Comparison with the release
 
-One program runs many FITS headers through the release and the branch: it reads each
-header, transforms pixels both ways and writes the header again. Each difference is
-traced to the commit that causes it.
+One program runs about 242,000 FITS headers, valid and damaged, through the release
+and the branch. Each header with a different result is traced to the commits that
+cause it.
 
 ### A second implementation
 
-A difference does not say which result is right. Where no other reference exists, the
-transformation is computed again by a separate program. It was written from WCS
-Papers I to III and the distortion conventions, without code of WCSLIB.
+A difference does not say which result is right. For 7,079 headers with a changed
+result there was no other reference. They were compared with the FITS standard, with
+an equal header in a simpler form, and with a separate program, which was written from
+the WCS papers and the distortion conventions without code of WCSLIB. That program
+confirms all positions of 5,039 of them.
 
 ### Fuzzing
 
-A fuzzer changes headers at random and keeps those that reach new code. It stops
-when a sanitizer sees a memory error. That suits a parser, which can meet anything.
+A fuzzer changes headers at random and keeps those that reach new code. It stops when
+a sanitizer sees a memory error or undefined behavior. That suits a parser, which can
+meet anything.
 
 ```mermaid
 flowchart LR
     seeds["Test headers"] --> change["Random change"] --> parse["fitshdr, wcspih, wcsbth"]
-    parse --> use["wcsfix, wcsset,<br/>transform, wcshdo"] --> check{"Memory error?"}
+    parse --> use["wcsfix, wcsset,<br/>transform, wcshdo"] --> check{"Error?"}
     check -- "no" --> change
     check -- "yes" --> save["Save the header, stop"]
 ```

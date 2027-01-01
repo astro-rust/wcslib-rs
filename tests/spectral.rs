@@ -3,12 +3,12 @@
 
 mod common;
 
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::spectral::{
+use wcslib::error::{CoordinateError, ErrorKind};
+use wcslib::spectral::{
     GrismParameters, RestValue, Spectral, SpectralAlgorithm, SpectralAxis, SpectralType,
     SpectralVariable, SpectralVariables, convert, convert_into, translate_aips,
 };
-use wcslib_rust::{Error, Status};
+use wcslib::{Coordinates, Error, Status};
 
 use SpectralVariable::{
     AirWavelength, AngularFrequency, Beta, Energy, Frequency, OpticalVelocity, RadioVelocity,
@@ -33,7 +33,7 @@ fn one(from: SpectralVariable, to: SpectralVariable, rest: RestValue, value: f64
     result.values()[0]
 }
 
-fn library_error<T: std::fmt::Debug>(result: Result<T, Error>) -> wcslib_rust::error::LibraryError {
+fn library_error<T: std::fmt::Debug>(result: Result<T, Error>) -> wcslib::error::LibraryError {
     match result {
         Err(Error::Library(error)) => error,
         other => panic!("expected a library error, got {other:?}"),
@@ -236,8 +236,6 @@ fn invalid_elements_of_a_conversion() {
     for to in [VacuumWavelength, OpticalVelocity, AngularFrequency] {
         check_batch(to, rest, &input);
     }
-    let faster_than_light = convert(Velocity, Frequency, rest, &[2.0 * C, 0.0]).unwrap();
-    assert_eq!(common::bits(faster_than_light.status()), [1, 0]);
 
     check_batch(AirWavelength, rest, &input);
 
@@ -292,6 +290,33 @@ fn invalid_elements_of_a_conversion() {
     let error = library_error(SpectralVariables::new(Frequency, 0.0, rest));
     assert_eq!(error.kind, ErrorKind::InvalidSpectral);
     assert_eq!(error.message, "Invalid spectral variable: frequency == 0");
+}
+
+/// The square root in the relativistic formulas is not real above c. WCSLIB
+/// says so with a status, see `spx.h`.
+#[test]
+fn a_velocity_beyond_that_of_light_is_rejected() {
+    let rest = RestValue::Frequency(HI);
+    let check = |result: &Coordinates, expected: f64| {
+        assert!(matches!(
+            result.status()[0].error(),
+            Some(CoordinateError::InvalidCoordinate { .. })
+        ));
+        assert!(result.values()[0].is_nan() && result.status()[1].is_valid());
+        assert_close(result.values()[1], expected, 1e-14);
+    };
+    // At 0.6 c the wavelength doubles.
+    let velocity = [2.0 * C, 0.6 * C];
+    for (to, expected) in [(Frequency, HI / 2.0), (VacuumWavelength, 2.0 * C / HI)] {
+        check(&convert(Velocity, to, rest, &velocity).unwrap(), expected);
+    }
+
+    // An axis that is linear in the velocity, with redshift 0 at velocity 0.
+    let ctype: SpectralType = "ZOPT-V2W".parse().unwrap();
+    let reference = ctype.reference_from_linear(0.0, rest).unwrap();
+    let axis = Spectral::new(ctype, reference.value, rest).unwrap();
+    let x = velocity.map(|velocity| velocity * reference.derivative);
+    check(&axis.intermediate_to_world(&x).unwrap(), 1.0);
 }
 
 /// A linear axis in the basic variable of a `tspc.c` section.

@@ -2,9 +2,9 @@
 
 mod common;
 
-use wcslib_rust::Error;
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib::Error;
+use wcslib::error::ErrorKind;
+use wcslib::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
 
 const DEGREE: f64 = 180.0 / std::f64::consts::PI;
 
@@ -169,6 +169,34 @@ fn plane_coordinates_follow_the_formulas() {
             let expected = formula(native);
             let distance = (plane[0] - expected[0]).hypot(plane[1] - expected[1]);
             assert!(distance < 1e-9, "{code} {native:?} {plane:?} {expected:?}");
+        }
+    }
+}
+
+/// The row of the pole in the polyconic projection, equations of section 5.5.2
+/// of Paper II. Only its point with x = 0 is the pole.
+#[test]
+fn polyconic_points_in_the_row_of_the_pole() {
+    let projection = Projection::new(ProjectionCode::Pco).unwrap();
+    for latitude in [30.0_f64, 45.0, 60.0] {
+        // x and y for this latitude, with y = 90.
+        let (sin, cos) = (latitude / DEGREE).sin_cos();
+        let angle = (1.0 - (90.0 - latitude) / DEGREE * sin / cos).acos();
+        let (longitude, x) = (angle * DEGREE / sin, cos / sin * angle.sin() * DEGREE);
+        let plane = [[x, 90.0], [-x, 90.0], [x, -90.0], [0.0, 90.0]];
+        let points = projection.plane_to_native(&plane).unwrap();
+        assert!(points.all_valid(), "{latitude}");
+        let native = points.values();
+        let expected = [
+            [longitude, latitude],
+            [-longitude, latitude],
+            [longitude, -latitude],
+            [0.0, 90.0],
+        ];
+        for (native, expected) in native.iter().zip(&expected) {
+            for (native, expected) in native.iter().zip(expected) {
+                assert!((native - expected).abs() <= TOLERANCE, "{points:?}");
+            }
         }
     }
 }

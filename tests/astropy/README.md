@@ -41,5 +41,5 @@ and headers of its own.
 `--test astropy_lenient`.
 
 `astropy_image.rs` compares the pixel scales, derivatives, footprints, slices,
-axis correlation and pixels of another image of `wcslib_rust::image` with
+axis correlation and pixels of another image of `wcslib::image` with
 `astropy.wcs.WCS` and `astropy.wcs.utils`. Run it with `--test astropy_image`.

@@ -4,11 +4,11 @@
 mod common;
 
 use common::{cards, wcslib_test_text};
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer, IncompleteTriplet, SplitCdOptions};
-use wcslib_rust::keywords::PvCard;
-use wcslib_rust::units::AmbiguousUnits;
-use wcslib_rust::{Error, PixelOrigin, WcsParams};
+use wcslib::error::ErrorKind;
+use wcslib::fix::{FixOptions, FixOutcome, Fixer, IncompleteTriplet, SplitCdOptions};
+use wcslib::keywords::PvCard;
+use wcslib::units::AmbiguousUnits;
+use wcslib::{Error, PixelOrigin, WcsParams};
 
 fn parse(text: &str) -> WcsParams {
     WcsParams::from_header_cards(&cards(text)).unwrap()

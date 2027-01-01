@@ -3,11 +3,11 @@
 mod common;
 
 use common::{cards, keyrec_cards};
-use wcslib_rust::error::CoordinateError;
-use wcslib_rust::keywords::{PsCard, PvCard};
-use wcslib_rust::spectral::{RestValue, Spectral};
-use wcslib_rust::tabular::{TableAxis, Tabular};
-use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams, library};
+use wcslib::error::CoordinateError;
+use wcslib::keywords::{PsCard, PvCard};
+use wcslib::spectral::{RestValue, Spectral};
+use wcslib::tabular::{TableAxis, Tabular};
+use wcslib::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams, library};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;

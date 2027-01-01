@@ -7,8 +7,8 @@
 
 use std::{env, process::Command};
 
-use wcslib_rust::distortion::DistortionKind;
-use wcslib_rust::{PixelOrigin, Wcs};
+use wcslib::distortion::DistortionKind;
+use wcslib::{PixelOrigin, Wcs};
 
 /// Written down before the first run.
 const SKY_TOLERANCE_DEG: f64 = 1e-9;

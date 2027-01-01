@@ -3,8 +3,8 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::fix::Fixer;
-use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs};
+use wcslib::fix::Fixer;
+use wcslib::{CelestialWcs, Error, PixelOrigin, Status, Wcs};
 
 /// Old keyword names, a unit in capitals, an old date and an invalid card.
 const OLD: &str = "\

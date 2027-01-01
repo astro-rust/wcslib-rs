@@ -9,7 +9,7 @@
 //! check that latitudes are within ±90 degrees.
 //!
 //! ```
-//! use wcslib_rust::sphere::{distance_and_position_angle, offset_by};
+//! use wcslib::sphere::{distance_and_position_angle, offset_by};
 //!
 //! // From Betelgeuse to Rigel, in right ascension and declination.
 //! let betelgeuse = [88.792939, 7.407064];
@@ -39,7 +39,7 @@ use crate::projection::{CHUNK, is_finite};
 /// [`euler_angles`](crate::celestial::Celestial::euler_angles).
 ///
 /// ```
-/// use wcslib_rust::sphere::EulerAngles;
+/// use wcslib::sphere::EulerAngles;
 ///
 /// // Galactic coordinates as the "native" system of ICRS: the galactic pole
 /// // in ICRS, and the galactic longitude of the celestial pole.
@@ -47,7 +47,7 @@ use crate::projection::{CHUNK, is_finite};
 /// let centre = galactic.native_to_sky(&[[0.0, 0.0]]);
 /// assert!((centre[0][0] - 266.40499).abs() < 1e-4);
 /// assert!((centre[0][1] - -28.93617).abs() < 1e-4);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[doc(alias = "eul")]
 #[derive(Debug, Clone, Copy, PartialEq)]

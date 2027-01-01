@@ -25,9 +25,9 @@ impl Wcs {
     /// Describe a WCS with `naxis` axes by its keyword values.
     ///
     /// ```
-    /// use wcslib_rust::{PixelOrigin, Wcs};
+    /// use wcslib::{PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2)
     ///     .ctype(["RA---TAN", "DEC--TAN"])
     ///     .crpix([512.5, 512.5])

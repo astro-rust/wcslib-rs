@@ -4,9 +4,9 @@ mod common;
 
 use std::f64::consts::{LN_10, PI};
 
-use wcslib_rust::Error;
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::units::{self, AmbiguousUnits, Dimension, UnitFunction};
+use wcslib::Error;
+use wcslib::error::ErrorKind;
+use wcslib::units::{self, AmbiguousUnits, Dimension, UnitFunction};
 
 /// Relative tolerance for analytic values.
 const TOLERANCE: f64 = 1e-14;

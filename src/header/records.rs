@@ -74,9 +74,9 @@ pub struct FitsRecord {
 /// record per card, including blank ones and `COMMENT`.
 ///
 /// ```
-/// use wcslib_rust::header::{FitsValue, fits_records};
+/// use wcslib::header::{FitsValue, fits_records};
 ///
-/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// # fn main() -> Result<(), wcslib::Error> {
 /// let bytes = format!("{:80}{:80}", "EXPTIME = 12.5 / [s] Exposure", "OBSERVER= 'O''Hara'");
 /// let records = fits_records(bytes.as_bytes().as_chunks().0)?;
 /// assert_eq!(records[0].keyword, "EXPTIME");

@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = "https://docs.rs/wcslib_rust/latest/"
+DOCS = "https://docs.rs/wcslib/latest/"
 LINK = r"^(?://! )?\[([^\]]+)\]: (\S+)$"
 
 

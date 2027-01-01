@@ -10,7 +10,7 @@
 use std::env;
 use std::process::Command;
 
-use wcslib_rust::{CelestialWcs, PixelOrigin};
+use wcslib::{CelestialWcs, PixelOrigin};
 
 const SKY_TOLERANCE_DEG: f64 = 1e-8;
 const PIXEL_TOLERANCE: f64 = 1e-6;

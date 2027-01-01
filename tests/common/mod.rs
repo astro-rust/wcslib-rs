@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use wcslib_rust::Status;
+use wcslib::Status;
 
 /// Pad each line of `text` to a FITS card.
 #[track_caller]

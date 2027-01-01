@@ -1,12 +1,12 @@
 [package]
-name = "wcslib_rust"
+name = "wcslib"
 version = "0.1.0"
 edition = "2024"
 rust-version.workspace = true
 publish = false
 license = "MIT OR Apache-2.0"
 description = "FITS world coordinates (WCS): a safe wrapper of the C library WCSLIB (bundles version 8.10 with fixes), with projections, distortions, spectral axes, lookup tables and units"
-documentation = "https://docs.rs/wcslib_rust"
+documentation = "https://docs.rs/wcslib"
 readme = "README.md"
 keywords = ["astronomy", "fits", "wcs", "wcslib", "coordinates"]
 categories = ["science", "api-bindings"]
