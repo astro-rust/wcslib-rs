@@ -62,7 +62,11 @@ fn matches_astropy_wcs() {
             .collect::<Vec<_>>();
         let wcs =
             alternate(&raw, key).unwrap_or_else(|error| panic!("{name} WCS key {key:?}: {error}"));
-        assert_eq!(wcs.ctype(), [longitude, latitude], "{name}");
+        assert_eq!(
+            [wcs.longitude_ctype(), wcs.latitude_ctype()],
+            [longitude, latitude],
+            "{name}"
+        );
         assert_eq!(wcs.radesys().unwrap_or("-"), radesys, "{name}");
         let (_, projection) = longitude
             .rsplit_once('-')

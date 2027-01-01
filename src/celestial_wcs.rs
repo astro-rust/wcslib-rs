@@ -35,10 +35,17 @@ pub struct CelestialWcs {
 impl CelestialWcs {
     header_constructors!(read);
 
-    /// WCSLIB's CTYPEs in longitude, latitude order.
-    pub fn ctype(&self) -> [&str; 2] {
-        let ctype = self.wcs.ctype();
-        self.celestial_axis_indices().map(|axis| ctype[axis])
+    /// Axis type of the longitude, for example `RA---TAN`.
+    ///
+    /// [`ctype`](WcsParams::ctype) and the other keyword values are in the
+    /// order of the FITS axes.
+    pub fn longitude_ctype(&self) -> &str {
+        self.wcs.ctype()[self.longitude_axis]
+    }
+
+    /// Axis type of the latitude, for example `DEC--TAN`.
+    pub fn latitude_ctype(&self) -> &str {
+        self.wcs.ctype()[1 - self.longitude_axis]
     }
 
     /// Zero-based FITS axis indices for `[longitude, latitude]`, in that order.

@@ -32,7 +32,10 @@ pub fn check_tan_rotation() -> [f64; 2] {
     );
     let header = TAN.replace("END", rotation);
     let wcs = CelestialWcs::from_fits_cards(&cards(&header)).unwrap();
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
     assert_eq!(wcs.radesys(), Some("ICRS"));
     let center = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
     near(center[0].unwrap(), [83.0, 22.0]);
@@ -117,7 +120,10 @@ pub fn check_alternate() {
     let header = cards(ALTERNATE);
     let header = WcsHeader::parse(&header, &ParseOptions::default()).unwrap();
     let wcs = CelestialWcs::try_from(header.wcs('A').unwrap()).unwrap();
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
     assert_eq!(wcs.radesys(), Some("FK5"));
     assert_eq!(wcs.celestial_axis_indices(), [1, 0]);
 

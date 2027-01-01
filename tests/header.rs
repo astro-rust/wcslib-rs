@@ -175,6 +175,21 @@ fn image_header_of_wcslib() {
     });
 }
 
+/// The test headers with distortions: SIP, the sequent polynomials, and those
+/// that are written as TPD.
+#[cfg(wcslib_fixes)]
+#[test]
+fn distorted_headers_keep_their_transform() {
+    for name in ["SIP", "SIPTPV", "TPV7", "DSS", "TNX", "ZPX"] {
+        let cards = keyrec_cards(&format!("{name}.keyrec"));
+        let header = WcsHeader::parse(&cards, &ParseOptions::relaxed()).unwrap();
+        assert!(!header.representations().is_empty());
+        check_round_trip(&header, |cards| {
+            WcsHeader::parse(cards, &ParseOptions::relaxed()).unwrap()
+        });
+    }
+}
+
 /// `twcslint`: every way to get a card of an image header rejected.
 #[test]
 fn rejected_cards_of_wcslib() {
@@ -346,6 +361,11 @@ fn levels_treat_nonstandard_cards_as_documented() {
     if cfg!(wcslib_fixes) {
         rows.push(("PROJP1  = 1.0", [Rejected, Ignored, Accepted, Rejected]));
     }
+    #[cfg(not(wcslib_fixes))]
+    assert_eq!(
+        WcsHeader::parse(&cards("PROJP1  = 1.0"), &ParseOptions::relaxed()).err(),
+        Some(Error::UnsupportedHeader("PROJPn parameters"))
+    );
     for (card, expected) in rows {
         let header = format!("{IMAGE}CTYPE1A = 'X'\n{card}");
         let options = [
@@ -620,6 +640,11 @@ fn keyword_records_of_wcslib() {
         for (bit, defect) in bits.into_iter().enumerate() {
             let set = status & (1 << bit) != 0;
             assert_eq!(record.defects.contains(&defect), set, "{number}");
+        }
+        // The line after has the comment, or the whole card if it is invalid. A
+        // unit is part of the comment there.
+        if kind <= 8 && record.unit.is_none() {
+            assert_eq!(record.comment, pair[1].trim_end(), "{number}");
         }
         compared += 1;
     }

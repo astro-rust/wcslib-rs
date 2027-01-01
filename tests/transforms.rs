@@ -22,7 +22,10 @@ fn reversed_celestial_axes_and_radian_units() {
                   CRPIX1  = 64.5\nCRPIX2  = 12.5\nCRVAL1  = 0.4\nCRVAL2  = 1.2\n\
                   CUNIT1  = 'rad'\nCUNIT2  = 'rad'\nCDELT1  = 0.004\nCDELT2  = -0.002\nEND";
     let wcs = CelestialWcs::from_fits_cards(&cards(header)).unwrap();
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
     let [lon_axis, lat_axis] = wcs.celestial_axis_indices();
     assert_eq!([lon_axis, lat_axis], [1, 0]);
     let projected = [1.2_f64.to_degrees(), (0.4 + 0.004_f64.atan()).to_degrees()];
@@ -98,7 +101,10 @@ fn metadata_handles_full_length_and_empty_strings() {
     let header = TAN.replace("RADESYS = 'ICRS'", &format!("RADESYS = '{name}'"));
     let wcs = CelestialWcs::from_fits_cards(&cards(&header)).unwrap();
     assert_eq!(wcs.radesys(), Some(name.as_str()));
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
 
     let galactic = TAN
         .replace("RA---TAN", "GLON-TAN")
@@ -106,7 +112,10 @@ fn metadata_handles_full_length_and_empty_strings() {
         .replace("RADESYS = 'ICRS'\n", "");
     let wcs = CelestialWcs::from_fits_cards(&cards(&galactic)).unwrap();
     assert_eq!(wcs.radesys(), None);
-    assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["GLON-TAN", "GLAT-TAN"]
+    );
     assert_eq!(wcs.celestial_axis_indices(), [0, 1]);
 }
 
@@ -376,7 +385,10 @@ fn accepts_alternate_only_logical_cards_without_naxis() {
     );
     assert_eq!(header_error(header), Error::NoPrimaryWcs);
     let wcs = alternate(&cards(header), 'Z').unwrap();
-    assert_eq!(wcs.ctype(), ["GLON-CAR", "GLAT-CAR"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["GLON-CAR", "GLAT-CAR"]
+    );
     assert_eq!(wcs.radesys(), None);
     near(
         wcs.pixel_to_world(&[[1.0, 1.0]], FITS).unwrap()[0].unwrap(),

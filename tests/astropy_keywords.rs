@@ -18,6 +18,7 @@ use std::process::{Command, Stdio};
 
 use pih::pih_cards;
 use wcslib_rust::celestial::LatpoleUse;
+use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::{MatrixForm, Wcs, WcsParams};
 
 /// Attribute name to printed value, as in `keywords.py`.
