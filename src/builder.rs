@@ -11,7 +11,8 @@ use crate::wcs::Wcs;
 /// that are not given have the defaults of [`WcsParams::new`].
 ///
 /// The methods do not fail. [`build`](Self::build) and
-/// [`into_params`](Self::into_params) return the first error.
+/// [`into_params`](Self::into_params) return the first error, which names the
+/// keyword.
 #[derive(Debug, Clone)]
 #[must_use = "call `build` to get the WCS"]
 pub struct WcsBuilder {
@@ -84,7 +85,8 @@ impl WcsBuilder {
         self.with(|params| params.set_crval(values.as_ref()))
     }
 
-    /// World coordinate increments `CDELTi`.
+    /// World coordinate increments `CDELTi`. They have no effect together with
+    /// [`cd`](Self::cd), in either order of the calls.
     #[doc(alias = "CDELT")]
     pub fn cdelt(self, values: impl AsRef<[f64]>) -> Self {
         self.with(|params| params.set_cdelt(values.as_ref()))
@@ -99,8 +101,9 @@ impl WcsBuilder {
         self.with(|params| params.set_pc(matrix.as_ref()))
     }
 
-    /// The matrix `CDi_j` in row-major order, `naxis * naxis` values. It
-    /// replaces `CDELTi`. See also [`pc`](Self::pc).
+    /// The matrix `CDi_j` in row-major order, `naxis * naxis` values.
+    ///
+    /// It includes the increments and replaces `CDELTi`. See also [`pc`](Self::pc).
     #[doc(alias = "CD")]
     pub fn cd(self, matrix: impl AsRef<[f64]>) -> Self {
         self.with(|params| params.set_cd(matrix.as_ref()))
@@ -117,28 +120,22 @@ impl WcsBuilder {
     /// Native longitude of the celestial pole in degrees, `LONPOLE`.
     #[doc(alias = "LONPOLE")]
     pub fn lonpole(self, degrees: f64) -> Self {
-        self.with(|params| {
-            params.set_lonpole(Some(degrees));
-            Ok(())
-        })
+        self.with(|params| params.set_lonpole(Some(degrees)))
     }
 
     /// Native latitude of the celestial pole in degrees, `LATPOLE`.
     #[doc(alias = "LATPOLE")]
     pub fn latpole(self, degrees: f64) -> Self {
-        self.with(|params| {
-            params.set_latpole(degrees);
-            Ok(())
-        })
+        self.with(|params| params.set_latpole(degrees))
     }
 
-    /// All numeric parameters `PVi_m`.
+    /// All numeric parameters `PVi_m`. Giving one twice is an error.
     #[doc(alias = "PV")]
     pub fn pv(self, cards: impl AsRef<[PvCard]>) -> Self {
         self.with(|params| params.set_pv(cards.as_ref()))
     }
 
-    /// All text parameters `PSi_m`.
+    /// All text parameters `PSi_m`. Giving one twice is an error.
     #[doc(alias = "PS")]
     pub fn ps(self, cards: impl AsRef<[PsCard]>) -> Self {
         self.with(|params| params.set_ps(cards.as_ref()))
@@ -153,28 +150,19 @@ impl WcsBuilder {
     /// Equinox of the celestial reference system in years, `EQUINOX`.
     #[doc(alias = "EQUINOX")]
     pub fn equinox(self, years: f64) -> Self {
-        self.with(|params| {
-            params.set_equinox(Some(years));
-            Ok(())
-        })
+        self.with(|params| params.set_equinox(Some(years)))
     }
 
     /// Rest frequency in Hz, `RESTFRQ`.
     #[doc(alias = "RESTFRQ")]
     pub fn restfrq(self, hertz: f64) -> Self {
-        self.with(|params| {
-            params.set_restfrq(hertz);
-            Ok(())
-        })
+        self.with(|params| params.set_restfrq(hertz))
     }
 
     /// Rest wavelength in vacuum in m, `RESTWAV`.
     #[doc(alias = "RESTWAV")]
     pub fn restwav(self, meters: f64) -> Self {
-        self.with(|params| {
-            params.set_restwav(meters);
-            Ok(())
-        })
+        self.with(|params| params.set_restwav(meters))
     }
 
     /// Spectral reference frame `SPECSYS`, for example `BARYCENT`.
@@ -201,8 +189,8 @@ impl WcsBuilder {
     /// # Errors
     ///
     /// Returns the first error of an earlier call, which is
-    /// [`Error::InvalidArgument`] for a wrong number of axes or values and
-    /// for invalid text, or an error of [`WcsParams::set`].
+    /// [`Error::InvalidArgument`] for a wrong number of axes or values, for
+    /// values that are not finite and for invalid text, or an error of [`WcsParams::set`].
     pub fn build(self) -> Result<Wcs, Error> {
         self.into_params()?.set()
     }

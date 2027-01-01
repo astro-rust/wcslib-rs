@@ -4,7 +4,7 @@ mod common;
 
 use common::{cards, keyrec_cards};
 use wcslib_rust::{
-    CelestialWcs, CoordinateError, Error, PixelOrigin, PsCard, PvCard, Wcs, WcsParams,
+    CelestialWcs, CoordinateError, Error, PixelOrigin, PsCard, PvCard, Wcs, WcsParams, library,
 };
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
@@ -169,22 +169,87 @@ fn one_invalid_point_is_an_error() {
             row.map_err(Error::from)
         );
     }
+    for pixel in [[f64::NAN, 0.0], [0.0, f64::INFINITY], [90.0, 0.0]] {
+        let row = sky.pixel_to_world(&[pixel], ZERO).unwrap()[0];
+        assert_eq!(
+            sky.pixel_to_world_one(pixel, ZERO),
+            row.map_err(Error::from)
+        );
+    }
+    assert_eq!(
+        sky.pixel_to_world_one([f64::NAN, 0.0], ZERO),
+        Err(Error::Coordinate(CoordinateError::NonFiniteInput))
+    );
 }
 
 #[test]
-fn celestial_wcs_takes_any_longitude_and_latitude() {
-    let build = |ctype: [&str; 2]| Wcs::builder(2).ctype(ctype).build().unwrap().try_into();
-    let linear: CelestialWcs = build(["GLAT", "GLON"]).unwrap();
-    assert_eq!(
-        linear.pixel_to_world_one([2.0, 30.0], FITS),
-        Ok([30.0, 2.0])
-    );
-    for ctype in [["FREQ", "STOKES"], ["RA", "FREQ"]] {
-        let result: Result<CelestialWcs, Error> = build(ctype);
-        assert!(matches!(result, Err(Error::UnsupportedHeader(_))));
+fn celestial_wcs_takes_one_sky_position_per_pixel() {
+    let build = |ctype: [&str; 2]| CelestialWcs::try_from(Wcs::builder(2).ctype(ctype).build()?);
+    for ctype in [["RA", "DEC"], ["HPLN", "HPLT"], ["GLON-TSC", "GLAT-TSC"]] {
+        assert!(build(ctype).is_ok(), "{ctype:?}");
+    }
+    for ctype in [
+        ["RA", "GLAT"],
+        ["GLON", "ELAT"],
+        ["HPLN", "HGLT"],
+        ["RA---LOG", "DEC--LOG"],
+        ["RA", "FREQ"],
+        ["FREQ", "STOKES"],
+    ] {
+        assert!(
+            matches!(build(ctype), Err(Error::UnsupportedHeader(_))),
+            "{ctype:?}"
+        );
     }
     let cube = Wcs::builder(3).ctype(["RA---TAN", "DEC--TAN", "FREQ"]);
     assert!(CelestialWcs::try_from(cube.build().unwrap()).is_err());
+
+    // Linear axes: no wrap in longitude, and no position beyond the pole.
+    let linear = build(["GLAT", "GLON"]).unwrap();
+    let beyond = Err(CoordinateError::LatitudeOutOfRange);
+    assert_eq!(
+        linear
+            .pixel_to_world(&[[2.0, 400.0], [90.0, 0.0], [100.0, 30.0]], FITS)
+            .unwrap(),
+        [Ok([400.0, 2.0]), Ok([0.0, 90.0]), beyond]
+    );
+    assert_eq!(
+        linear.pixel_to_world_one([100.0, 30.0], FITS),
+        Err(CoordinateError::LatitudeOutOfRange.into())
+    );
+}
+
+/// The two ways out that the documentation of `CelestialWcs` gives.
+#[test]
+fn distortion_parameters_of_a_tan_projection() {
+    let sip = "A_ORDER = 2\nB_ORDER = 2\nB_0_2   = 1.0E-4\n";
+    let header = |code: &str, more: &str| {
+        cards(&format!(
+            "CTYPE1  = 'RA---{code}'\nCTYPE2  = 'DEC--{code}'\n\
+             CD1_1   = -0.01\nCD2_2   = 0.01\n{more}"
+        ))
+    };
+    let pv = "PV1_1   = 1.0\nPV1_5   = 0.01\nPV2_1   = 1.0\nPV2_5   = 0.02\n";
+    let sky = |params: WcsParams| {
+        let wcs = CelestialWcs::try_from(params.set().unwrap()).unwrap();
+        wcs.pixel_to_world_one([50.0, 80.0], FITS).unwrap()
+    };
+    let read = |cards: &[[u8; 80]]| WcsParams::from_fits_cards(cards).unwrap();
+
+    let scamp = header("TAN", pv);
+    assert!(matches!(
+        CelestialWcs::from_fits_cards(&scamp),
+        Err(Error::Library(_))
+    ));
+    let mut params = read(&scamp);
+    params.set_ctype(&["RA---TPV", "DEC--TPV"]).unwrap();
+    assert_eq!(sky(params), sky(read(&header("TPV", pv))));
+
+    let both = header("TAN-SIP", &format!("{sip}{pv}"));
+    assert!(CelestialWcs::from_fits_cards(&both).is_err());
+    let mut params = read(&both);
+    params.set_pv(&[]).unwrap();
+    assert_eq!(sky(params), sky(read(&header("TAN-SIP", sip))));
 }
 
 #[test]
@@ -245,6 +310,62 @@ fn builder_sets_every_keyword_and_keeps_the_first_error() {
 }
 
 #[test]
+fn builder_errors_name_the_keyword() {
+    let (nan, infinite) = ([1.0, f64::NAN], [f64::INFINITY, 1.0]);
+    let pv = |axis, index, value| PvCard { axis, index, value };
+    let ps = |axis, index, value: &str| PsCard {
+        axis,
+        index,
+        value: value.to_owned(),
+    };
+    let long = "x".repeat(69);
+    let new = || Wcs::builder(2);
+    for (keyword, builder) in [
+        ("crpix", new().crpix(nan)),
+        ("crval", new().crval(nan)),
+        ("cdelt", new().cdelt(infinite)),
+        ("pc", new().pc([1.0; 2])),
+        ("pc", new().pc([nan, nan].as_flattened())),
+        ("cd", new().cd([nan, nan].as_flattened())),
+        ("crota", new().crota(nan)),
+        ("lonpole", new().lonpole(f64::NAN)),
+        ("latpole", new().latpole(f64::NAN)),
+        ("equinox", new().equinox(f64::NEG_INFINITY)),
+        ("restfrq", new().restfrq(f64::NAN)),
+        ("restwav", new().restwav(f64::NAN)),
+        ("ctype", new().ctype(["RA", &long])),
+        ("cunit", new().cunit(["deg", "\u{b0}"])),
+        ("radesys", new().radesys("\n")),
+        ("specsys", new().specsys(&long)),
+        ("wcsname", new().name(&long)),
+        ("pv", new().pv([pv(3, 1, 0.0)])),
+        ("pv", new().pv([pv(2, 100, 0.0)])),
+        ("pv", new().pv([pv(2, 1, f64::NAN)])),
+        (
+            "pv",
+            new().pv([pv(2, 1, 0.0), pv(1, 1, 0.0), pv(2, 1, 1.0)]),
+        ),
+        ("ps", new().ps([ps(0, 1, "a")])),
+        ("ps", new().ps([ps(1, 100, "a")])),
+        ("ps", new().ps([ps(1, 1, &long)])),
+        ("ps", new().ps([ps(1, 1, "a"), ps(1, 1, "b")])),
+    ] {
+        let Err(Error::InvalidArgument(message)) = builder.build() else {
+            panic!("{keyword} must be refused");
+        };
+        assert!(message.starts_with(&format!("`{keyword}` ")), "{message}");
+    }
+}
+
+#[test]
+fn library_is_the_bundled_one_with_this_feature() {
+    // Without it, another crate can still turn on the feature of wcslib-src.
+    if cfg!(feature = "bundled") {
+        assert!(library().bundled);
+    }
+}
+
+#[test]
 fn display_aligns_the_values_of_the_axes() {
     let wcs = Wcs::builder(3)
         .ctype(["RA---TAN", "DEC--TAN", "FREQ"])
@@ -257,8 +378,42 @@ fn display_aligns_the_values_of_the_axes() {
     assert_eq!(
         wcs.to_string(),
         "\
-Axis 1: CTYPE 'RA---TAN' CUNIT 'deg' CRPIX 1    CRVAL 83.5       CDELT -0.5
-Axis 2: CTYPE 'DEC--TAN' CUNIT 'deg' CRPIX 1    CRVAL -22        CDELT 0.5
-Axis 3: CTYPE 'FREQ'     CUNIT 'Hz'  CRPIX 64.5 CRVAL 1500000000 CDELT 1000000"
+Axis 1: CTYPE 'RA---TAN' CUNIT 'deg' CRPIX 1.0  CRVAL 83.5         CDELT -0.5
+Axis 2: CTYPE 'DEC--TAN' CUNIT 'deg' CRPIX 1.0  CRVAL -22.0        CDELT 0.5
+Axis 3: CTYPE 'FREQ'     CUNIT 'Hz'  CRPIX 64.5 CRVAL 1500000000.0 CDELT 1000000.0"
+    );
+
+    let text = Wcs::builder(10)
+        .crval([1e-300; 10])
+        .build()
+        .unwrap()
+        .to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    let [first, last] = [lines[0], lines[9]].map(|line| line.find("CTYPE"));
+    assert_eq!(first, last);
+    assert!(lines[0].starts_with("Axis 1:  CTYPE"));
+    assert!(lines[0].ends_with("CRVAL 1e-300 CDELT 1.0"));
+}
+
+#[test]
+fn display_shows_the_matrix_and_a_distortion() {
+    let header = "CTYPE1  = 'RA---TAN-SIP'\nCTYPE2  = 'DEC--TAN-SIP'\n\
+                  CD1_1   = -0.01\nCD1_2   = 0.002\nCD2_2   = 0.01\n\
+                  A_ORDER = 2\nB_ORDER = 2\nB_0_2   = 1.0E-4";
+    assert_eq!(
+        CelestialWcs::from_fits_cards(&cards(header))
+            .unwrap()
+            .to_string(),
+        "\
+Axis 1: CTYPE 'RA---TAN-SIP' CUNIT 'deg' CRPIX 0.0 CRVAL 0.0 CD -0.01 0.002
+Axis 2: CTYPE 'DEC--TAN-SIP' CUNIT 'deg' CRPIX 0.0 CRVAL 0.0 CD 0.0   0.01
+with distortion"
+    );
+    let rotated = Wcs::builder(2).cdelt([2.0, 2.0]).pc([0.0, -1.0, 1.0, 0.0]);
+    assert_eq!(
+        rotated.build().unwrap().to_string(),
+        "\
+Axis 1: CTYPE '' CUNIT '' CRPIX 0.0 CRVAL 0.0 CDELT 2.0 PC 0.0 -1.0
+Axis 2: CTYPE '' CUNIT '' CRPIX 0.0 CRVAL 0.0 CDELT 2.0 PC 1.0 0.0"
     );
 }

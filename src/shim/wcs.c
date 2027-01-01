@@ -6,6 +6,7 @@
 #include "wcsr.h"
 
 #include <stdlib.h>
+#include <tab.h>
 #include <wcshdr.h>
 #include <wcslimits.h>
 
@@ -133,6 +134,13 @@ int wcsr_copy(const struct wcsprm *source, struct wcsprm **output,
 // Set up in bypass mode: later calls into WCSLIB do not repeat the setup.
 int wcsr_set(struct wcsprm *wcs, struct wcsr_error *error)
 {
+    // wcstab() copied these when it derived the tables.
+    for (int itab = 0; itab < wcs->ntab; ++itab) {
+        struct tabprm *tab = wcs->tab + itab;
+        for (int m = 0; m < tab->M; ++m) {
+            tab->crval[m] = wcs->crval[tab->map[m]];
+        }
+    }
     wcs->flag = 1;
     int status = wcsset(wcs);
     if (status) {

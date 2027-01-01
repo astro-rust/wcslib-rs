@@ -804,33 +804,56 @@ impl fmt::Debug for Wcs {
 
 impl fmt::Display for Wcs {
     /// One line per axis with its type, unit, reference pixel, reference
-    /// value and increment.
+    /// value and scale, and a last line `with distortion` if there is one.
     ///
-    /// The values are the normalized ones, see [`Wcs`]. With a `CD` matrix,
-    /// `CDELT` is 1 and [`pc`](WcsParams::pc) has the scale.
+    /// The scale is the increment `CDELT`, followed by the row of the matrix
+    /// `PC` unless it is the unit matrix, or the row of the matrix `CD`. All
+    /// values are the normalized ones, see [`Wcs`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let naxis = self.naxis();
         let quote = |texts: Vec<&str>| texts.iter().map(|text| format!("'{text}'")).collect();
-        let show = |values: &[f64]| values.iter().map(f64::to_string).collect();
-        let columns: [(&str, Vec<String>); 5] = [
-            ("CTYPE", quote(self.ctype())),
-            ("CUNIT", quote(self.cunit())),
-            ("CRPIX", show(self.crpix())),
-            ("CRVAL", show(self.crval())),
-            ("CDELT", show(self.cdelt())),
+        let show = |values: &[f64]| values.iter().map(|value| format!("{value:?}")).collect();
+        let mut columns: Vec<(&str, Vec<String>)> = vec![
+            ("Axis", (1..=naxis).map(|axis| format!("{axis}:")).collect()),
+            (" CTYPE", quote(self.ctype())),
+            (" CUNIT", quote(self.cunit())),
+            (" CRPIX", show(self.crpix())),
+            (" CRVAL", show(self.crval())),
         ];
-        for axis in 0..self.naxis() {
+        let matrix = match self.cd() {
+            Some(cd) => Some((" CD", cd)),
+            None => {
+                columns.push((" CDELT", show(self.cdelt())));
+                let is_unit = |(index, &value): (usize, &f64)| {
+                    value == f64::from(u8::from(index % (naxis + 1) == 0))
+                };
+                let pc = self.pc();
+                (!pc.iter().enumerate().all(is_unit)).then_some((" PC", pc))
+            }
+        };
+        if let Some((name, matrix)) = matrix {
+            for column in 0..naxis {
+                let values: Vec<f64> = matrix.iter().skip(column).step_by(naxis).copied().collect();
+                columns.push((if column == 0 { name } else { "" }, show(&values)));
+            }
+        }
+        for axis in 0..naxis {
             if axis > 0 {
                 f.write_str("\n")?;
             }
-            write!(f, "Axis {}:", axis + 1)?;
             for (position, (name, values)) in columns.iter().enumerate() {
-                let width = match position {
-                    // No blanks at the end of the line.
-                    4 => 0,
-                    _ => values.iter().map(String::len).max().unwrap_or(0),
+                let value = &values[axis];
+                // No blanks at the end of the line.
+                let width = if position + 1 == columns.len() {
+                    0
+                } else {
+                    values.iter().map(String::len).max().unwrap_or(0)
                 };
-                write!(f, " {name} {:width$}", values[axis])?;
+                write!(f, "{name} {value:width$}")?;
             }
+        }
+        if self.has_distortion() {
+            f.write_str("\nwith distortion")?;
         }
         Ok(())
     }
