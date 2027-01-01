@@ -5,11 +5,14 @@ edition = "2024"
 rust-version.workspace = true
 publish = false
 license = "MIT OR Apache-2.0"
-description = "World coordinates of FITS files: a safe wrapper of the C library WCSLIB"
+description = "FITS world coordinates (WCS): a safe wrapper of the C library WCSLIB, with projections, distortions, spectral axes, lookup tables and units"
+documentation = "https://docs.rs/wcslib_rust"
+readme = "README.md"
 keywords = ["astronomy", "fits", "wcs", "wcslib", "coordinates"]
 categories = ["science", "api-bindings"]
 repository = "https://github.com/astro-rust/wcslib_rust"
 include = [
+    "/CHANGELOG.md",
     "/LICENSE-APACHE",
     "/LICENSE-MIT",
     "/README.md",
