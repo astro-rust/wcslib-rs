@@ -26,11 +26,9 @@ fn card(text: &[u8], source: &str, line: usize) -> [u8; 80] {
     card
 }
 
-/// Path of a file in WCSLIB's own test directory, in the source submodule.
+/// Path of a file in WCSLIB's own test directory, which wcslib-src carries.
 pub fn wcslib_test_file(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("wcslib-src/wcslib/C/test")
-        .join(name)
+    Path::new(env!("WCSLIB_TEST_DIR")).join(name)
 }
 
 fn read(path: &Path) -> Vec<u8> {

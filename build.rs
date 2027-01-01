@@ -7,6 +7,11 @@ fn main() {
     if std::env::var_os("DEP_WCS_BUNDLED").is_some() {
         println!("cargo::rustc-cfg=wcslib_bundled");
     }
+    // Read by tests/common/mod.rs.
+    println!(
+        "cargo::rustc-env=WCSLIB_TEST_DIR={}",
+        std::env::var("DEP_WCS_TESTS").expect("directory of WCSLIB's tests")
+    );
     // Rustdoc can render the API without linking its C implementation.
     if std::env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;

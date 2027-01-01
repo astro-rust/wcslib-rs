@@ -9,11 +9,24 @@ fn main() {
         println!("cargo::rerun-if-changed=wcslib");
     }
 
+    // The inputs and reference outputs of WCSLIB's own tests, for the tests of
+    // wcslib_rust.
+    let tests = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("wcslib/C/test");
+    println!("cargo::metadata=tests={}", tests.display());
+
     // Rustdoc needs the metadata above, but no library.
     println!("cargo::rerun-if-env-changed=DOCS_RS");
     if env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;
     }
+
+    assert!(
+        fixes,
+        "wcslib_rust needs a WCSLIB with the fixes listed in wcslib/FIXES.md of wcslib-src. \
+         The version number does not tell whether a system library has them. \
+         Set WCSLIB_SYSTEM_HAS_FIXES=1 if it was built from such a source tree, \
+         or enable the default feature `bundled`."
+    );
 
     let includes = if bundled {
         build_bundled()
