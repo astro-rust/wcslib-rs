@@ -118,7 +118,7 @@ impl EulerAngles {
     }
 
     /// [`Self::native_to_sky`] in place.
-    pub fn native_to_celestial_in_place(&self, points: &mut [[f64; 2]]) {
+    pub fn native_to_sky_in_place(&self, points: &mut [[f64; 2]]) {
         self.rotate(true, points);
     }
 
@@ -134,7 +134,7 @@ impl EulerAngles {
     }
 
     /// [`Self::sky_to_native`] in place.
-    pub fn celestial_to_native_in_place(&self, points: &mut [[f64; 2]]) {
+    pub fn sky_to_native_in_place(&self, points: &mut [[f64; 2]]) {
         self.rotate(false, points);
     }
 

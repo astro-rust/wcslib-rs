@@ -44,8 +44,8 @@ fn rotations_close() {
         }
         let once = euler.native_to_sky(&native);
         let mut twice = once.clone();
-        euler.celestial_to_native_in_place(&mut twice);
-        euler.native_to_celestial_in_place(&mut twice);
+        euler.sky_to_native_in_place(&mut twice);
+        euler.native_to_sky_in_place(&mut twice);
         assert_closed(&grid, &once);
         assert_closed(&grid, &twice);
     }
