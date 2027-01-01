@@ -4,7 +4,8 @@
 //! `uv run --locked cargo test --locked --test astropy_header -- --ignored --nocapture`.
 #![cfg(not(target_family = "wasm"))]
 
-use std::{env, process::Command};
+#[path = "astropy/runner.rs"]
+mod runner;
 
 use wcslib::header::{Location, ParseOptions, WcsHeader, WriteFlags, WriteOptions};
 
@@ -89,15 +90,7 @@ fn check_inherited_keywords(raw: &[u8]) {
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn matches_astropy_headers() {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/header.py");
-    let output = Command::new(python).arg(script).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let output = String::from_utf8(output.stdout).unwrap();
+    let output = runner::run("header.py");
 
     let write = WriteOptions::new().flags(WriteFlags::SAFE);
     let (mut headers, mut found, mut written) = (0, 0, 0);

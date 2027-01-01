@@ -5,7 +5,8 @@
 //! ```
 #![cfg(not(target_family = "wasm"))]
 
-use std::{env, process::Command};
+#[path = "astropy/runner.rs"]
+mod runner;
 
 use wcslib::distortion::DistortionKind;
 use wcslib::{PixelOrigin, Wcs};
@@ -17,24 +18,7 @@ const PIXEL_TOLERANCE: f64 = 1e-6;
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn sip_matches_astropy() {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| {
-        if cfg!(windows) || env::var_os("VIRTUAL_ENV").is_some() {
-            "python".into()
-        } else {
-            "python3".into()
-        }
-    });
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/distortion.py");
-    let output = Command::new(python)
-        .arg(script)
-        .output()
-        .expect("run distortion.py with local Astropy");
-    assert!(
-        output.status.success(),
-        "Astropy reference failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).expect("reference emits UTF-8");
+    let stdout = runner::run("distortion.py");
     let mut lines = stdout.lines();
     println!("{}", lines.next().expect("Astropy version"));
 

@@ -5,7 +5,8 @@
 //! describes, with `--test astropy_fix`.
 #![cfg(not(target_family = "wasm"))]
 
-use std::{env, process::Command};
+#[path = "astropy/runner.rs"]
+mod runner;
 
 use wcslib::fix::{FixOptions, FixOutcome, Fixer};
 use wcslib::units::AmbiguousUnits;
@@ -40,17 +41,7 @@ fn astropy_text(outcome: &FixOutcome) -> &str {
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn matches_astropy_fix() {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let output = Command::new(python)
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/fix.py"))
-        .output()
-        .expect("run fix.py with local Astropy");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stdout = runner::run("fix.py");
     let (version, cases) = stdout.split_once("\ncase ").expect("cases");
     println!("{version}");
 
