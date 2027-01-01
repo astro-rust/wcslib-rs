@@ -7,6 +7,7 @@ use common::{cards, keyrec_cards, wcslib_test_text};
 use wcslib_rust::distortion::{
     AxisDistortion, Distortion, DistortionKind, DistortionParams, RecordValue, Stage,
 };
+use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::linear::{Domain, Linear, Sampling};
 use wcslib_rust::{CelestialWcs, Error, ErrorKind, LibraryError, PixelOrigin, Wcs};
 
@@ -32,7 +33,8 @@ const CLOSURE_SKY: f64 = 3e-9;
 const CLOSURE_SKY_ZPX: f64 = 1e-7;
 
 fn wcs(file: &str, key: char) -> Wcs {
-    Wcs::from_fits_cards_with_key(&keyrec_cards(file), key)
+    WcsHeader::parse(&keyrec_cards(file), &ParseOptions::default())
+        .and_then(|header| header.wcs(key))
         .unwrap_or_else(|error| panic!("{file} {key:?}: {error}"))
 }
 

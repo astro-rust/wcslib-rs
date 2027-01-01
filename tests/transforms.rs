@@ -2,6 +2,7 @@
 mod wcs_checks;
 
 use wcs_checks::{ALTERNATE, FITS, TAN, ZERO, cards, near};
+use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::{CelestialWcs, CoordinateError, Error, LibraryError};
 
 #[test]
@@ -194,6 +195,12 @@ fn rejects_partial_bytes_malformed_end_and_data_after_end() {
     }
 }
 
+fn alternate(header: &[[u8; 80]], key: char) -> Result<CelestialWcs, Error> {
+    WcsHeader::parse(header, &ParseOptions::default())?
+        .wcs(key)?
+        .try_into()
+}
+
 fn header_error(header: &str) -> Error {
     CelestialWcs::from_fits_cards(&cards(header)).expect_err("header should be refused")
 }
@@ -284,7 +291,10 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
     assert!(error.to_string().contains("index 1"));
 
     let malformed = TAN.replace("                128.5", "               'text'");
-    assert_eq!(header_error(&malformed), Error::RejectedWcsCards(2));
+    assert!(matches!(
+        header_error(&malformed),
+        Error::RejectedWcsCards { count: 2, .. }
+    ));
 
     let linear = TAN.replace("RA---TAN", "X").replace("DEC--TAN", "Y");
     assert!(matches!(header_error(&linear), Error::UnsupportedHeader(_)));
@@ -331,7 +341,7 @@ fn selects_primary_wcs_even_when_an_alternate_is_present() {
     let header = cards(ALTERNATE);
     for primary in [
         CelestialWcs::from_fits_cards(&header).unwrap(),
-        CelestialWcs::from_header_bytes_with_key(header.as_flattened(), ' ').unwrap(),
+        alternate(&header, ' ').unwrap(),
     ] {
         assert_eq!(primary.radesys(), Some("ICRS"));
         assert_eq!(primary.celestial_axis_indices(), [0, 1]);
@@ -351,15 +361,11 @@ fn selects_swapped_alternate_wcs() {
 fn requires_an_exact_fits_wcs_key() {
     let header = cards(ALTERNATE);
     for key in ['a', '0', 'Ω', '\0'] {
-        let error = CelestialWcs::from_fits_cards_with_key(&header, key)
-            .err()
-            .unwrap();
+        let error = alternate(&header, key).err().unwrap();
         assert_eq!(error, Error::InvalidWcsKey(key));
         assert!(error.to_string().contains(&format!("{key:?}")));
     }
-    let error = CelestialWcs::from_fits_cards_with_key(&header, 'Z')
-        .err()
-        .unwrap();
+    let error = alternate(&header, 'Z').err().unwrap();
     assert_eq!(error, Error::NoAlternateWcs('Z'));
     assert!(error.to_string().contains("'Z'"));
 }
@@ -373,7 +379,7 @@ fn accepts_alternate_only_logical_cards_without_naxis() {
         "END",
     );
     assert_eq!(header_error(header), Error::NoPrimaryWcs);
-    let wcs = CelestialWcs::from_fits_cards_with_key(&cards(header), 'Z').unwrap();
+    let wcs = alternate(&cards(header), 'Z').unwrap();
     assert_eq!(
         [wcs.longitude_ctype(), wcs.latitude_ctype()],
         ["GLON-CAR", "GLAT-CAR"]
@@ -392,17 +398,20 @@ fn sets_up_only_the_selected_wcs_and_still_parses_the_whole_header() {
     for (header, invalid, valid) in [(bad_alternate, 'A', ' '), (bad_primary, ' ', 'A')] {
         let header = cards(&header);
         assert!(matches!(
-            CelestialWcs::from_fits_cards_with_key(&header, invalid),
+            alternate(&header, invalid),
             Err(Error::Library(LibraryError {
                 function: "wcsset",
                 ..
             })),
         ));
-        assert!(CelestialWcs::from_fits_cards_with_key(&header, valid).is_ok());
+        assert!(alternate(&header, valid).is_ok());
     }
 
     let bad_card = ALTERNATE.replace("CRPIX1A =                64.25", "CRPIX1A = 'bad'");
-    assert_eq!(header_error(&bad_card), Error::RejectedWcsCards(1));
+    assert!(matches!(
+        header_error(&bad_card),
+        Error::RejectedWcsCards { count: 1, .. }
+    ));
 }
 
 #[test]
@@ -414,10 +423,10 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
         let original = format!("{keyword}=                    2");
         let extra_axis = cards(&ALTERNATE.replace(&original, &format!("{keyword}= 3")));
         assert_eq!(
-            CelestialWcs::from_fits_cards_with_key(&extra_axis, rejected).err(),
+            alternate(&extra_axis, rejected).err(),
             Some(Error::UnsupportedHeader("expected two image axes")),
         );
-        let wcs = CelestialWcs::from_fits_cards_with_key(&extra_axis, selected).unwrap();
+        let wcs = alternate(&extra_axis, selected).unwrap();
         near(wcs.pixel_to_world(&[pixel], FITS).unwrap()[0].unwrap(), sky);
     }
 
