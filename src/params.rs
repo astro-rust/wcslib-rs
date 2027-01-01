@@ -534,8 +534,11 @@ impl WcsParams {
         wcsr_get_lonpole,
         wcsr_set_lonpole
     );
-    optional_double!(
+    double!(
         /// Native latitude of the celestial pole in degrees, `LATPOLE`.
+        ///
+        /// The default is 90. WCSLIB uses the value to choose between two
+        /// solutions, so it can be outside the range of a latitude.
         #[doc(alias = "LATPOLE")]
         latpole,
         set_latpole,
