@@ -14,12 +14,6 @@ The first version: an experimental wrapper of the C library WCSLIB 8.10.
   The lenient read repairs old headers and reports what it changed.
 - **Work with a WCS**: build it from values, select axes, cut out and bin, compare,
   translate spectral axes, pixel sizes and footprints.
-- **Parts of WCSLIB on their own**: units, projections, spherical geometry and more.
-- **A guide** with an example for each common task, and tables for users of Astropy
-  and of WCSLIB in C.
 
 The crate `wcslib-src` 8.10.0 compiles WCSLIB 8.10 with fixes that its author has
 not reviewed. CI tests Linux, macOS, Windows and Emscripten.
-
-Not included: distortions in lookup tables, conversion between sky frames, and
-reading FITS files.

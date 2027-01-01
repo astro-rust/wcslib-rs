@@ -1,9 +1,8 @@
 # Documentation
 
-`wcslib_rust` converts between the pixels of a FITS file and positions on the sky,
-frequencies and times. The mathematics is done by the C library
-[WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/). This crate gives it a
-safe Rust API. It is experimental, and [feedback](../CONTRIBUTING.md) is welcome.
+`wcslib_rust` is a safe Rust API for the C library
+[WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/), which converts between
+FITS pixels and world coordinates.
 
 ```mermaid
 flowchart TB
@@ -25,8 +24,8 @@ flowchart TB
 | Background | |
 | --- | --- |
 | [Design](design.md) | The path of a coordinate, and why the API is as it is |
-| [Testing](testing.md) | How the crate and WCSLIB were tested, with fuzzing |
+| [Testing](testing.md) | How the crate and the bundled WCSLIB are tested |
 | [Validation](validation.md) | What was compared with which paper |
 | [Performance](performance.md) | Speed, and how to measure it |
-| [WCSLIB and its fixes](wcslib-fixes.md) | What is fixed, and how to use a system library |
+| [WCSLIB and its fixes](wcslib-fixes.md) | The branch with fixes, and how to use a system library |
 | [References](references.md) | The papers |

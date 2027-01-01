@@ -13,7 +13,7 @@ positions on the sky, frequencies and times.
 
 | | |
 | --- | --- |
-| Why | To fill a gap: we found no crate on crates.io that gives access to WCSLIB, the library behind [`astropy.wcs`](https://docs.astropy.org/en/stable/wcs/). This one wraps it instead of writing it again. [205 of its 283 functions][wrapped] are wrapped or used |
+| Why | To fill a gap: we found no crate on crates.io that gives access to WCSLIB, the library behind [`astropy.wcs`](https://docs.astropy.org/en/stable/wcs/). This one wraps it instead of writing it again. [What is wrapped and what is not][wrapped] |
 | State | Version 0.1, new and experimental. [Tested](https://github.com/astro-rust/wcslib_rust/blob/main/docs/testing.md) on Linux, macOS, Windows and WebAssembly. The API can still change |
 | License | MIT or Apache-2.0. WCSLIB, linked statically by default, is **LGPL-3.0-or-later**, see [Licenses](#licenses) |
 
@@ -70,11 +70,6 @@ The [guide] has more, with tables for users of Astropy and of WCSLIB in C.
 | Pixel size, footprint, cut-outs | [`image`] |
 | Look at failures | [`Error`] for a call. [`Status`] for each row of [`Coordinates`] or [`Points`] |
 
-[`Wcs`] runs the whole chain from pixel to world, and [`Wcs::pixel_to_world_steps`]
-returns the intermediate results. The steps also work on their own, without a
-header: [`Distortion`], [`Linear`], [`Projection`], [`Celestial`], [`Spectral`],
-[`logarithmic`] and [`Tabular`].
-
 Read the [conventions](https://github.com/astro-rust/wcslib_rust/blob/main/docs/usage.md#conventions) on
 pixel origin, axis order and units before you compare numbers.
 
@@ -99,15 +94,9 @@ Those below are written in Rust and need no C compiler. There are more on
 
 The crate compiles WCSLIB 8.10 with
 [fixes](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md)
-that were made while the wrapper was written. WCSLIB's author has not reviewed
-them. They are on a side branch, not a fork: they are meant for WCSLIB, and the
-branch ends when a release has them. [About the fixes](https://github.com/astro-rust/wcslib_rust/blob/main/docs/wcslib-fixes.md)
-
-[`library()`] returns the version in use.
-
-### System library
-
-An installed WCSLIB works if it has the same fixes, which no release has yet. See
+that its author has not reviewed yet. They are on a side branch, not a fork: they
+are being sent to him, and the branch ends when a release has them. [`library()`]
+returns the version in use. An installed WCSLIB works too, if it has the fixes:
 [how to build and link it](https://github.com/astro-rust/wcslib_rust/blob/main/docs/wcslib-fixes.md#use-a-system-library).
 
 ### Browser
@@ -124,10 +113,9 @@ builds an example page and runs the tests in Node.
 | This crate | [MIT](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-APACHE), at your option |
 | WCSLIB, in the crate `wcslib-src` | [LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0.html), copyright Mark Calabretta. The fixes have the same license |
 
-If you distribute a program with this crate, in WebAssembly too, [section 4 of the
-LGPL](https://www.gnu.org/licenses/lgpl-3.0.html#section4) applies: among other
-things a notice, the license texts, and a way to relink with a modified WCSLIB. The
-license text decides.
+If you distribute a program with this crate, [section 4 of the
+LGPL](https://www.gnu.org/licenses/lgpl-3.0.html#section4) applies:
+among other things a notice, the license texts, and a way to relink with a modified WCSLIB.
 
 [`CelestialWcs`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.CelestialWcs.html
 [`Wcs`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Wcs.html
@@ -140,16 +128,8 @@ license text decides.
 [`Status`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Status.html
 [`AxisSelector`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.AxisSelector.html
 [`Error`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.Error.html
-[`Distortion`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/distortion/struct.Distortion.html
-[`Linear`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/linear/struct.Linear.html
-[`Projection`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/projection/struct.Projection.html
-[`Celestial`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/celestial/struct.Celestial.html
-[`Spectral`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/spectral/struct.Spectral.html
-[`Tabular`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/tabular/struct.Tabular.html
-[`Wcs::pixel_to_world_steps`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Wcs.html#method.pixel_to_world_steps
 [`library()`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/fn.library.html
 [`image`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/image/index.html
-[`logarithmic`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/logarithmic/index.html
 [guide]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html
 [`from_header_bytes_lenient`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.CelestialWcs.html#method.from_header_bytes_lenient
 [wrapped]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html#what-is-wrapped

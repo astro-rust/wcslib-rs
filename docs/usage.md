@@ -1,8 +1,5 @@
 # Usage
 
-Each program below runs as a test. The
-[guide](https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html) has more.
-
 ## Read a header and convert positions
 
 `from_header_bytes` takes the header as a FITS reader returns it: 80 bytes per card,
@@ -29,7 +26,7 @@ fn main() -> Result<(), wcslib_rust::Error> {
     assert!((ra - 83.63).abs() < 1e-10 && (dec - 22.01).abs() < 1e-10);
 
     // Many positions. A bad row does not stop the others.
-    let sky = [[83.63, 22.01], [263.63, -22.01]]; // the second is behind the image plane
+    let sky = [[83.63, 22.01], [263.63, -22.01]];
     for row in wcs.world_to_pixel(&sky, PixelOrigin::ZeroBased)?.rows() {
         match row {
             Ok([x, y]) => println!("{x:.1} {y:.1}"),
@@ -57,6 +54,10 @@ fn main() -> Result<(), wcslib_rust::Error> {
     let a = image.pixel_to_world_one([410.0, 320.0], PixelOrigin::ZeroBased)?;
     let b = cutout.pixel_to_world_one([10.0, 20.0], PixelOrigin::ZeroBased)?;
     assert!((a[0] - b[0]).abs() < 1e-10 && (a[1] - b[1]).abs() < 1e-10);
+
+    // The WCS cards of the cut-out, 80 characters each, without line breaks.
+    let cards = cutout.to_header_string()?; // CelestialWcs: as_wcs().to_header_string()
+    assert_eq!(cards.len() % 80, 0);
     Ok(())
 }
 ```
@@ -79,13 +80,31 @@ fn main() -> Result<(), wcslib_rust::Error> {
 }
 ```
 
+## Repair an old header
+
+```rust
+use wcslib_rust::{CelestialWcs, header};
+
+fn main() -> Result<(), wcslib_rust::Error> {
+    let text = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\nRADECSYS= 'FK5'\nCRPIX01 = 64.0";
+    let cards = header::cards(text.lines())?;
+    let (wcs, repairs) = CelestialWcs::from_header_cards_lenient(&cards)?;
+    println!("{repairs}");
+    assert_eq!(wcs.radesys(), Some("FK5")); // from RADECSYS
+    assert_eq!(repairs.rejected.len(), 1); // CRPIX01 is dropped
+    Ok(())
+}
+```
+
+Cards it cannot read are dropped and listed. Check the report, positions may move.
+
 ## Handle errors
 
 | What fails | Result |
 | --- | --- |
 | The call, such as a bad header | `Error`, with WCSLIB's message |
 | One row of many | NaN and a `Status` for this row |
-| An old form of a keyword, such as `RADECSYS` | `Error` that names the card. `from_header_cards_lenient` accepts and repairs it, and reports what it did |
+| An old form of a keyword, such as `RADECSYS` | `Error` that names the card. Use the lenient read |
 
 ## Conventions
 
@@ -93,7 +112,6 @@ fn main() -> Result<(), wcslib_rust::Error> {
 | --- | --- |
 | First pixel | You say it in each call: `ZeroBased` or `OneBased`. `CRPIX` counts from 1 |
 | Axis order | `CelestialWcs`: always longitude, latitude. `Wcs`: as in the header |
-| Axis numbers | Count from 0. Fields named `fits_axis` and table columns count from 1 |
 | Units | Sky in degrees, spectral axes in SI units. Others as in the header |
 | Many rows | `&[[f64; 2]]` for the sky, otherwise one slice, row by row |
 | Threads | Give each thread a clone: the types are `Send`, not `Sync` |

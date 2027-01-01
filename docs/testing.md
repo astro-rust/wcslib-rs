@@ -15,52 +15,28 @@
 
 ## WCSLIB itself
 
-The tests of the wrapper found defects in WCSLIB 8.10, so WCSLIB was tested too.
-None of this proves that it is free of defects. All numbers come from "How the
-fixes were checked" in
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/fixes/FIXES.md).
-Commit ids are those of the [`fixes` branch](wcslib-fixes.md).
+The bundled WCSLIB, [8.10 with fixes](wcslib-fixes.md), is tested too.
 
-### Does each fix work?
-
-| At `264d898bf` | Result |
+| Test | Result |
 | --- | --- |
-| Changes with a small program that fails before and passes after | 174 of 178 |
-| WCSLIB's own C and Fortran tests | pass, some with corrected expected values |
-| Astropy's WCS tests | 692 of 699 pass, with 8.10 all. `FIXES.md` explains the seven |
+| A program for each change | Nearly every change to the library has a small program that fails without it and passes with it |
+| WCSLIB's own C and Fortran tests | Pass, some with corrected expected values |
+| Astropy's WCS tests | 692 of 699 pass. `FIXES.md` explains the seven others |
 
-### Did a fix break something else?
+These results are from
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md).
 
-One program ran about 242,000 headers through two versions: read, transform pixels
-both ways, write. Each difference was attributed to the commit that causes it.
+### Comparison with the release
 
-| Headers | About |
-| --- | ---: |
-| Collected from files, tests and documents | a few hundred |
-| Written for this test | 1,600 |
-| Generated, valid | 190,000 |
-| Generated, damaged | 50,000 |
+One program runs many FITS headers through the release and the branch: it reads each
+header, transforms pixels both ways and writes the header again. Each difference is
+traced to the commit that causes it.
 
-| Versions | Headers | Result |
-| --- | ---: | --- |
-| 8.10 and `ec5ce0322` | 242,048 | No header that 8.10 handles crashes or times out on the branch |
-| `264d898bf` and the next set of fixes | 242,053 | 25,827 differ, all accounted for. In 24,008 only the list of rejected cards |
+### A second implementation
 
-### Which result is right?
-
-Where no other reference existed, a second implementation decided. It was written
-from WCS Papers I to III and the distortion conventions, without code of WCSLIB. It
-has 24 projections, `-TAB`, `-LOG`, SIP, TPV, TNX, ZPX, Polynomial and DSS.
-
-| Changed headers at `ec5ce0322` | Number |
-| --- | ---: |
-| Checked | 7,079 |
-| Agree with the branch | 6,678 |
-| Disagree, from five causes that 8.10 has too. Two are fixed since, in `577da99f0` and `23830249a` | 70 |
-| Unusual or damaged, either result is defensible | 326 |
-| Open | 5 |
-
-No position that 8.10 had right was found wrong on the branch.
+A difference does not say which result is right. Where no other reference exists, the
+transformation is computed again by a separate program. It was written from WCS
+Papers I to III and the distortion conventions, without code of WCSLIB.
 
 ### Fuzzing
 
@@ -84,11 +60,3 @@ make -C C FUZZCC=clang FUZZTIME=600 fuzz
 
 `FUZZCC` needs libFuzzer. Apple's Clang has none: use
 `/opt/homebrew/opt/llvm/bin/clang` from Homebrew.
-
-| Run on macOS | Started from | Time | Result |
-| --- | --- | ---: | --- |
-| 8.10, with 8-bit scanners so that it reads any byte | WCSLIB's test headers | 5 min | 543 stops at 25 source lines |
-| `264d898bf` | These and more headers | 10 min | About 198,000 inputs, no stop |
-
-You can repeat the fuzzing and the tests of WCSLIB and Astropy. The programs and
-headers of the other checks are not in the branch.

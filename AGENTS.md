@@ -21,6 +21,7 @@ to propose them: [CONTRIBUTING](CONTRIBUTING.md).
 | `tests/` | Integration tests. `tests/common` reads WCSLIB's test files |
 | `tests/astropy/`, `tests/astropy_*.rs` | Comparisons with Astropy, on request |
 | `examples/`, `benchmarks/` | Programs to run, and the same work in C |
+| `validation/` | Comparison with a second implementation |
 | `scripts/` | Checks that CI runs |
 | `docs/` | Usage, design, testing and more. Start with [docs/README.md](docs/README.md) |
 | `.github/workflows/` | CI |
@@ -41,13 +42,14 @@ compiler, and [uv](https://docs.astral.sh/uv/) for the Python checks.
 | Links and WCSLIB commit of the README, after the documentation | `uv run --locked python scripts/check-readme.py` |
 | Rust declarations against the C prototypes | `uv run --locked python scripts/check-shim.py` |
 | Comparison with Astropy | `uv run --locked cargo test --locked --test 'astropy*' -- --ignored` |
+| Comparison with a second implementation, see [validation](docs/validation.md) | `uv run --locked python validation/compare.py` |
 | Packages for crates.io, with everything committed | `uv run --locked python scripts/check-package.py` |
 | Python code | `uv run --locked ruff check && uv run --locked ruff format --check && uv run --locked pyrefly check` |
 | Sanitizers, with Clang on Linux or macOS | `bash scripts/test-sanitizers.sh` |
 | Node and browser, with Emscripten | `bash scripts/check-browser.sh "$(mktemp -d)"` |
 | System library, [set up](docs/wcslib-fixes.md#use-a-system-library) first | `cargo test --locked --no-default-features` |
 
-CI runs all of them except the last. Before a pull request, run the tests, format,
+CI runs all of them except the second implementation and the system library. Before a pull request, run the tests, format,
 lint and documentation, and the checks of what you changed.
 
 ## Rules
@@ -55,14 +57,13 @@ lint and documentation, and the checks of what you changed.
 | Rule | Reason |
 | --- | --- |
 | Rust declares no struct of WCSLIB. Add a function to the shim | The layout changes between releases |
-| A defect in WCSLIB is fixed in C, on the [`fixes` branch](docs/wcslib-fixes.md), never worked around in Rust | Everybody who uses WCSLIB can get the fix |
+| Fixes to WCSLIB are made in C, on the [`fixes` branch](docs/wcslib-fixes.md), never around it in Rust | Everybody who uses WCSLIB can get the fix |
 | A test compares with something independent: WCSLIB's expected output, a value from the papers or from analysis, Astropy | A value copied from the output of this crate proves nothing |
 | Choose a tolerance before the first comparison. Do not loosen it to pass | A loosened test hides the defect |
 | `unsafe` only in the `extern` blocks and their direct callers, with a true `SAFETY` comment. Check lengths and ranges in Rust before the call | C does not check them |
 | Invalid input is an `Error` or a row `Status`. No panic, no silent default, no output to the terminal | The caller decides what to do |
 | Every public item has documentation: what it does, units, `# Errors`, and the C name as `#[doc(alias)]` | Users search for the C name |
 | All text is public: code, comments, commit messages. No private paths or data, and no claim that a command or a public source does not show | The repository is for everybody |
-| Change code, tests, documentation and change log together | Each commit describes the current state |
 
 ## Do not
 
@@ -70,7 +71,4 @@ lint and documentation, and the checks of what you changed.
   on the public branch `fixes`.
 - Publish a crate, push a tag or change a version. See [RELEASING](RELEASING.md).
 - Add a dependency without asking first.
-- Write Rust code into a page of `docs/` other than `usage.md`. It would not run as a
-  test.
-- Write long pages. Prefer a table or a picture, and at most 120 lines.
 - Copy papers into the repository. Link them.
