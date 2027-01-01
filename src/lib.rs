@@ -45,7 +45,6 @@ pub mod keywords;
 pub mod linear;
 #[doc(alias = "log")]
 pub mod logarithmic;
-#[doc(alias = "wcsmix")]
 pub mod mixed;
 #[doc(alias = "prj")]
 pub mod projection;

@@ -17,6 +17,10 @@
 //! that is not given is `None`, a text that is not given is empty. WCSLIB
 //! stores these values and does not check their consistency.
 //!
+//! Everywhere in this crate, indices count from 0. Fields named `fits_axis` are
+//! axis numbers as they stand in a keyword, and count from 1. So do rows and
+//! columns of a FITS table.
+//!
 //! ```
 //! use wcslib_rust::keywords::TimeKeywords;
 //! use wcslib_rust::WcsParams;
