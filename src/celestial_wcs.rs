@@ -367,10 +367,24 @@ impl CelestialWcs {
         origin: PixelOrigin,
         inverse: bool,
     ) -> Result<[f64; 2], Error> {
-        let (mut value, mut status) = ([[0.0; 2]], [Status::VALID]);
-        self.transform(&[row], origin, inverse, &mut value, &mut status)?;
-        match status[0].error() {
-            None => Ok(value[0]),
+        let order = RowOrder::new(self.longitude_axis, origin, inverse);
+        if let Some(error) = check_input(row, inverse).error() {
+            return Err(error.into());
+        }
+        let mut output = [0.0; 2];
+        let mut bits = [0];
+        self.wcs.call(
+            order.direction(),
+            &order.input(row),
+            &mut output,
+            &mut [0.0; 2],
+            &mut [0.0],
+            &mut [0.0],
+            &mut bits,
+        )?;
+        let (value, status) = order.result(output, bits[0]);
+        match status.error() {
+            None => Ok(value),
             Some(error) => Err(error.into()),
         }
     }
@@ -389,7 +403,9 @@ impl CelestialWcs {
                 "does not match the length of the input",
             ));
         }
-        let run = if coords.len() <= SMALL_BATCH {
+        let run = if coords.len() == 1 {
+            Self::transform_with_capacity::<1>
+        } else if coords.len() <= SMALL_BATCH {
             Self::transform_with_capacity::<SMALL_BATCH>
         } else if coords.len() <= MEDIUM_BATCH {
             Self::transform_with_capacity::<MEDIUM_BATCH>
@@ -409,13 +425,7 @@ impl CelestialWcs {
         values: &mut [[f64; 2]],
         status: &mut [Status],
     ) -> Result<(), Error> {
-        let offset = origin.offset();
-        let direction = if inverse {
-            Direction::WorldToPixel
-        } else {
-            Direction::PixelToWorld
-        };
-        let swap = self.longitude_axis == 1;
+        let order = RowOrder::new(self.longitude_axis, origin, inverse);
         let mut input = [[0.0; 2]; CAPACITY];
         let mut output = [[0.0_f64; 2]; CAPACITY];
         let mut image = [[0.0_f64; 2]; CAPACITY];
@@ -429,20 +439,16 @@ impl CelestialWcs {
             .zip(status.chunks_mut(CAPACITY))
         {
             let mut count = 0;
-            for (&[a, b], status) in chunk.iter().zip(&mut *status) {
-                *status = check_input([a, b], inverse);
+            for (&row, status) in chunk.iter().zip(&mut *status) {
+                *status = check_input(row, inverse);
                 if status.is_valid() {
-                    input[count] = match (inverse, swap) {
-                        (true, true) => [b, a],
-                        (true, false) => [a, b],
-                        (false, _) => [a + offset, b + offset],
-                    };
+                    input[count] = order.input(row);
                     count += 1;
                 }
             }
             if count > 0 {
                 self.wcs.call(
-                    direction,
+                    order.direction(),
                     input[..count].as_flattened(),
                     output[..count].as_flattened_mut(),
                     image[..count].as_flattened_mut(),
@@ -454,21 +460,9 @@ impl CelestialWcs {
             let mut transformed = output[..count].iter().zip(&row_status);
             for (value, status) in values.iter_mut().zip(status) {
                 if status.is_valid()
-                    && let Some((&[a, b], &bits)) = transformed.next()
+                    && let Some((&row, &bits)) = transformed.next()
                 {
-                    // WCSLIB rejects the two axes together.
-                    *status = Status::from_wcslib(if bits == 0 { 0 } else { 0b11 });
-                    if status.is_valid() {
-                        *status = Status::of_output(&[a, b]);
-                    }
-                    *value = match (inverse, swap) {
-                        (true, _) => [a - offset, b - offset],
-                        (false, true) => [b, a],
-                        (false, false) => [a, b],
-                    };
-                    if !inverse && status.is_valid() {
-                        *status = check_latitude(*value, Status::latitude_of_output());
-                    }
+                    (*value, *status) = order.result(row, bits);
                 }
                 if !status.is_valid() {
                     *value = [f64::NAN; 2];
@@ -476,6 +470,63 @@ impl CelestialWcs {
             }
         }
         Ok(())
+    }
+}
+
+/// How a row of this type and one of WCSLIB differ.
+#[derive(Clone, Copy)]
+struct RowOrder {
+    /// The latitude is the first FITS axis.
+    swap: bool,
+    offset: f64,
+    inverse: bool,
+}
+
+impl RowOrder {
+    fn new(longitude_axis: usize, origin: PixelOrigin, inverse: bool) -> Self {
+        Self {
+            swap: longitude_axis == 1,
+            offset: origin.offset(),
+            inverse,
+        }
+    }
+
+    fn direction(self) -> Direction {
+        if self.inverse {
+            Direction::WorldToPixel
+        } else {
+            Direction::PixelToWorld
+        }
+    }
+
+    /// A valid input in the order of the FITS axes, with pixels from 1.
+    #[inline]
+    fn input(self, [a, b]: [f64; 2]) -> [f64; 2] {
+        match (self.inverse, self.swap) {
+            (true, true) => [b, a],
+            (true, false) => [a, b],
+            (false, _) => [a + self.offset, b + self.offset],
+        }
+    }
+
+    /// The result for a row of WCSLIB and its status. The values of an invalid
+    /// row are not NaN yet.
+    #[inline]
+    fn result(self, [a, b]: [f64; 2], bits: u32) -> ([f64; 2], Status) {
+        let value = match (self.inverse, self.swap) {
+            (true, _) => [a - self.offset, b - self.offset],
+            (false, true) => [b, a],
+            (false, false) => [a, b],
+        };
+        // WCSLIB rejects the two axes together.
+        let mut status = Status::from_wcslib(if bits == 0 { 0 } else { 0b11 });
+        if status.is_valid() {
+            status = Status::of_output(&[a, b]);
+        }
+        if !self.inverse && status.is_valid() {
+            status = check_latitude(value, Status::latitude_of_output());
+        }
+        (value, status)
     }
 }
 
