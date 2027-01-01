@@ -17,6 +17,7 @@ pub mod fix;
 pub mod header_parse;
 pub mod header_write;
 pub mod linear;
+pub mod logarithmic;
 pub mod ops;
 pub mod params_ext;
 pub mod projection;
