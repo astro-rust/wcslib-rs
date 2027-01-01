@@ -151,6 +151,11 @@ fn derivatives_are_those_of_the_whole_transformation() {
         ));
     }
 
+    // Only the longitude of a projection is a circle.
+    let linear = Wcs::builder(2).ctype(["RA", "DEC"]).cdelt([400.0, 1.0]);
+    let matrix = linear.build().unwrap().pixel_derivatives(&[0.0; 2], FITS);
+    assert_near(&matrix.unwrap(), &[400.0, 0.0, 0.0, 1.0], 1e-9);
+
     // An overflow in the derivative alone.
     let wcs = Wcs::builder(1).cdelt([1e308]).build().unwrap();
     assert!(wcs.pixel_to_world_one([0.5], FITS).is_ok());
@@ -405,6 +410,10 @@ fn pixels_of_another_image() {
     };
     assert!(refusal(&dose("DOSE", "s")).contains("CUNIT"));
     assert!(refusal(&dose("DOOR", "Gy")).contains("CTYPE"));
+    // The algorithm is no part of the name.
+    let logarithmic = Wcs::builder(1).ctype(["DOS--LOG"]).crval([1.0]);
+    let result = dose("DOS", "").pixel_to_pixel(&logarithmic.build().unwrap(), &[], FITS);
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]
@@ -435,6 +444,9 @@ fn correlated_axes() {
     let wcs = Wcs::from_header_cards(&cards(
         "CTYPE1  = 'RA---TSC'\nCTYPE2  = 'FREQ'\nCTYPE3  = 'DEC--TSC'\nCTYPE4  = 'CUBEFACE'",
     ));
+    let header = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\nCTYPE3  = 'FREQ'\nPC1_3   = 0.5";
+    let tilted = Wcs::from_header_cards(&cards(header)).unwrap();
+    assert_eq!(tilted.axis_correlation(), [x, x, x, x, x, x, o, o, x]);
     let (sky, frequency) = ([x, o, x, x], [o, x, o, o]);
     assert_eq!(
         wcs.unwrap().axis_correlation(),

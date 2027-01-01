@@ -163,15 +163,6 @@ fn derivative(whole: f64, half: f64) -> f64 {
 /// Most points that [`CelestialWcs::footprint_outline`] takes per side.
 const MAX_POINTS_PER_SIDE: usize = 1_000_000;
 
-/// An error if a calculation with valid coordinates overflows.
-fn check_finite<'a>(values: impl IntoIterator<Item = &'a f64>) -> Result<(), Error> {
-    if values.into_iter().all(|value| value.is_finite()) {
-        Ok(())
-    } else {
-        Err(CoordinateError::NonFiniteOutput.into())
-    }
-}
-
 /// Points at all [`OFFSETS`] on each axis, `OFFSETS.len()` rows per axis.
 fn stencil(pixel: &[f64]) -> Vec<f64> {
     let mut points = Vec::with_capacity(OFFSETS.len() * pixel.len() * pixel.len());
@@ -250,8 +241,11 @@ impl Wcs {
                 matrix.push(derivative(whole, half));
             }
         }
-        check_finite(&matrix)?;
-        Ok(matrix)
+        if matrix.iter().all(|element| element.is_finite()) {
+            Ok(matrix)
+        } else {
+            Err(CoordinateError::NonFiniteOutput.into())
+        }
     }
 
     /// The WCS of a part of the image, or of binned pixels.
@@ -634,7 +628,7 @@ impl CelestialWcs {
     }
 
     /// Derivatives of the direction to the sky, a unit vector, for a step of
-    /// one pixel along each pixel axis.
+    /// one pixel along each pixel axis. They are finite, as a unit vector is.
     fn direction_derivatives(
         &self,
         pixel: [f64; 2],
@@ -674,9 +668,7 @@ impl CelestialWcs {
     /// As for [`Self::pixel_derivatives`].
     pub fn pixel_scales_at(&self, pixel: [f64; 2], origin: PixelOrigin) -> Result<[f64; 2], Error> {
         let steps = self.direction_derivatives(pixel, origin)?;
-        let scales = steps.map(|[x, y, z]| x.hypot(y).hypot(z).to_degrees());
-        check_finite(&scales)?;
-        Ok(scales)
+        Ok(steps.map(|[x, y, z]| x.hypot(y).hypot(z).to_degrees()))
     }
 
     /// The area of one pixel on the sky in square degrees. Otherwise as
@@ -688,9 +680,7 @@ impl CelestialWcs {
     pub fn pixel_area_at(&self, pixel: [f64; 2], origin: PixelOrigin) -> Result<f64, Error> {
         let [[a, b, c], [d, e, f]] = self.direction_derivatives(pixel, origin)?;
         let area = (b * f - c * e).hypot(c * d - a * f).hypot(a * e - b * d);
-        let area = area.to_degrees().to_degrees();
-        check_finite([&area])?;
-        Ok(area)
+        Ok(area.to_degrees().to_degrees())
     }
 
     /// The corners on the sky of an image with `shape` pixels, `[NAXIS1, NAXIS2]`.
