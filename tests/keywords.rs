@@ -302,7 +302,7 @@ fn celestial_setup_agrees_with_a_standalone_transformation() {
         ([10.0, 40.0], 150.0, 30.0, None, Disambiguation, false),
         ([10.0, 0.0], 90.0, 45.0, None, Specification, false),
         (
-            [10.0, 40.0],
+            [10.0, 20.0],
             150.0,
             30.0,
             Some([20.0, 5.0]),
