@@ -396,6 +396,7 @@ mod native {
     unsafe extern "C" {
         pub fn wcsr_max_axes() -> c_int;
         pub fn wcsr_relax_strict() -> c_int;
+        #[cfg(not(wcslib_fixes))]
         pub fn wcsr_relax_accepts_projp(relax: c_int) -> c_int;
         pub fn wcsr_parse(
             header: *mut c_char,

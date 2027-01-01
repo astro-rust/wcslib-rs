@@ -9,6 +9,13 @@ version. Confirm both crate names are available before a first publication.
 Keep `publish = false` until the release is approved. See
 [Publishing on crates.io](https://doc.rust-lang.org/cargo/reference/publishing.html).
 
+If the submodule has `wcslib/FIXES.md`, the bundled source is that release plus
+the listed fixes. How the version identifies it is an open decision: plain
+`8.10.0`, where only `FIXES.md` and the README state the fixes, or
+`8.10.0+fixes.1`, which shows them but counts as `8.10.0` for Cargo and
+crates.io. In both cases a later set of fixes needs `8.10.1`, which can look
+like a WCSLIB release.
+
 The default feature bundles the WCSLIB sources selected by the submodule
 commit. Use that build for repeatable release tests. The system-library check
 is separate. It needs matching installed headers and library and should record

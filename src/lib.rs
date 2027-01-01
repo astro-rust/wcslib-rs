@@ -6,13 +6,9 @@ extern crate wcslib_src as _;
 
 mod celestial_wcs;
 mod error;
-#[allow(dead_code, reason = "shared helpers that the modules start to use")]
 mod ffi;
-#[allow(dead_code, reason = "shared helpers that the modules start to use")]
 mod header;
-#[allow(dead_code, reason = "shared helpers that the modules start to use")]
 mod params;
-#[allow(dead_code, reason = "shared helpers that the modules start to use")]
 mod wcs;
 
 pub mod celestial;
@@ -21,6 +17,7 @@ pub mod fix;
 pub mod header_parse;
 pub mod header_write;
 pub mod linear;
+pub mod logarithmic;
 pub mod ops;
 pub mod params_ext;
 pub mod projection;

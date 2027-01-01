@@ -367,6 +367,7 @@ impl WcsParams {
     /// `native` must point to a heap-allocated, initialized `struct wcsprm`
     /// that is not set up, and nothing else may own it. `wcsr_free` in
     /// `shim/wcs.c` releases it.
+    #[allow(dead_code, reason = "for modules whose shim returns a new struct")]
     pub(crate) unsafe fn from_ptr(native: NonNull<c_void>) -> Self {
         Self { native }
     }

@@ -198,6 +198,7 @@ impl Wcs {
     /// # Safety
     ///
     /// As for [`WcsParams::from_ptr`], after a successful `wcsr_set`.
+    #[allow(dead_code, reason = "for modules whose shim returns a new struct")]
     pub(crate) unsafe fn from_set_ptr(native: std::ptr::NonNull<c_void>) -> Self {
         // SAFETY: guaranteed by the caller.
         Self::from_set_params(unsafe { WcsParams::from_ptr(native) })
