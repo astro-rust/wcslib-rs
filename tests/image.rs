@@ -5,6 +5,7 @@ mod common;
 use common::{cards, keyrec_cards};
 use wcslib_rust::error::{CoordinateError, Unsupported};
 use wcslib_rust::image::{ImageCorners, PixelSlice};
+use wcslib_rust::projection::BoundsChecks;
 use wcslib_rust::tabular::TableData;
 use wcslib_rust::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
 
@@ -189,6 +190,10 @@ fn a_slice_keeps_every_position() {
     let tan = tangential([-0.1, 0.2], [83.0, 22.0], 25.0).into_wcs();
     check_slice(&tan, &[(10.0, 1.0), (-5.0, 1.0)], 1e-12);
     check_slice(&tan, &[(10.0, 2.0), (4.0, 3.0)], 1e-12);
+    let mut unchecked = tan.clone();
+    unchecked.set_bounds_checks(BoundsChecks::NONE);
+    let slice = unchecked.slice(&[PixelSlice::new(1.0); 2]).unwrap();
+    assert_eq!(slice.bounds_checks(), BoundsChecks::NONE);
 
     // SIP keeps its own reference pixel, TPV works on other coordinates.
     let sip = Wcs::from_header_cards(&cards(SIP)).unwrap();
@@ -273,6 +278,7 @@ fn pixels_of_another_image() {
     }
     // The first step keeps its own flags.
     assert_eq!(common::bits(there.status()), [0, 0b01, 0]);
+    assert!(there.values()[1].iter().all(|value| value.is_nan()));
     // The second image does not show the other side of the sky.
     let opposite = tangential([-0.1, 0.1], [263.0, -22.0], 0.0);
     let none = first
@@ -282,6 +288,15 @@ fn pixels_of_another_image() {
         none.get(0),
         Some(Err(CoordinateError::InvalidCoordinate { status })) if status.axes().eq([0, 1])
     ));
+
+    // A frequency of zero is no pixel of a logarithmic axis: the flag is for
+    // the row, because it is not about a pixel axis of the first image.
+    let image = |ctype: &str| {
+        let wcs = Wcs::builder(2).ctype(["X", ctype]).crval([0.0, 10.0]);
+        wcs.build().unwrap()
+    };
+    let pixels = image("FREQ").pixel_to_pixel(&image("FREQ-LOG"), &[1.0, -10.0], FITS);
+    assert_eq!(common::bits(pixels.unwrap().status()), [0b11]);
 
     let reason = |other: &Wcs| match first.as_wcs().pixel_to_pixel(other, &[], FITS) {
         Err(Error::InvalidArgument { reason, .. }) => reason,
@@ -316,6 +331,11 @@ fn correlated_axes() {
     let sip = Wcs::from_header_cards(&cards(SIP)).unwrap();
     assert_eq!(sip.axis_correlation(), [true; 4]);
 
+    let header = "CTYPE1  = 'X'\nCTYPE2  = 'Y'\nCPDIS1  = 'TPD'\nDP1     = 'NAXES: 2'\n\
+                  DP1     = 'TPD.FWD.2: 1.0E-3'";
+    let linear = Wcs::from_header_cards(&cards(header)).unwrap();
+    assert_eq!(linear.axis_correlation(), [true; 4]);
+
     // Two axes of one table, next to an axis of another one.
     let tables = "CTYPE1  = 'AAAA-TAB'\nCTYPE2  = 'BBBB-TAB'\nCTYPE3  = 'CCCC-TAB'\n\
                   PS1_0   = 'T'\nPS1_1   = 'C'\nPV1_3   = 1\nPS2_0   = 'U'\nPS2_1   = 'C'\n\
@@ -333,4 +353,48 @@ fn correlated_axes() {
         .unwrap();
     let wcs = params.into_wcs().unwrap();
     assert_eq!(wcs.axis_correlation(), [x, o, x, o, x, o, x, o, x]);
+}
+
+/// The same image with other keywords: arcseconds and a rotation angle.
+#[test]
+fn keywords_of_the_matrix_make_no_difference() {
+    let header = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\nCUNIT1  = 'arcsec'\nCUNIT2  = 'arcsec'\n\
+                  CRVAL1  = 36000.0\nCRVAL2  = 72000.0\nCDELT1  = -360.0\nCDELT2  = 720.0\nCROTA2  = 30.0";
+    let wcs = CelestialWcs::from_header_cards(&cards(header)).unwrap();
+    let (sin, cos) = 30_f64.to_radians().sin_cos();
+    let expected = [(0.1 * cos).hypot(0.1 * sin), 0.2];
+    assert_near(&wcs.pixel_scales(), &expected, 1e-14);
+    let linear = wcs.as_wcs().to_linear().unwrap();
+    assert_near(&linear.pixel_scales(), &expected, 1e-14);
+    assert_near(
+        &wcs.pixel_scales_at([0.0; 2], FITS).unwrap(),
+        &expected,
+        1e-9,
+    );
+    check_slice(wcs.as_wcs(), &[(5.0, 3.0), (7.0, 2.0)], 1e-12);
+    check_slice(wcs.as_wcs(), &[(5.0, 1.0), (7.0, 1.0)], 1e-12);
+
+    // Without RADESYS, the system is the default one of the standard.
+    let given = CelestialWcs::from_header_cards(&cards(&format!("{header}\nRADESYS = 'ICRS'")));
+    let pixels = wcs
+        .pixel_to_pixel(&given.unwrap(), &[[3.0, 4.0]], FITS)
+        .unwrap();
+    assert_near(&pixels.values()[0], &[3.0, 4.0], 1e-9);
+}
+
+#[test]
+fn slices_of_the_distortions_of_wcslib() {
+    for file in [
+        "DSS.keyrec",
+        "SIP.keyrec",
+        "TPV7.keyrec",
+        "TNX.keyrec",
+        "ZPX.keyrec",
+    ] {
+        let wcs = Wcs::from_header_cards(&keyrec_cards(file)).unwrap();
+        let naxis = wcs.naxis();
+        println!("{file} with {naxis} axes");
+        let slices = [(25.0, 1.0), (-11.5, 1.0), (1.0, 1.0), (2.0, 1.0)];
+        check_slice(&wcs, &slices[..naxis], 1e-11);
+    }
 }

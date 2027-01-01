@@ -341,6 +341,8 @@ impl Wcs {
     /// [`translate_spectral`](Self::translate_spectral) or
     /// [`select_axes`](Self::select_axes) first.
     ///
+    /// `SPECSYS`, `TIMESYS` and the rest frequency are not compared.
+    ///
     /// A row is invalid if one of the two steps fails. Its status has the error
     /// of that step. All its elements are flagged if it is the second one.
     ///
