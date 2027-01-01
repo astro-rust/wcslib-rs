@@ -49,7 +49,6 @@
 //! what [`Error`] shows. `prjbchk` is a step of the projections, which
 //! [`BoundsChecks::NATIVE_RANGE`] controls.
 
-use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
 use std::fmt;
 use std::ops::Range;
@@ -57,10 +56,12 @@ use std::ptr::NonNull;
 use std::str::FromStr;
 
 use crate::coordinates::{Points, Status};
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, ShimError};
+use crate::error::Error;
+use crate::ffi::{self, ShimError, status_codes};
 use crate::flags::flags;
 use crate::wcs::Wcs;
+
+status_codes!(CODES, wcsr_prj_kind, wcsr_prj_text);
 
 /// Number of projection parameters, `PVi_0` to `PVi_29`.
 #[doc(alias = "PVN")]
@@ -90,17 +91,20 @@ macro_rules! projection_codes {
             pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
 
             /// The three-letter code as used in `CTYPE`.
+            #[must_use]
             pub const fn code(self) -> &'static str {
                 match self { $(Self::$variant => $code,)* }
             }
 
             /// The family this projection belongs to.
+            #[must_use]
             pub const fn category(self) -> ProjectionCategory {
                 match self { $(Self::$variant => ProjectionCategory::$category,)* }
             }
 
             /// Indices *m* of the parameters `PVi_m` that this projection uses.
             #[doc(alias = "pvrange")]
+            #[must_use]
             pub const fn parameter_range(self) -> Range<usize> {
                 match self { $(Self::$variant => $parameters,)* }
             }
@@ -152,7 +156,7 @@ projection_codes! {
     #[doc(alias = "zeax2s")]
     #[doc(alias = "zeas2x")]
     Zea "ZEA" Zenithal 0..0;
-    /// Airy. `PVi_1` is the latitude θ_b of minimum error.
+    /// Airy. `PVi_1` is the latitude `θ_b` of minimum error.
     #[doc(alias = "airset")]
     #[doc(alias = "airx2s")]
     #[doc(alias = "airs2x")]
@@ -179,7 +183,7 @@ projection_codes! {
     #[doc(alias = "merx2s")]
     #[doc(alias = "mers2x")]
     Mer "MER" Cylindrical 0..0;
-    /// Conic perspective. For all conics `PVi_1` is the mean θ_a of the
+    /// Conic perspective. For all conics `PVi_1` is the mean `θ_a` of the
     /// standard parallels and `PVi_2` half their difference η.
     #[doc(alias = "copset")]
     #[doc(alias = "copx2s")]
@@ -220,7 +224,7 @@ projection_codes! {
     #[doc(alias = "aitx2s")]
     #[doc(alias = "aits2x")]
     Ait "AIT" Conventional 0..0;
-    /// Bonne. `PVi_1` is the standard parallel θ_1. The value 0 gives the
+    /// Bonne. `PVi_1` is the standard parallel `θ_1`. The value 0 gives the
     /// Sanson-Flamsteed projection.
     #[doc(alias = "bonset")]
     #[doc(alias = "bonx2s")]
@@ -372,6 +376,7 @@ pub struct ProjectionBuilder {
 
 impl ProjectionBuilder {
     /// Start with the defaults for `code`.
+    #[must_use]
     pub fn new(code: ProjectionCode) -> Self {
         Self {
             code,
@@ -387,6 +392,7 @@ impl ProjectionBuilder {
     ///
     /// [`ProjectionCode::parameter_range`] gives the valid indices.
     #[doc(alias = "pv")]
+    #[must_use]
     pub fn parameter(mut self, m: usize, value: f64) -> Self {
         self.parameters.push((m, value));
         self
@@ -396,6 +402,7 @@ impl ProjectionBuilder {
     ///
     /// The default 180/π gives plane coordinates in degrees, as FITS
     /// requires.
+    #[must_use]
     pub fn r0(mut self, radius: f64) -> Self {
         self.r0 = Some(radius);
         self
@@ -406,12 +413,14 @@ impl ProjectionBuilder {
     /// Without this call the origin is the projection's own reference point.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
+    #[must_use]
     pub fn fiducial_point(mut self, native: [f64; 2]) -> Self {
         self.fiducial_point = Some(native);
         self
     }
 
     /// Choose the bounds checks.
+    #[must_use]
     pub fn bounds_checks(mut self, bounds: BoundsChecks) -> Self {
         self.bounds = bounds;
         self
@@ -429,16 +438,13 @@ impl ProjectionBuilder {
     pub fn build(&self) -> Result<Projection, Error> {
         ffi::init()?;
         let settings = self.settings()?;
-        let mut status = 0;
-        let mut error = ShimError::new();
-        // SAFETY: the settings and outputs are valid for the call.
-        let native = unsafe { native::wcsr_prj_new(&settings, &mut status, &mut error) };
-        match NonNull::new(native) {
-            // SAFETY: the shim returned an owned projection that is set up.
-            Some(native) => unsafe { Projection::from_native(native) },
-            None if status == 0 => Err(Error::Allocation),
-            None => Err(library_error("prjset", status, error)),
-        }
+        // SAFETY: the settings have the layout and the checked values that the
+        // shim expects.
+        let native = CODES.construct("prjset", |output, error| unsafe {
+            native::wcsr_prj_new(&settings, output, error)
+        })?;
+        // SAFETY: the shim returned an owned projection that is set up.
+        unsafe { Projection::from_native(native) }
     }
 
     pub(crate) fn has_fiducial_point(&self) -> bool {
@@ -530,6 +536,7 @@ impl Projection {
     }
 
     /// Choose parameters and options. Same as [`ProjectionBuilder::new`].
+    #[must_use]
     pub fn builder(code: ProjectionCode) -> ProjectionBuilder {
         ProjectionBuilder::new(code)
     }
@@ -574,16 +581,19 @@ impl Projection {
     /// The projection code.
     ///
     /// `BON` with `PVi_1` = 0 reports `SFL`, to which it is equal.
+    #[must_use]
     pub fn code(&self) -> ProjectionCode {
         self.code
     }
 
     /// WCSLIB's long name, for example `"gnomonic"`.
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// The family of the projection.
+    #[must_use]
     pub fn category(&self) -> ProjectionCategory {
         self.category
     }
@@ -591,6 +601,7 @@ impl Projection {
     /// The parameter `PVi_m` with defaults filled in, or `None` if the
     /// projection does not use this index.
     #[doc(alias = "pv")]
+    #[must_use]
     pub fn parameter(&self, m: usize) -> Option<f64> {
         if !self.parameter_range().contains(&m) || m >= PARAMETER_COUNT {
             return None;
@@ -601,6 +612,7 @@ impl Projection {
 
     /// Indices of the parameters that the projection uses.
     #[doc(alias = "pvrange")]
+    #[must_use]
     pub fn parameter_range(&self) -> Range<usize> {
         // WCSLIB packs 100 times the first index plus the count.
         let packed = usize::try_from(self.info.pvrange).unwrap_or(0);
@@ -608,6 +620,7 @@ impl Projection {
     }
 
     /// Radius of the generating sphere, 180/π by default.
+    #[must_use]
     pub fn r0(&self) -> f64 {
         self.info.r0
     }
@@ -615,6 +628,7 @@ impl Projection {
     /// Native `[phi, theta]` of the origin of the plane.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
+    #[must_use]
     pub fn fiducial_point(&self) -> [f64; 2] {
         [self.info.phi0, self.info.theta0]
     }
@@ -622,41 +636,48 @@ impl Projection {
     /// Shift `[x0, y0]` that puts the fiducial point on the origin.
     #[doc(alias = "x0")]
     #[doc(alias = "y0")]
+    #[must_use]
     pub fn offset(&self) -> [f64; 2] {
         [self.info.x0, self.info.y0]
     }
 
     /// Whether this is a radially symmetric zenithal projection.
     #[doc(alias = "simplezen")]
+    #[must_use]
     pub fn is_simple_zenithal(&self) -> bool {
         self.info.simplezen != 0
     }
 
     /// Whether the projection preserves areas.
     #[doc(alias = "equiareal")]
+    #[must_use]
     pub fn is_equiareal(&self) -> bool {
         self.info.equiareal != 0
     }
 
     /// Whether the projection preserves angles.
     #[doc(alias = "conformal")]
+    #[must_use]
     pub fn is_conformal(&self) -> bool {
         self.info.conformal != 0
     }
 
     /// Whether the whole sphere fits into a finite map without overlap.
     #[doc(alias = "global")]
+    #[must_use]
     pub fn is_global(&self) -> bool {
         self.info.global != 0
     }
 
     /// Whether the projection diverges in latitude.
     #[doc(alias = "divergent")]
+    #[must_use]
     pub fn is_divergent(&self) -> bool {
         self.info.divergent != 0
     }
 
     /// The active bounds checks.
+    #[must_use]
     pub fn bounds_checks(&self) -> BoundsChecks {
         BoundsChecks::from_bits(self.info.bounds)
     }
@@ -742,10 +763,7 @@ impl Projection {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if output.len() != input.len() || status.len() != input.len() {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let mut points = [[0.0; 2]; CHUNK];
         for ((input, output), status) in input
@@ -755,10 +773,11 @@ impl Projection {
         {
             let mut stat = [0; CHUNK];
             finite_points(input, &mut points);
-            let mut error = ShimError::new();
+            let function = if to_native { "prjx2s" } else { "prjs2x" };
             // SAFETY: the projection is valid, and no other thread can use it
-            // because this type is not Sync. All arrays hold at least input.len() <= CHUNK points.
-            let failure = unsafe {
+            // because this type is not Sync. All arrays hold at least
+            // input.len() <= CHUNK points.
+            CODES.call(function, |error| unsafe {
                 native::wcsr_prj_transform(
                     self.native.as_ptr(),
                     c_int::from(to_native),
@@ -766,13 +785,9 @@ impl Projection {
                     points.as_ptr().cast(),
                     output.as_mut_ptr().cast(),
                     stat.as_mut_ptr(),
-                    &mut error,
+                    error,
                 )
-            };
-            if failure != 0 {
-                let function = if to_native { "prjx2s" } else { "prjs2x" };
-                return Err(library_error(function, failure, error));
-            }
+            })?;
             for (((input, output), status), stat) in input.iter().zip(output).zip(status).zip(stat)
             {
                 *status = point_status(input, output, stat);
@@ -797,22 +812,37 @@ impl Projection {
         let (_, text) = ffi::describe(|| unsafe { native::wcsr_prj_print(self.native.as_ptr()) })?;
         Ok(text)
     }
-}
 
-impl Clone for Projection {
-    fn clone(&self) -> Self {
-        // SAFETY: the projection is valid. The copy shares no memory with it.
-        let native = unsafe { native::wcsr_prj_copy(self.native.as_ptr()) };
-        let Some(native) = NonNull::new(native) else {
-            handle_alloc_error(Layout::new::<Info>());
-        };
-        Self {
-            native,
+    /// Copy the projection, ready for use.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns a struct that is set up. The copy shares no memory
+        // with it.
+        let copy = unsafe { native::wcsr_prj_copy(self.native.as_ptr()) };
+        Ok(Self {
+            native: NonNull::new(copy).ok_or(Error::Allocation)?,
             code: self.code,
             category: self.category,
             name: self.name.clone(),
             info: self.info,
-        }
+        })
+    }
+}
+
+impl Clone for Projection {
+    /// Deep copy, see [`Projection::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
+    fn clone(&self) -> Self {
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the projection: {error}"))
     }
 }
 
@@ -847,14 +877,7 @@ pub(crate) fn is_finite(point: &[f64; 2]) -> bool {
 
 /// Status of a transformed point. WCSLIB rejects points as a whole.
 pub(crate) fn point_status(input: &[f64; 2], output: &[f64; 2], stat: c_int) -> Status {
-    let status = Status::of_input(input);
-    if !status.is_valid() {
-        status
-    } else if stat != 0 {
-        Status::from_wcslib(0b11)
-    } else {
-        Status::of_output(output)
-    }
+    Status::of_row(input, if stat == 0 { 0 } else { 0b11 }, output)
 }
 
 /// Copy `input`, with zeros for points that are not finite. The caller marks
@@ -887,19 +910,6 @@ impl Wcs {
             Projection::from_native(copy).map(Some)
         }
     }
-}
-
-fn library_error(function: &'static str, status: c_int, error: ShimError) -> Error {
-    // SAFETY: both functions accept any status and the text is static.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_prj_kind(status)),
-            ffi::status_text(native::wcsr_prj_text(status)),
-        )
-    };
-    error
-        .into_library_error(function, kind, status, &text)
-        .into()
 }
 
 /// Mirrors `struct wcsr_prj_settings` in `projection.h`.
@@ -963,7 +973,9 @@ impl Default for Info {
 }
 
 pub(crate) mod native {
-    use std::ffi::{c_char, c_double, c_int, c_void};
+    #[cfg(test)]
+    use std::ffi::c_char;
+    use std::ffi::{c_double, c_int, c_void};
 
     use super::{Info, Settings, ShimError};
 
@@ -979,13 +991,11 @@ pub(crate) mod native {
         #[cfg(test)]
         pub fn wcsr_prj_code(index: c_int) -> *const c_char;
         pub fn wcsr_get_prj(wcs: *const c_void) -> *const Projection;
-        pub fn wcsr_prj_text(status: c_int) -> *const c_char;
-        pub fn wcsr_prj_kind(status: c_int) -> c_int;
         pub fn wcsr_prj_new(
             settings: *const Settings,
-            status: *mut c_int,
+            output: *mut *mut Projection,
             error: *mut ShimError,
-        ) -> *mut Projection;
+        ) -> c_int;
         pub fn wcsr_prj_copy(projection: *const Projection) -> *mut Projection;
         pub fn wcsr_prj_free(projection: *mut Projection);
         pub fn wcsr_prj_info(projection: *const Projection, info: *mut Info);
@@ -1014,7 +1024,7 @@ mod tests {
         // SAFETY: the shim returns static strings for indices below the count.
         let codes: Vec<String> = unsafe {
             (0..native::wcsr_prj_code_count())
-                .map(|index| ffi::status_text(native::wcsr_prj_code(index)))
+                .map(|index| ffi::text_or(native::wcsr_prj_code(index), ""))
                 .collect()
         };
         assert_eq!(

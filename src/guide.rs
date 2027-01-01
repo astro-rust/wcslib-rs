@@ -605,24 +605,22 @@
 //!
 //! # What is wrapped
 //!
-//! 205 of the 283 functions in WCSLIB's C headers are wrapped or used.
-//!
-//! | WCSLIB header | Module | Functions | In Astropy |
-//! | --- | --- | ---: | --- |
-//! | `wcs.h` | the [crate root](crate), [`axis`](mod@crate::axis), [`compare`](mod@crate::compare), [`keywords`](mod@crate::keywords), [`mixed`](mod@crate::mixed) | 15 of 23 | yes, without `wcsccs` |
-//! | `wcshdr.h` | [`header`](mod@crate::header) | 5 of 7 | yes |
-//! | `wcsfix.h` | [`fix`](mod@crate::fix) | 8 of 10 | yes, without `wcspcx` |
-//! | `wcsunits.h` | [`units`](mod@crate::units) | 3 of 6 | only to repair headers |
-//! | `lin.h` | [`linear`](mod@crate::linear) | 9 of 15 | the matrices |
-//! | `dis.h` | [`distortion`](mod@crate::distortion) | 11 of 17 | only in transforms |
-//! | `cel.h` | [`celestial`](mod@crate::celestial) | 6 of 9 | the parameters |
-//! | `prj.h` | [`projection`](mod@crate::projection) | 90 of 94 | yes |
-//! | `sph.h` | [`sphere`](mod@crate::sphere) | 4 of 4 | no |
-//! | `spc.h`, `spx.h` | [`spectral`](mod@crate::spectral) | 37 of 46 | only in transforms |
-//! | `log.h` | [`logarithmic`](mod@crate::logarithmic) | 2 of 2 | only in transforms |
-//! | `tab.h`, `wtbarr.h` | [`tabular`](mod@crate::tabular) | 9 of 12 | the parameters |
-//! | `fitshdr.h` | [`header::fits_records`](crate::header::fits_records) | 1 of 1 | no |
-//! | `wcserr.h`, `wcsprintf.h` | [`error`](mod@crate::error) | used inside | messages |
+//! | WCSLIB header | Module | In Astropy |
+//! | --- | --- | --- |
+//! | `wcs.h` | the [crate root](crate), [`axis`](mod@crate::axis), [`compare`](mod@crate::compare), [`keywords`](mod@crate::keywords), [`mixed`](mod@crate::mixed) | yes, without `wcsccs` |
+//! | `wcshdr.h` | [`header`](mod@crate::header) | yes |
+//! | `wcsfix.h` | [`fix`](mod@crate::fix) | yes, without `wcspcx` |
+//! | `wcsunits.h` | [`units`](mod@crate::units) | only to repair headers |
+//! | `lin.h` | [`linear`](mod@crate::linear) | the matrices |
+//! | `dis.h` | [`distortion`](mod@crate::distortion) | only in transforms |
+//! | `cel.h` | [`celestial`](mod@crate::celestial) | the parameters |
+//! | `prj.h` | [`projection`](mod@crate::projection) | yes |
+//! | `sph.h` | [`sphere`](mod@crate::sphere) | no |
+//! | `spc.h`, `spx.h` | [`spectral`](mod@crate::spectral) | only in transforms |
+//! | `log.h` | [`logarithmic`](mod@crate::logarithmic) | only in transforms |
+//! | `tab.h`, `wtbarr.h` | [`tabular`](mod@crate::tabular) | the parameters |
+//! | `fitshdr.h` | [`header::fits_records`](crate::header::fits_records) | no |
+//! | `wcserr.h`, `wcsprintf.h` | [`error`](mod@crate::error) | messages |
 //!
 //! Most functions that are left out are deprecated forms of others or belong to the
 //! C structs. Each module lists those of its header. The rest:
@@ -638,5 +636,5 @@
 //! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | Trigonometric functions in degrees, used inside WCSLIB |
 //! | PGSBOX, Fortran wrappers, utility programs | Not part of the C library |
 
-#[allow(unused_imports, reason = "for the links")]
+#[cfg(doc)]
 use crate::{CelestialWcs, Coordinates, Error, PixelOrigin, Status, Wcs, WcsParams};

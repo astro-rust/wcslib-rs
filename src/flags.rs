@@ -22,6 +22,7 @@ macro_rules! flags {
             $($(#[$set_doc])* pub const $set: Self = Self($value);)*
 
             /// Whether all flags of `other` are set.
+            #[must_use]
             pub const fn contains(self, other: Self) -> bool {
                 self.0 & other.0 == other.0
             }
@@ -35,10 +36,9 @@ macro_rules! flags {
             $(/// The bits of WCSLIB.
             pub(crate) fn native(self) -> std::ffi::c_int {
                 unsafe extern "C" {
-                    fn $native(bits: std::ffi::c_uint) -> std::ffi::c_int;
+                    safe fn $native(bits: std::ffi::c_uint) -> std::ffi::c_int;
                 }
-                // SAFETY: the shim accepts any integer.
-                unsafe { $native(self.0) }
+                $native(self.0)
             })?
         }
 

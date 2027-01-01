@@ -32,9 +32,7 @@ int wcsr_lin_kind(int status)
 
 const char *wcsr_lin_text(int status)
 {
-    return status >= LINERR_NULL_POINTER && status <= LINERR_DEDISTORT
-               ? lin_errmsg[status]
-               : NULL;
+    return status >= 0 && status <= LINERR_DEDISTORT ? lin_errmsg[status] : NULL;
 }
 
 // Copy the error of lin with the more detailed one of its distortions.
@@ -62,12 +60,20 @@ static void copy_error(const struct linprm *lin, struct wcsr_error *output)
 
 void wcsr_lin_free(struct linprm *lin)
 {
-    if (lin != NULL) {
-        linfree(lin);
-        free(lin);
-    }
+    linfree(lin);
+    free(lin);
 }
 
+static struct linprm *allocate(void)
+{
+    struct linprm *lin = calloc(1, sizeof(*lin));
+    if (lin != NULL) {
+        lin->flag = -1;
+    }
+    return lin;
+}
+
+// Set up lin if status is 0. Free it after an error, or store it in output.
 static int finish(int status, struct linprm *lin, struct linprm **output,
                   struct wcsr_error *error)
 {
@@ -87,12 +93,10 @@ int wcsr_lin_new(int naxis, const double *crpix, const double *pc,
                  const double *cdelt, struct linprm **output,
                  struct wcsr_error *error)
 {
-    *output = NULL;
-    struct linprm *lin = calloc(1, sizeof(*lin));
+    struct linprm *lin = allocate();
     if (lin == NULL) {
-        return LINERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
-    lin->flag = -1;
     const int status = lininit(1, naxis, lin, 0);
     if (status == 0) {
         const size_t count = (size_t)naxis;
@@ -106,12 +110,10 @@ int wcsr_lin_new(int naxis, const double *crpix, const double *pc,
 int wcsr_lin_copy(const struct linprm *source, struct linprm **output,
                   struct wcsr_error *error)
 {
-    *output = NULL;
-    struct linprm *lin = calloc(1, sizeof(*lin));
+    struct linprm *lin = allocate();
     if (lin == NULL) {
-        return LINERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
-    lin->flag = -1;
     return finish(lincpy(1, source, lin), lin, output, error);
 }
 
@@ -122,7 +124,7 @@ int wcsr_lin_attach(struct linprm *lin, int sequence,
 {
     struct disprm *dis = calloc(1, sizeof(*dis));
     if (dis == NULL) {
-        return LINERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
     dis->flag = -1;
     // lindist() owns dis from here on, also if it fails.
@@ -169,25 +171,14 @@ const struct disprm *wcsr_lin_distortion(const struct linprm *lin, int sequence)
     return sequence == 1 ? lin->dispre : lin->disseq;
 }
 
-static int mask_not_finite(const double *row, int naxis)
-{
-    int mask = 0;
-    for (int axis = 0; axis < naxis; ++axis) {
-        mask |= isfinite(row[axis]) ? 0 : 1 << axis;
-    }
-    return mask;
-}
-
 // Transform count rows. offset is the difference between FITS pixel
 // coordinates and those of the caller. A row that WCSLIB cannot transform,
 // or with input that is not finite, gets NaN and a bit mask in row_status. The
 // caller checks that the output is finite.
-int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
+int wcsr_lin_transform(struct linprm *lin, int inverse, int count,
                        double offset, const double *input, double *output,
                        int *row_status, struct wcsr_error *error)
 {
-    // WCSLIB writes scratch members only.
-    struct linprm *lin = (struct linprm *)shared;
     const int naxis = lin->naxis;
     // With a distortion each row can fail, so it needs a call of its own.
     const int rows = lin->affine ? SCRATCH / naxis : 1;
@@ -209,7 +200,7 @@ int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
             return status;
         }
         for (int row = 0; row < chunk; ++row, input += naxis, output += naxis) {
-            int mask = mask_not_finite(input, naxis);
+            int mask = wcsr_mask_not_finite(input, naxis);
             if (mask == 0) {
                 mask = failed ? (int)((1U << naxis) - 1U) : 0;
             }
@@ -228,12 +219,11 @@ int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
 }
 
 // max, mean and rms have naxis values for the axes and one for the total.
-int wcsr_lin_warp(const struct linprm *shared, const double *start,
+int wcsr_lin_warp(struct linprm *lin, const double *start,
                   const double *end, const double *step, int *samples,
                   double *max, double *mean, double *rms,
                   struct wcsr_error *error)
 {
-    struct linprm *lin = (struct linprm *)shared;
     const int n = lin->naxis;
     const int status = linwarp(lin, start, end, step, samples, max, max + n,
                                mean, mean + n, rms, rms + n);

@@ -1,19 +1,11 @@
 // Operations on a whole struct wcsprm that is set up.
 //
-// Functions that can fail return a WCSLIB status, or -1 if the shim itself
-// could not allocate.
+// Functions that can fail return a WCSLIB status, or WCSR_NO_MEMORY if the
+// shim itself could not allocate.
 #include "wcsr.h"
 
 #include <stdlib.h>
 #include <wcslimits.h>
-
-void wcsr_free(struct wcsprm *wcs);
-
-// Name CNAMEia of axis index, 72 characters, or null.
-const char *wcsr_ops_cname(const struct wcsprm *wcs, int index)
-{
-    return wcs->cname != NULL ? wcs->cname[index] : NULL;
-}
 
 // Extract the axes with the given distinct one-based numbers, zero for a new
 // axis. WCSLIB can write to axes. The result is not set up.
@@ -41,7 +33,7 @@ int wcsr_ops_sub(const struct wcsprm *wcs, int count, int *axes,
 
     struct wcsprm *sub = calloc(1, sizeof(*sub));
     if (sub == NULL) {
-        return -1;
+        return WCSR_NO_MEMORY;
     }
     sub->flag = -1;
     int status = wcssub(1, wcs, &count, axes, sub);

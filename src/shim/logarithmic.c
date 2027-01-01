@@ -5,7 +5,7 @@
 
 const char *wcsr_log_text(int status)
 {
-    return status < 0 || status > LOGERR_BAD_WORLD ? NULL : log_errmsg[status];
+    return status >= 0 && status <= LOGERR_BAD_WORLD ? log_errmsg[status] : NULL;
 }
 
 int wcsr_log_kind(int status)
