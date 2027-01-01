@@ -19,7 +19,7 @@ The version of this crate is its own, not that of WCSLIB.
 | 0.1.0 | 8.10 with fixes |
 
 It is **WCSLIB 8.10 plus the fixes listed in
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md)**.
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md)**.
 The astro-rust project made them and is sending them to WCSLIB's author, Mark
 Calabretta, who has not reviewed them. This is not a fork: when a release has them,
 this crate will use the release.

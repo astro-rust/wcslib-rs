@@ -93,7 +93,7 @@ Those below are written in Rust and need no C compiler. There are more on
 ## WCSLIB and its fixes
 
 The crate compiles WCSLIB 8.10 with
-[fixes](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md)
+[fixes](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md)
 that its author has not reviewed yet. They are on a side branch, not a fork: they
 are being sent to him, and the branch ends when a release has them. [`library()`]
 returns the version in use. An installed WCSLIB works too, if it has the fixes:

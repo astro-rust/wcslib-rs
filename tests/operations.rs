@@ -7,7 +7,7 @@ use common::cards;
 use wcslib_rust::axis::{AxisAlgorithm, AxisKind};
 use wcslib_rust::celestial::CelestialRotation;
 use wcslib_rust::compare::{CompareOptions, CrpixComparison};
-use wcslib_rust::error::{CoordinateError, ErrorKind, Unsupported};
+use wcslib_rust::error::{ErrorKind, Unsupported};
 use wcslib_rust::keywords::PvCard;
 use wcslib_rust::projection::BoundsChecks;
 use wcslib_rust::spectral::{SpectralType, SpectralVariable};
@@ -698,10 +698,7 @@ mod mixed {
                 .iter()
                 .all(|value| value.is_finite())
         );
-        assert_eq!(
-            solve(5e9).unwrap_err(),
-            Error::Coordinate(CoordinateError::NonFiniteOutput)
-        );
+        assert_eq!(kind(solve(5e9).unwrap_err()), ErrorKind::InvalidWorld);
     }
 
     /// WCSLIB's twcsmix.c on its graticule, every third degree of latitude.

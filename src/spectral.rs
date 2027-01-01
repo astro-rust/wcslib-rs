@@ -50,8 +50,8 @@
 //!
 //! - the input is not finite,
 //! - WCSLIB rejects it, such as a frequency of zero converted to a wavelength,
-//! - the result is not finite, such as the frequency of a relativistic
-//!   velocity above c.
+//!   or a relativistic velocity above c converted to a frequency,
+//! - the result is not finite.
 //!
 //! There is no check for physical meaning, as in WCSLIB. Negative frequencies
 //! and wavelengths are converted like positive ones. So are values that imply

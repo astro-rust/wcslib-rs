@@ -371,6 +371,68 @@ fn table_with_primary_pixel_list_and_inherited_parameters() {
     assert_eq!(list.crpix(), [10.0, 20.0]);
 }
 
+/// Keywords of the image header are defaults for every image array, note 5 of
+/// `wcshdr.h`.
+#[test]
+fn every_image_array_inherits_the_matrix() {
+    let parse = |matrix: &str| {
+        let text = format!("TFIELDS = 2\n{matrix}\n1CRVL1  = 10.0\n1CRVL2  = 20.0");
+        WcsHeader::parse_table_cards(&cards(&text), &ParseOptions::relaxed()).unwrap()
+    };
+    let header = parse("CD1_1   = 2.0\nCD1_2   = 1.0\nCD2_1   = -1.0\nCD2_2   = 3.0");
+    for (column, crval) in [(1, 10.0), (2, 20.0)] {
+        let array = header.image_array_params(column, ' ').unwrap();
+        assert_eq!(array.cd(), Some([2.0, 1.0, -1.0, 3.0].as_slice()));
+        // CRVAL plus the matrix times the pixel
+        let wcs = array.into_wcs().unwrap();
+        let world = wcs.pixel_to_world_one([1.0, 1.0], PixelOrigin::OneBased);
+        assert_eq!(world.unwrap(), [crval + 3.0, 2.0]);
+    }
+
+    let header = parse("CROTA2  = 30.0");
+    for column in [1, 2] {
+        let array = header.image_array_params(column, ' ').unwrap();
+        assert_eq!(array.crota(), Some([0.0, 30.0].as_slice()));
+    }
+}
+
+/// The keyword of a column overrides that of the image header, whatever their
+/// order, note 5 of `wcshdr.h`.
+#[test]
+fn keywords_of_a_column_override_their_defaults() {
+    let defaults = "RESTFRQ = 1.0E9\nEQUINOX = 1950.0";
+    let list = "TCTYP1  = 'FREQ'\nRFRQ1   = 1.4E9\nEQUI1   = 2000.0";
+    let array = "1CTYP1  = 'FREQ'\nRFRQ1   = 1.4E9\nEQUI1   = 2000.0";
+    for column in [list, array] {
+        for text in [
+            format!("TFIELDS = 1\n{defaults}\n{column}"),
+            format!("TFIELDS = 1\n{column}\n{defaults}"),
+        ] {
+            let options = ParseOptions::relaxed();
+            let header = WcsHeader::parse_table_cards(&cards(&text), &options).unwrap();
+            assert_eq!(header.representations().len(), 1);
+            let params = header.iter().next().unwrap().1.unwrap();
+            assert_eq!(params.restfrq(), Some(1.4e9), "{text}");
+            assert_eq!(params.equinox(), Some(2000.0), "{text}");
+        }
+    }
+}
+
+/// Note 5 of `wcshdr.h` lists keywords that are always inherited, without a
+/// flag. `DATE-OBS` needs one.
+#[test]
+fn some_keywords_are_always_inherited() {
+    let text = "TFIELDS = 1\nTCTYP1  = 'FREQ'\nDATE-OBS= '2027-01-01'\n\
+                TIMESYS = 'TT'\nMJDREF  = 51544.5\nRESTFRQ = 1.4E9\nSPECSYS = 'BARYCENT'";
+    let header = WcsHeader::parse_table_cards(&cards(text), &ParseOptions::standard()).unwrap();
+    let list = header.pixel_list_params(' ').unwrap();
+    let time = list.time_keywords();
+    assert_eq!((time.dateobs.as_str(), time.timesys.as_str()), ("", "TT"));
+    assert_eq!((time.mjdrefi, time.mjdreff), (Some(51544.0), Some(0.5)));
+    assert_eq!(list.restfrq(), Some(1.4e9));
+    assert_eq!(list.specsys(), "BARYCENT");
+}
+
 /// The table in the module documentation.
 #[test]
 fn levels_treat_nonstandard_cards_as_documented() {

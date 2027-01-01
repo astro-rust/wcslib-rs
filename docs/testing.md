@@ -42,7 +42,7 @@ The bundled WCSLIB, [8.10 with fixes](wcslib-fixes.md), is tested too.
 | Astropy's WCS tests | 692 of 699 pass. `FIXES.md` explains the seven others |
 
 These results are from
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md).
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md).
 
 ### Comparison with the release
 
