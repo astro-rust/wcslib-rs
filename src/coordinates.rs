@@ -160,11 +160,6 @@ impl Status {
     pub(crate) const fn latitude_of_output() -> Self {
         Self::new(0b11, Cause::Latitude)
     }
-
-    /// Exchange the flags of the elements of a pair.
-    pub(crate) const fn swapped(self) -> Self {
-        Self::new(self.bits >> 1 | (self.bits & 1) << 1, self.cause)
-    }
 }
 
 /// Mask of the elements that are not finite, of at most 32.
@@ -470,8 +465,8 @@ mod tests {
     fn status_flags_the_elements_of_the_input() {
         let axes = |status: Status| status.axes().collect::<Vec<_>>();
         let first = Status::of_input(&[f64::NAN, 1.0]);
-        assert_eq!((axes(first), axes(first.swapped())), (vec![0], vec![1]));
-        assert_eq!(first.swapped().error(), first.error());
+        assert_eq!(axes(first), [0]);
+        assert_eq!(first.error(), Some(CoordinateError::NonFiniteInput));
         // A result belongs to all elements of its row.
         let output = Status::of_output(&[0.0, f64::INFINITY, 0.0]);
         assert_eq!(axes(output), [0, 1, 2]);

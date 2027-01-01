@@ -448,10 +448,8 @@ impl CelestialWcs {
                 if status.is_valid()
                     && let Some((&[a, b], &bits)) = transformed.next()
                 {
-                    *status = Status::from_wcslib(bits);
-                    if inverse && swap {
-                        *status = status.swapped();
-                    }
+                    // WCSLIB rejects the two axes together.
+                    *status = Status::from_wcslib(if bits == 0 { 0 } else { 0b11 });
                     if status.is_valid() {
                         *status = Status::of_output(&[a, b]);
                     }

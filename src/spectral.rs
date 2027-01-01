@@ -497,15 +497,11 @@ fn convert_chain(
     };
 
     // The chain from variable to variable, without repeated ones.
-    let mut chain = vec![from];
-    if from != to {
-        chain.extend([from.basic(), to.basic(), to]);
-        chain.dedup();
-    }
-    let steps: Vec<Step> = chain
-        .windows(2)
-        .map(|pair| Step::new(pair[0], pair[1], restfrq, restwav))
-        .collect();
+    let chain = [from, from.basic(), to.basic(), to];
+    let steps = [0, 1, 2].map(|index| {
+        let (a, b) = (chain[index], chain[index + 1]);
+        (from != to && a != b).then(|| Step::new(a, b, restfrq, restwav))
+    });
 
     transform(values, output, status, |input, output, status| {
         let mut current = [0.0; CHUNK];
@@ -514,7 +510,7 @@ fn convert_chain(
         let stat = &mut stat[..input.len()];
         output.copy_from_slice(input);
         status.fill(0);
-        for step in &steps {
+        for step in steps.iter().flatten() {
             current.copy_from_slice(output);
             step.run(current, output, stat)?;
             for (status, stat) in status.iter_mut().zip(&*stat) {
@@ -564,12 +560,13 @@ impl Step {
         if status == 0 {
             return Ok(());
         }
-        let (_, _, functions) = PAIRS[self.converter / 2];
-        let error = spx_error(functions[self.converter % 2], status, ShimError::new());
-        if error.kind == ErrorKind::InvalidWorld {
+        // SAFETY: the shim accepts any status.
+        if ErrorKind::from_shim(unsafe { native::wcsr_spx_kind(status) }) == ErrorKind::InvalidWorld
+        {
             return Ok(());
         }
-        Err(error.into())
+        let (_, _, functions) = PAIRS[self.converter / 2];
+        Err(spx_error(functions[self.converter % 2], status, ShimError::new()).into())
     }
 }
 
@@ -1574,11 +1571,11 @@ impl Spectral {
             if status == 0 {
                 return Ok(());
             }
-            let error = spc_error(function, status, error);
-            match error.kind {
+            // SAFETY: the shim accepts any status.
+            match ErrorKind::from_shim(unsafe { native::wcsr_spc_kind(status) }) {
                 // The status of each element tells which ones are invalid.
                 ErrorKind::InvalidPixel | ErrorKind::InvalidWorld => Ok(()),
-                _ => Err(error.into()),
+                _ => Err(spc_error(function, status, error).into()),
             }
         };
         invalidate_on_error(output, status, |output, status| {
