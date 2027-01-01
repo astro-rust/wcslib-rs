@@ -637,7 +637,7 @@ impl Wcs {
     /// Pixels keep their position on the sky. The reference value, `LONPOLE`,
     /// `LATPOLE`, `CTYPE` and, for equatorial coordinates, `RADESYS` and
     /// `EQUINOX` change. The projection stays the same. Axis names `CNAMEi`
-    /// are not updated.
+    /// are not updated. Check that the input system agrees with the rotation.
     ///
     /// ```
     /// use wcslib::celestial::CelestialRotation;
@@ -646,6 +646,7 @@ impl Wcs {
     /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
+    /// params.set_radesys("FK5")?;
     /// params.set_crval(&[266.405, -28.936])?; // Center of the Galaxy, J2000
     /// let mut wcs = params.into_wcs()?;
     /// wcs.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC)?;
