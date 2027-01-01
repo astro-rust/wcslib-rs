@@ -4,6 +4,7 @@
 // struct marked as changed.
 #include "wcsr.h"
 
+#include <math.h>
 #include <wcsfix.h>
 #include <wcsmath.h>
 
@@ -126,7 +127,13 @@ static int dates_supported(const struct wcsprm *wcs)
                             wcs->mjdend};
     const int epoch = !undefined(wcs->jepoch) || !undefined(wcs->bepoch);
     if (!in_range(wcs->jepoch, 9999.0) || !in_range(wcs->bepoch, 9999.0)
-        || !in_range(wcs->mjdref[1], 1e6)) {
+        || (!undefined(wcs->mjdref[0])
+            && !(0.0 <= wcs->mjdref[1] && wcs->mjdref[1] <= 1.0))) {
+        return 0;
+    }
+
+    // MJDREF needs an integer and a fraction.
+    if (!undefined(wcs->mjdref[0]) && wcs->mjdref[0] != floor(wcs->mjdref[0])) {
         return 0;
     }
 

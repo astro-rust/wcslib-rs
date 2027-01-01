@@ -4,9 +4,8 @@
 mod common;
 
 use common::{cards, wcslib_test_file};
-use wcslib_rust::fix::{
-    AmbiguousUnits, FixOptions, FixOutcome, Fixer, IncompleteTriplet, SplitCdOptions,
-};
+use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer, IncompleteTriplet, SplitCdOptions};
+use wcslib_rust::units::AmbiguousUnits;
 use wcslib_rust::{Error, ErrorKind, PixelOrigin, WcsParams};
 
 fn parse(text: &str) -> WcsParams {
@@ -430,6 +429,13 @@ mod with_fixes {
         let outcome = params.fix_dates();
         assert_eq!(message(&outcome).lines().count(), 10);
         assert!(message(&outcome).ends_with("to '2000-01-01T01:02:03.456789'"));
+
+        // MJDREFI alone.
+        let mut params = parse("CTYPE1  = 'X       '\nMJDREFI = 50000");
+        assert_eq!(
+            message(&params.fix_dates()),
+            "Set DATEREF to '1995-10-10' from MJDREF"
+        );
 
         // A date without a time is midnight.
         let mut params =

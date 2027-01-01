@@ -78,6 +78,7 @@ use std::ops::Index;
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, ShimError};
 use crate::params::{WcsParams, check_count};
+use crate::units::AmbiguousUnits;
 
 /// A repair function of WCSLIB.
 ///
@@ -245,40 +246,11 @@ impl fmt::Display for FixReport {
     }
 }
 
-/// How [`WcsParams::fix_units`] reads the letters `S`, `H` and `D`.
-///
-/// Headers often use them for seconds, hours and days, but the standard
-/// defines them as siemens, henry and debye. A field that is `true` selects
-/// the time unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct AmbiguousUnits {
-    /// Translate `S` to `s`.
-    pub seconds: bool,
-    /// Translate `H` to `h`.
-    pub hours: bool,
-    /// Translate `D` to `d`.
-    pub days: bool,
-}
-
-impl AmbiguousUnits {
-    /// Keep `S`, `H` and `D` as they are. This is the default.
-    pub const KEEP: Self = Self {
-        seconds: false,
-        hours: false,
-        days: false,
-    };
-    /// Read `S`, `H` and `D` as seconds, hours and days.
-    pub const AS_TIME: Self = Self {
-        seconds: true,
-        hours: true,
-        days: true,
-    };
-}
-
 /// Options of [`WcsParams::fix`].
 ///
 /// ```
-/// use wcslib_rust::fix::{AmbiguousUnits, FixOptions};
+/// use wcslib_rust::fix::FixOptions;
+/// use wcslib_rust::units::AmbiguousUnits;
 ///
 /// let options = FixOptions {
 ///     ambiguous_units: AmbiguousUnits::AS_TIME,
