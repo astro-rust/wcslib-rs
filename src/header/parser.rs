@@ -14,11 +14,13 @@ use crate::wcs::Wcs;
 const CARD: usize = 80;
 
 macro_rules! header_constructors {
-    ($read:path) => {
+    ($read:path, $lenient:literal) => {
         /// Read the primary WCS from contiguous 80-byte FITS header cards.
         ///
         /// Supply the header alone, without a trailing NUL. Space padding
-        /// after the `END` card is accepted.
+        /// after the `END` card is accepted. For text with line breaks, use
+        /// [`header::cards`](crate::header::cards) and
+        /// [`Self::from_header_cards`].
         ///
         /// # Errors
         ///
@@ -44,7 +46,10 @@ macro_rules! header_constructors {
         ///
         /// For headers written with older conventions, such as `RADECSYS`,
         /// `PC001001` or `CROTA2` with other non-standard cards, use
-        /// [`Wcs::from_header_cards_lenient`](crate::Wcs::from_header_cards_lenient).
+        #[doc = concat!(
+                    "[`", $lenient, "::from_header_cards_lenient`](crate::", $lenient,
+                    "::from_header_cards_lenient)."
+                )]
         ///
         /// # Errors
         ///
@@ -60,11 +65,11 @@ macro_rules! header_constructors {
 pub(crate) use header_constructors;
 
 impl WcsParams {
-    header_constructors!(read_params);
+    header_constructors!(read_params, "Wcs");
 }
 
 impl Wcs {
-    header_constructors!(read_wcs);
+    header_constructors!(read_wcs, "Wcs");
 }
 
 /// The `ctrl` argument of the parsers to report each rejected card.
@@ -508,6 +513,14 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_header_with_line_breaks_names_the_way_out() {
+        let text = b"CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n";
+        let error = Wcs::from_header_bytes(text).unwrap_err();
+        assert_eq!(error, Error::TruncatedCard(text.len()));
+        assert!(error.to_string().contains("header::cards"));
+    }
 
     /// WCSLIB ends the cards that it leaves with a NUL, also if it leaves all.
     #[test]

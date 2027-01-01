@@ -201,12 +201,14 @@ fn non_finite(row: &[f64]) -> u32 {
     })
 }
 
+/// Names the cause and the rejected elements, as in `Rejected(elements [0, 1])`.
 impl fmt::Debug for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_valid() {
             return f.write_str("Valid");
         }
-        write!(f, "{:?}({:#b})", self.cause, self.bits)
+        let elements: Vec<usize> = self.axes().collect();
+        write!(f, "{:?}(elements {elements:?})", self.cause)
     }
 }
 
@@ -498,6 +500,7 @@ mod tests {
         let first = Status::of_input(&[f64::NAN, 1.0]);
         assert_eq!(axes(first), [0]);
         assert_eq!(first.error(), Some(CoordinateError::NonFiniteInput));
+        assert_eq!(format!("{first:?}"), "Input(elements [0])");
         // A result belongs to all elements of its row.
         let output = Status::of_output(&[0.0, f64::INFINITY, 0.0]);
         assert_eq!(axes(output), [0, 1, 2]);

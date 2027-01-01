@@ -66,7 +66,7 @@ pub struct CelestialWcs {
 }
 
 impl CelestialWcs {
-    header_constructors!(read);
+    header_constructors!(read, "CelestialWcs");
     lenient_constructors!("CelestialWcs", read_lenient);
 
     /// Axis type of the longitude, for example `RA---TAN`.

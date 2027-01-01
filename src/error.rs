@@ -37,7 +37,8 @@ pub enum Error {
     EmptyHeader,
     /// The header exceeds the byte count supported by WCSLIB.
     OversizedHeader,
-    /// Byte count of the partial final card in a contiguous header.
+    /// Byte count of the partial final card in a contiguous header. For text with
+    /// line breaks, make the cards with [`header::cards`](crate::header::cards).
     TruncatedCard(usize),
     /// Zero-based index of a malformed input card.
     InvalidCard(usize),
@@ -109,7 +110,11 @@ impl fmt::Display for Error {
             Self::EmptyHeader => f.write_str("FITS header has no cards"),
             Self::OversizedHeader => f.write_str("FITS header exceeds the WCSLIB size limit"),
             Self::TruncatedCard(bytes) => {
-                write!(f, "FITS header ends with {bytes} bytes of an 80-byte card")
+                write!(
+                    f,
+                    "FITS header ends with {bytes} bytes of an 80-byte card. \
+                     Use header::cards for text with line breaks"
+                )
             }
             Self::InvalidCard(index) => write!(f, "malformed FITS card at index {index}"),
             Self::RejectedWcsCards { count: 1, first } => {
