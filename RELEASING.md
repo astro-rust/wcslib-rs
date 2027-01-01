@@ -91,7 +91,8 @@ crates.io accepts the first version of a crate only
 
 1. Do steps 1 to 3 [below](#cut-a-release) for version 0.1.0. In the same pull request,
    remove `publish = false` from both manifests, and from `CONTRIBUTING.md` how to use
-   the crate before it is on crates.io.
+   the crate before it is on crates.io. The trial run may only warn that the crates
+   are not on crates.io.
 2. On crates.io, confirm your e-mail address. Create a token that expires after one
    day, with the scope `publish-new` only.
 3. In a clean checkout of `main`, with the submodule:
@@ -111,10 +112,11 @@ crates.io accepts the first version of a crate only
 
 ## Cut a release
 
-1. In a pull request: the new `version` in `Cargo.toml`, then `cargo check` for the lock
-   file. In `CHANGELOG.md`, the version and the date as heading of the new section:
-   `## 0.2.0 (2027-02-01)`. If anything in `wcslib-src` changed, also its version, and the same number in
-   the dependency of the wrapper.
+1. Open a pull request with these changes:
+   - `Cargo.toml`: the new `version`. Then run `cargo check` for the lock file.
+   - `CHANGELOG.md`: version and date as heading of the section, `## 0.2.0 (2027-02-01)`.
+   - If anything in `wcslib-src` changed: also its version, and the same number in the
+     dependency of the wrapper.
 2. Merge it when the checks pass.
 3. Try it without publishing: `gh workflow run release.yml --ref main`. Warnings of the
    first job are errors in a release. Read the text of the GitHub release there, too.
