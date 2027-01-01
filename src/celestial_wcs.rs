@@ -4,6 +4,8 @@ use std::fmt;
 
 use crate::coordinates::{PixelOrigin, Points, Status};
 use crate::error::{Error, Unsupported};
+use crate::header::Repairs;
+use crate::header::lenient::{self, lenient_constructors};
 use crate::header::parser::header_constructors;
 use crate::params::WcsParams;
 use crate::wcs::{Direction, Wcs};
@@ -65,6 +67,7 @@ pub struct CelestialWcs {
 
 impl CelestialWcs {
     header_constructors!(read);
+    lenient_constructors!("CelestialWcs", read_lenient);
 
     /// Axis type of the longitude, for example `RA---TAN`.
     ///
@@ -174,6 +177,144 @@ impl CelestialWcs {
         status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(world, origin, true, pixels, status)
+    }
+
+    /// As [`Self::pixel_to_world_into`], with one slice per coordinate.
+    ///
+    /// For tables with a column for each coordinate, such as event lists.
+    /// Nothing is allocated for the conversion. An invalid row is NaN in both
+    /// columns.
+    ///
+    /// ```
+    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
+    /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
+    /// let (x, y) = ([0.0, 1.0, 2.0], [0.0, 0.0, 5.0]);
+    /// let (mut lon, mut lat) = ([0.0; 3], [0.0; 3]);
+    /// let mut status = [Status::VALID; 3];
+    /// wcs.pixel_to_world_columns(
+    ///     &x, &y, PixelOrigin::OneBased, &mut lon, &mut lat, &mut status,
+    /// )?;
+    /// assert!(status.iter().all(|status| status.is_valid()));
+    /// assert!((lon[0] - 83.0).abs() < 1e-12 && (lat[0] - 22.0).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::pixel_to_world_into`].
+    #[doc(alias = "wcsp2s")]
+    pub fn pixel_to_world_columns(
+        &self,
+        x: &[f64],
+        y: &[f64],
+        origin: PixelOrigin,
+        lon: &mut [f64],
+        lat: &mut [f64],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        self.transform_columns([x, y], origin, false, [lon, lat], status)
+    }
+
+    /// As [`Self::world_to_pixel_into`], with one slice per coordinate.
+    ///
+    /// For tables with a column for each coordinate, such as catalogues.
+    /// Nothing is allocated for the conversion. An invalid row is NaN in both
+    /// columns.
+    ///
+    /// ```
+    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
+    /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
+    /// let (lon, lat) = ([83.0, 263.0], [22.0, -22.0]);
+    /// let (mut x, mut y) = ([0.0; 2], [0.0; 2]);
+    /// let mut status = [Status::VALID; 2];
+    /// wcs.world_to_pixel_columns(
+    ///     &lon, &lat, PixelOrigin::OneBased, &mut x, &mut y, &mut status,
+    /// )?;
+    /// assert!(x[0].abs() < 1e-12 && y[0].abs() < 1e-12);
+    /// // The opposite side of the sky is not in a TAN image.
+    /// assert!(!status[1].is_valid() && x[1].is_nan() && y[1].is_nan());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::pixel_to_world_into`].
+    #[doc(alias = "wcss2p")]
+    pub fn world_to_pixel_columns(
+        &self,
+        lon: &[f64],
+        lat: &[f64],
+        origin: PixelOrigin,
+        x: &mut [f64],
+        y: &mut [f64],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        self.transform_columns([lon, lat], origin, true, [x, y], status)
+    }
+
+    fn transform_columns(
+        &self,
+        input: [&[f64]; 2],
+        origin: PixelOrigin,
+        inverse: bool,
+        output: [&mut [f64]; 2],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        let rows = input[0].len();
+        if input[1].len() != rows {
+            return Err(Error::invalid("input", "needs two columns of one length"));
+        }
+        if [output[0].len(), output[1].len(), status.len()] != [rows; 3] {
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
+            ));
+        }
+        let run = if rows <= SMALL_BATCH {
+            Self::transform_column_chunks::<SMALL_BATCH>
+        } else if rows <= MEDIUM_BATCH {
+            Self::transform_column_chunks::<MEDIUM_BATCH>
+        } else {
+            Self::transform_column_chunks::<CHUNK>
+        };
+        run(self, input, origin, inverse, output, status)
+    }
+
+    // Keep the large stack frame separate from calls using the small buffer.
+    #[inline(never)]
+    fn transform_column_chunks<const CAPACITY: usize>(
+        &self,
+        [a, b]: [&[f64]; 2],
+        origin: PixelOrigin,
+        inverse: bool,
+        [c, d]: [&mut [f64]; 2],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        let mut input = [[0.0; 2]; CAPACITY];
+        let mut output = [[0.0; 2]; CAPACITY];
+        let columns_in = a.chunks(CAPACITY).zip(b.chunks(CAPACITY));
+        let columns_out = c.chunks_mut(CAPACITY).zip(d.chunks_mut(CAPACITY));
+        for (((a, b), (c, d)), status) in
+            columns_in.zip(columns_out).zip(status.chunks_mut(CAPACITY))
+        {
+            let (input, output) = (&mut input[..a.len()], &mut output[..a.len()]);
+            for (row, (&a, &b)) in input.iter_mut().zip(a.iter().zip(b)) {
+                *row = [a, b];
+            }
+            self.transform_with_capacity::<CAPACITY>(input, origin, inverse, output, status)?;
+            for (&[first, second], (c, d)) in output.iter().zip(c.iter_mut().zip(d)) {
+                (*c, *d) = (first, second);
+            }
+        }
+        Ok(())
     }
 
     /// Transform one pixel to `[longitude_deg, latitude_deg]`. Wraps `wcsp2s`.
@@ -408,6 +549,12 @@ fn read(cards: &[[u8; 80]]) -> Result<CelestialWcs, Error> {
     // Name the reason before the setup asks for tables.
     check_axes(&params)?;
     params.into_wcs()?.try_into()
+}
+
+fn read_lenient(cards: &[[u8; 80]]) -> Result<(CelestialWcs, Repairs), Error> {
+    let (params, repairs) = lenient::read_params(cards)?;
+    check_axes(&params)?;
+    Ok((params.into_wcs()?.try_into()?, repairs))
 }
 
 fn check_axes(params: &WcsParams) -> Result<(), Error> {
