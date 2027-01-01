@@ -202,11 +202,13 @@ fn celestial_is_the_sky_plane_of_a_cube() {
         sky.as_wcs().spectral().err(),
         Some(Error::Unsupported(Unsupported::NoSpectralAxis))
     );
-    let mut spectrum = rest;
-    assert_eq!(
-        spectrum.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC),
-        Err(Error::Unsupported(Unsupported::NoProjection))
-    );
+    let linear = Wcs::builder(2).ctype(["RA", "DEC"]).build().unwrap();
+    for mut wcs in [rest, linear] {
+        assert_eq!(
+            wcs.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC),
+            Err(Error::Unsupported(Unsupported::NoProjection))
+        );
+    }
     assert_eq!(Wcs::from(sky).naxis(), 2);
 }
 
@@ -920,6 +922,13 @@ mod mixed {
             latitude,
             [0.0, 60.0],
             MixedSearch::new([0.0, 10.0]).step(1e-10),
+        );
+        // The default step is a tenth of the interval, which can be a point.
+        invalid(latitude, [0.0, 60.0], MixedSearch::new([0.0, 1e-9]));
+        assert_near(
+            &[solve(MixedSearch::new([30.0; 2])).unwrap()],
+            &[30.0],
+            1e-6,
         );
     }
 

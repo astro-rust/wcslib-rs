@@ -170,6 +170,15 @@ fn steps_stay_with_their_rows() {
     let pixels = rows.as_flattened();
     let all = wcs.pixel_to_world_steps(pixels, FITS).unwrap();
     assert_eq!(common::bits(all.status()), [0, 0b001, 0, 0b011, 0]);
+    // The rows of the result are those without the steps.
+    let world = wcs.pixel_to_world(pixels, FITS).unwrap();
+    assert_eq!((all.len(), all.is_empty(), world.naxis()), (5, false, 3));
+    assert!(all.rows().eq(world.rows()));
+    assert_eq!(all.get(2), world.get(2));
+    assert_eq!(all.get(5), None);
+    let coordinates = all.clone().into_coordinates();
+    assert!(coordinates.rows().eq(world.rows()));
+
     let back = wcs.world_to_pixel_steps(all.values(), FITS).unwrap();
     for (index, row) in rows.iter().enumerate() {
         let values = index * 3..index * 3 + 3;
@@ -242,7 +251,7 @@ fn parameters_and_header_describe_the_same_wcs() {
         (crota, MatrixForm::Crota),
     ] {
         assert_eq!(params.matrix_form(), form);
-        let wcs = params.into_wcs().unwrap();
+        let wcs = Wcs::try_from(params).unwrap();
         // A copy repeats the setup and must not change the result.
         for wcs in [wcs.clone(), wcs] {
             let world = wcs.pixel_to_world(&pixels, FITS).unwrap();

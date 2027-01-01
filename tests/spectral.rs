@@ -3,12 +3,12 @@
 
 mod common;
 
-use wcslib_rust::Error;
 use wcslib_rust::error::ErrorKind;
 use wcslib_rust::spectral::{
     GrismParameters, RestValue, Spectral, SpectralAlgorithm, SpectralAxis, SpectralType,
-    SpectralVariable, SpectralVariables, convert, translate_aips,
+    SpectralVariable, SpectralVariables, convert, convert_into, translate_aips,
 };
+use wcslib_rust::{Error, Status};
 
 use SpectralVariable::{
     AirWavelength, AngularFrequency, Beta, Energy, Frequency, OpticalVelocity, RadioVelocity,
@@ -263,6 +263,23 @@ fn invalid_elements_of_a_conversion() {
         );
     }
 
+    // After an error, the slices of the caller hold no results.
+    let (mut output, mut status) = ([1.0; 2], [Status::VALID; 2]);
+    let none = RestValue::None;
+    assert!(
+        convert_into(
+            Frequency,
+            Redshift,
+            none,
+            &[HI; 2],
+            &mut output,
+            &mut status
+        )
+        .is_err()
+    );
+    assert!(output.iter().all(|value| value.is_nan()));
+    assert_eq!(common::bits(&status), [1, 1]);
+
     let error = library_error(SpectralVariables::new(Frequency, 0.0, rest));
     assert_eq!(error.kind, ErrorKind::InvalidSpectral);
     assert_eq!(error.message, "Invalid spectral variable: frequency == 0");
@@ -495,6 +512,14 @@ fn spectral_types() {
     let velocity: SpectralType = "BETA-W2V".parse().unwrap();
     assert_eq!(velocity.name(), "Velocity ratio (v/c)");
     assert_eq!(velocity.unit(), "");
+    for (text, unit) in [
+        ("FREQ", "Hz"),
+        ("WAVN-W2F", "/m"),
+        ("ENER", "J"),
+        ("VOPT", "m/s"),
+    ] {
+        assert_eq!(text.parse::<SpectralType>().unwrap().unit(), unit);
+    }
     assert_eq!(velocity.linear_in(), Some(VacuumWavelength));
     assert!(velocity.requires_rest());
     // The rest value cancels out.

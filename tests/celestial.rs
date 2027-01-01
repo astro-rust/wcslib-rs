@@ -77,8 +77,7 @@ fn agrees_with_projection_and_rotation() {
 /// (native longitude 90), and the pole follows from the FITS rules.
 #[test]
 fn known_values() {
-    // At the pole TAN is a radial map: longitude 0 points down for the
-    // default LONPOLE = 0.
+    // At the pole TAN is a radial map, by default with LONPOLE = 0.
     let pole = Celestial::new(ProjectionCode::Tan, [0.0, 90.0]).unwrap();
     assert_eq!(pole.lonpole(), 0.0);
     assert_eq!(pole.latpole(), 90.0);
@@ -153,6 +152,16 @@ fn invalid_points() {
     let sky = [[0.0, 80.0], [0.0, -80.0], [0.0, 100.0], [f64::NAN, 80.0]];
     let points = tan.clone().sky_to_plane(&sky).unwrap();
     assert_eq!(common::invalid(points.status()), [0, 1, 1, 1]);
+    // 10 degrees from the pole. With LONPOLE = 0, the sky longitude 0 has the
+    // native longitude 180, which is the direction of y.
+    let radius = 10.0_f64.to_radians().tan().to_degrees();
+    let Some(Ok([x, y])) = points.get(0) else {
+        panic!("{points:?}");
+    };
+    assert!(x.abs() < 1e-12 && (y - radius).abs() < 1e-12);
+    assert!(matches!(points.get(1), Some(Err(_))));
+    assert_eq!((points.len(), points.is_empty()), (4, false));
+    assert!(points.rows().eq(points.clone().into_points().rows()));
     assert!(
         points.values()[1..]
             .iter()
@@ -209,6 +218,15 @@ fn rejected_settings() {
             "{builder:?}"
         );
     }
+
+    // A constant polynomial fails for all points.
+    let constant = ProjectionBuilder::new(ProjectionCode::Zpn).parameter(0, 1.0);
+    let constant = Celestial::builder(constant, [0.0, 90.0]).build().unwrap();
+    assert!(matches!(
+        constant.plane_to_sky(&[[0.0, 1.0]]),
+        Err(Error::Library(error))
+            if (error.function, error.kind) == ("celx2s", ErrorKind::InvalidParameter)
+    ));
 
     let description = car([0.0, 0.0]).build().unwrap().describe().unwrap();
     assert!(description.contains("plate caree"), "{description}");
