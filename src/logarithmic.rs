@@ -30,7 +30,7 @@ use crate::coordinates::{Coordinates, Status};
 use crate::error::Error;
 #[cfg(doc)]
 use crate::error::ErrorKind;
-use crate::ffi::{self, status_codes};
+use crate::ffi::{self, ShimError, status_codes};
 use crate::spectral::{invalidate_on_error, transform};
 
 status_codes!(CODES, wcsr_log_kind, wcsr_log_text);
@@ -122,7 +122,7 @@ fn run(
 ) -> Result<(), Error> {
     let call = |input: &[f64], output: &mut [f64], stat: &mut [u32]| {
         // SAFETY: the three slices have the same length, which fits a c_int.
-        CODES.call(function, |_| unsafe {
+        let result = unsafe {
             function_ptr(
                 crval,
                 input.len() as c_int,
@@ -130,7 +130,12 @@ fn run(
                 output.as_mut_ptr(),
                 stat.as_mut_ptr().cast(),
             )
-        })
+        };
+        if result == 0 {
+            return Ok(());
+        }
+        // These functions have no error record.
+        Err(CODES.error(function, result, &ShimError::new()).into())
     };
     invalidate_on_error(output, status, |output, status| {
         ffi::init()?;

@@ -403,8 +403,8 @@ impl Tabular {
         if output.len() != input.len() || status.len() != input.len() / width {
             return Err(Error::OUTPUT_LENGTH);
         }
-        let table = self.table_ref();
-        let all = table.map().fold(0, |mask, element| mask | 1 << element);
+        let map = self.table_ref().map();
+        let all = map.clone().fold(0, |mask, element| mask | 1 << element);
         let rows = SCRATCH / width;
         let mut finite = [0.0; SCRATCH];
         let mut row_status = [0; SCRATCH];
@@ -426,7 +426,7 @@ impl Tabular {
             // for a solution that it does not store.
             output.copy_from_slice(input);
             for row in output.chunks_exact_mut(width) {
-                for element in table.map() {
+                for element in map.clone() {
                     row[element] = f64::NAN;
                 }
             }
@@ -1018,7 +1018,7 @@ impl<'a> TableRef<'a> {
     }
 
     /// The row element, or axis of the WCS, of each table axis.
-    fn map(self) -> impl ExactSizeIterator<Item = usize> + use<'a> {
+    fn map(self) -> impl ExactSizeIterator<Item = usize> + Clone + use<'a> {
         // SAFETY: the vector has one element per axis, see new.
         let map = unsafe { slice(native::wcsr_tab_map(self.native), self.lengths().len()) };
         map.iter().map(|&element| element as usize)
