@@ -68,6 +68,10 @@
 //! writing the header. They work on the values only: keywords with
 //! non-standard names are the parser's task.
 //!
+//! With a system WCSLIB that lacks the fixes of the bundled source, some
+//! values are not passed on, for example many long dates in one header. The
+//! report then has [`Error::UnsupportedHeader`] for that fixer.
+//!
 //! [`WcsParams::split_cd`] is a separate operation. It replaces a `CDi_j`
 //! matrix by `PCi_j` and meaningful `CDELTi`.
 
