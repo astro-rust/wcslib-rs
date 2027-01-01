@@ -39,6 +39,8 @@ pub struct Coordinates {
     pub coords: Vec<f64>,
     /// Zero for a valid row. Otherwise a bit mask of the axes that WCSLIB
     /// rejected, bit `i` for FITS axis `i + 1` of the input.
+    ///
+    /// Zero does not guarantee finite values. [`Self::rows`] checks that too.
     pub status: Vec<u32>,
 }
 
@@ -130,6 +132,9 @@ pub(crate) enum Direction {
 /// WCSLIB writes to its internals when it transforms. Give each thread a
 /// [`Clone`].
 ///
+/// Depending on the linked WCSLIB, `TSC`, `CSC`, `QSC` and `HPX` coordinates
+/// are transformed one at a time.
+///
 /// ```
 /// use wcslib_rust::{PixelOrigin, Wcs};
 ///
@@ -158,21 +163,23 @@ pub(crate) enum Direction {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone)]
 #[doc(alias = "wcsprm")]
 pub struct Wcs {
-    params: SetParams,
+    params: WcsParams,
+    /// Give WCSLIB one point per call.
+    #[cfg(not(wcslib_fixes))]
+    single_points: bool,
 }
 
-/// Parameters after `wcsset`. Copying repeats the setup.
-struct SetParams(WcsParams);
-
-impl Clone for SetParams {
+impl Clone for Wcs {
+    /// Deep copy, see [`Wcs::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if WCSLIB cannot allocate the copy, the only reason to fail.
     fn clone(&self) -> Self {
-        match self.0.clone().set() {
-            Ok(wcs) => wcs.params,
-            Err(error) => panic!("could not copy the WCS: {error}"),
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the WCS: {error}"))
     }
 }
 
@@ -180,7 +187,7 @@ impl Deref for Wcs {
     type Target = WcsParams;
 
     fn deref(&self) -> &WcsParams {
-        &self.params.0
+        &self.params
     }
 }
 
@@ -188,7 +195,12 @@ impl Wcs {
     /// Wrap parameters after a successful `wcsset` in bypass mode.
     pub(crate) fn from_set_params(params: WcsParams) -> Self {
         Self {
-            params: SetParams(params),
+            #[cfg(not(wcslib_fixes))]
+            single_points: params
+                .ctype()
+                .iter()
+                .any(|ctype| matches!(ctype.get(4..8), Some("-TSC" | "-CSC" | "-QSC" | "-HPX"))),
+            params,
         }
     }
 
@@ -211,14 +223,19 @@ impl Wcs {
     /// `&self` because the type is not `Sync` and no Rust reference points to
     /// those members.
     pub(crate) fn as_call_ptr(&self) -> *mut c_void {
-        self.params.0.as_ptr().cast_mut()
+        self.params.as_ptr().cast_mut()
     }
 
     /// Give up the setup to change keyword values.
     ///
     /// The values are the normalized ones, see [`Wcs`].
     pub fn into_params(self) -> WcsParams {
-        let mut params = self.params.0;
+        // A second setup of the same struct does not release the matrices of
+        // the first, but freeing the struct does.
+        #[cfg(not(wcslib_fixes))]
+        let mut params = self.params.clone();
+        #[cfg(wcslib_fixes)]
+        let mut params = self.params;
         params.unset();
         params
     }
@@ -231,7 +248,17 @@ impl Wcs {
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
     pub fn to_params(&self) -> Result<WcsParams, Error> {
-        self.try_clone()
+        self.params.try_clone()
+    }
+
+    /// Copy this WCS, ready for use. Wraps `wcssub` and `wcsset`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WCSLIB cannot allocate the copy.
+    #[doc(alias = "wcscopy")]
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        self.to_params()?.set()
     }
 
     fn axis(&self, get: unsafe extern "C" fn(*const c_void) -> c_int) -> Option<usize> {
@@ -613,7 +640,7 @@ impl Wcs {
         Ok(())
     }
 
-    /// Call `wcsp2s` or `wcss2p` once, with FITS pixel coordinates. The
+    /// Transform with `wcsp2s` or `wcss2p`, with FITS pixel coordinates. The
     /// values of rows with a nonzero status are undefined.
     #[allow(clippy::too_many_arguments, reason = "mirrors the WCSLIB function")]
     pub(crate) fn call(
@@ -634,6 +661,23 @@ impl Wcs {
                 && [phi.len(), theta.len()] == [rows; 2],
             "array lengths of a WCSLIB transform"
         );
+        #[cfg(not(wcslib_fixes))]
+        if self.single_points && rows > 1 {
+            let naxis = self.naxis();
+            for row in 0..rows {
+                let values = row * naxis..(row + 1) * naxis;
+                self.call(
+                    direction,
+                    &input[values.clone()],
+                    &mut output[values.clone()],
+                    &mut intermediate[values],
+                    &mut phi[row..=row],
+                    &mut theta[row..=row],
+                    &mut status[row..=row],
+                )?;
+            }
+            return Ok(());
+        }
         let count = c_int::try_from(rows)
             .map_err(|_| Error::InvalidArgument("too many coordinates for one call"))?;
         let inverse = direction == Direction::WorldToPixel;
@@ -680,7 +724,7 @@ struct Batch<'a> {
 
 impl fmt::Debug for Wcs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Wcs").field(&self.params.0).finish()
+        f.debug_tuple("Wcs").field(&self.params).finish()
     }
 }
 
