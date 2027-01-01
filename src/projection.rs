@@ -57,6 +57,9 @@ use crate::ffi::{self, ShimError};
 #[doc(alias = "PVN")]
 pub const PARAMETER_COUNT: usize = 30;
 
+/// Radius for which the plane is in degrees.
+const DEFAULT_R0: f64 = 180.0 / std::f64::consts::PI;
+
 /// Points per call into WCSLIB.
 pub(crate) const CHUNK: usize = 128;
 
@@ -248,7 +251,7 @@ impl BoundsChecks {
             | c_int::from(self.native_range) << 2
     }
 
-    fn from_bits(bits: c_int) -> Self {
+    pub(crate) fn from_bits(bits: c_int) -> Self {
         Self {
             far_side: bits & 1 != 0,
             healpix_facets: bits & 2 != 0,
@@ -388,13 +391,16 @@ impl ProjectionBuilder {
             if !(radius.is_finite() && radius > 0.0) {
                 return Err(Error::InvalidArgument("r0 must be positive and finite"));
             }
-            if !cfg!(wcslib_fixes) && matches!(self.code, ProjectionCode::Hpx | ProjectionCode::Cod)
+            if !cfg!(wcslib_fixes)
+                && radius != DEFAULT_R0
+                && matches!(self.code, ProjectionCode::Hpx | ProjectionCode::Cod)
             {
                 return Err(Error::InvalidArgument(
                     "the linked WCSLIB supports HPX and COD with the default r0 only",
                 ));
             }
-            settings.r0 = radius;
+            // Zero selects the default, for which WCSLIB has exact factors.
+            settings.r0 = if radius == DEFAULT_R0 { 0.0 } else { radius };
         }
         if let Some([phi, theta]) = self.fiducial_point {
             check_fiducial_point(phi, theta)?;
@@ -647,8 +653,13 @@ impl Projection {
     /// Convert native `[phi, theta]` in degrees to plane coordinates `[x, y]`.
     /// Wraps `prjs2x`.
     ///
-    /// Any longitude is accepted. WCSLIB does not check that the latitude is
-    /// within ±90 degrees.
+    /// Any longitude is accepted. As `prj.h` documents, the latitude is not
+    /// checked to be within ±90 degrees: a value outside gives the result of
+    /// the projection formula if there is one. With
+    /// [`BoundsChecks::native_range`] off, [`Self::plane_to_native`] can
+    /// return such latitudes, and this method converts them back.
+    /// [`Celestial::sky_to_plane`](crate::celestial::Celestial::sky_to_plane)
+    /// rejects them, because there the latitude belongs to a point on the sky.
     ///
     /// # Errors
     ///

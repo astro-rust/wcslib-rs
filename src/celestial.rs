@@ -143,12 +143,8 @@ impl CelestialBuilder {
         let native =
             unsafe { native::wcsr_cel_new(&projection, &settings, &mut status, &mut error) };
         match NonNull::new(native) {
-            Some(native) => {
-                let mut info = Info::default();
-                // SAFETY: the shim returned a valid transformation.
-                unsafe { native::wcsr_cel_info(native.as_ptr(), &mut info) };
-                Ok(Celestial { native, info })
-            }
+            // SAFETY: the shim returned an owned transformation that is set up.
+            Some(native) => Ok(unsafe { Celestial::from_native(native) }),
             None if status == 0 => Err(Error::Allocation),
             None => Err(library_error("celset", status, error)),
         }
@@ -250,6 +246,19 @@ impl Celestial {
     /// See [`CelestialBuilder::build`].
     pub fn new(code: ProjectionCode, reference: [f64; 2]) -> Result<Self, Error> {
         Self::builder(ProjectionBuilder::new(code), reference).build()
+    }
+
+    /// Take ownership of a transformation of the shim.
+    ///
+    /// # Safety
+    ///
+    /// `native` must be an owned `struct celprm` on which `celset` succeeded,
+    /// for example a copy made by `wcsr_cel_copy`.
+    pub(crate) unsafe fn from_native(native: NonNull<native::Celestial>) -> Self {
+        let mut info = Info::default();
+        // SAFETY: guaranteed by the caller, and info has the shim's layout.
+        unsafe { native::wcsr_cel_info(native.as_ptr(), &mut info) };
+        Self { native, info }
     }
 
     /// Choose parameters and options. Same as [`CelestialBuilder::new`].
@@ -375,7 +384,8 @@ impl Celestial {
     /// Convert celestial `[longitude, latitude]` to the plane. Wraps `cels2x`.
     ///
     /// Any longitude is accepted. A latitude outside ±90 degrees makes the
-    /// point invalid.
+    /// point invalid. This check is the wrapper's: `cels2x` has none, and
+    /// [`Projection::native_to_plane`] accepts such native latitudes.
     ///
     /// # Errors
     ///
@@ -534,7 +544,7 @@ fn library_error(function: &'static str, status: c_int, error: ShimError) -> Err
 
 /// Mirrors `struct wcsr_cel_settings` in `celestial.c`.
 #[repr(C)]
-struct Settings {
+pub(crate) struct Settings {
     reference: [f64; 2],
     lonpole: f64,
     latpole: f64,
@@ -553,7 +563,7 @@ const _: () = assert!(size_of::<Settings>() == 6 * size_of::<f64>() + size_of::<
 /// Mirrors `struct wcsr_cel_info` in `celestial.c`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Info {
+pub(crate) struct Info {
     reference: [f64; 4],
     phi0: f64,
     theta0: f64,
@@ -566,7 +576,7 @@ struct Info {
 
 const _: () = assert!(size_of::<Info>() == 11 * size_of::<f64>() + size_of::<[c_int; 4]>());
 
-mod native {
+pub(crate) mod native {
     use std::ffi::{c_char, c_double, c_int};
 
     use super::{Info, Settings, ShimError};

@@ -212,6 +212,23 @@ fn properties_after_setup() {
     assert_eq!(bonne.build().unwrap().code(), ProjectionCode::Sfl);
 }
 
+/// The default radius may be given explicitly, for every projection.
+#[test]
+fn explicit_default_radius() {
+    let native = [[20.0, 60.0], [-100.0, 50.0]];
+    for case in &CASES {
+        let default = builder(case).build().unwrap();
+        assert_eq!(default.r0(), DEGREE, "{}", case.0);
+        let explicit = builder(case).r0(default.r0()).build().unwrap();
+        assert_eq!(
+            explicit.native_to_plane(&native),
+            default.native_to_plane(&native),
+            "{}",
+            case.0
+        );
+    }
+}
+
 /// `r0` scales the plane, and an offset moves it by a constant.
 #[test]
 fn radius_and_fiducial_point() {
