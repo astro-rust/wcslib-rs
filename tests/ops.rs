@@ -414,8 +414,12 @@ fn spectral_translation_with_a_cd_matrix() {
 #[cfg(wcslib_fixes)]
 #[test]
 fn a_translated_velocity_ignores_velref() {
-    let header = "CTYPE1  = 'FREQ-V2F'\nCRVAL1  = 1.3E9\nRESTFRQ = 1.42040575E9\nVELREF  = 258\n";
-    let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+    let mut params = WcsParams::new(1).unwrap();
+    params.set_ctype(&["FREQ-V2F"]).unwrap();
+    params.set_crval(&[1.3e9]).unwrap();
+    params.set_restfrq(RESTFRQ);
+    params.set_velref(258).unwrap();
+    let mut wcs = params.set().unwrap();
     wcs.translate_spectral(SpectralVariable::Velocity).unwrap();
     assert_eq!((wcs.ctype()[0], wcs.specsys()), ("VELO", "BARYCENT"));
     let ratio = (1.3e9 / RESTFRQ).powi(2);
