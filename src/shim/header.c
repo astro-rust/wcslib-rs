@@ -1,6 +1,8 @@
-// Header parsing and writing, wcshdr.h.
+// Header parsing and writing, wcshdr.h and fitshdr.h.
 #include "wcsr.h"
 
+#include <fitshdr.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <wcshdr.h>
 #include <wcsutil.h>
@@ -205,4 +207,123 @@ int wcsr_header_write(struct wcsprm *wcs, int ctrl, int *count, char **cards,
 void wcsr_header_free(char *cards)
 {
     wcsdealloc(cards);
+}
+
+// Keyword records, fitshdr.h -------------------------------------------------
+
+// src/header_parse/records.rs mirrors this layout as NativeRecord.
+struct wcsr_record {
+    int kind;
+    unsigned defects;
+    int unit_length;
+    char keyword[12];
+    long long integer;
+    double number[2];
+    char text[80];
+    char comment[88];
+};
+
+int wcsr_records_kind(int status)
+{
+    switch (status) {
+    case FITSHDRERR_NULL_POINTER:
+        return WCSR_KIND_NULL_POINTER;
+    case FITSHDRERR_MEMORY:
+        return WCSR_KIND_MEMORY;
+    case FITSHDRERR_FLEX_PARSER:
+        return WCSR_KIND_PARSER;
+    default:
+        return WCSR_KIND_OTHER;
+    }
+}
+
+const char *wcsr_records_text(int status)
+{
+    return status >= 0 && status <= FITSHDRERR_DATA_TYPE ? fitshdr_errmsg[status]
+                                                         : NULL;
+}
+
+// Parse count cards. Release the keys with wcsr_records_free(), also after a
+// failure.
+int wcsr_records_parse(const char *header, int count, struct fitskey **keys)
+{
+    int rejected = 0;
+    return fitshdr(header, count, 0, NULL, &rejected, keys);
+}
+
+void wcsr_records_free(struct fitskey *keys)
+{
+    wcsdealloc(keys);
+}
+
+// WCSLIB stores 64-bit integers as such or in groups of nine digits.
+static long long integer64(const struct fitskey *key)
+{
+#ifdef WCSLIB_INT64
+    return (long long)key->keyvalue.k;
+#else
+    return (key->keyvalue.k[2] * 1000000000LL + key->keyvalue.k[1]) * 1000000000LL +
+           key->keyvalue.k[0];
+#endif
+}
+
+static void long_integer(const struct fitskey *key, char *text, size_t size)
+{
+    int last = 7;
+    while (last > 0 && key->keyvalue.l[last] == 0) {
+        --last;
+    }
+    int length = snprintf(text, size, "%d", key->keyvalue.l[last]);
+    for (int i = last - 1; i >= 0; --i) {
+        length += snprintf(text + length, size - (size_t)length, "%09d",
+                           abs(key->keyvalue.l[i]));
+    }
+}
+
+// Copy the key at index, which is below the number of cards. Returns 0 if
+// WCSLIB did not use it.
+int wcsr_records_get(const struct fitskey *keys, int index, struct wcsr_record *output)
+{
+    static const int defects[] = {FITSHDR_KEYWORD, FITSHDR_KEYVALUE, FITSHDR_COMMENT,
+                                  FITSHDR_KEYREC, FITSHDR_TRAILER};
+    const struct fitskey *key = keys + index;
+    if (key->keyno == 0) {
+        return 0;
+    }
+    memset(output, 0, sizeof(*output));
+    output->kind = key->type;
+    for (size_t i = 0; i < sizeof(defects) / sizeof(*defects); ++i) {
+        if (key->status & defects[i]) {
+            output->defects |= 1u << i;
+        }
+    }
+    output->unit_length = key->ulen;
+    memcpy(output->keyword, key->keyword, sizeof(key->keyword));
+    memcpy(output->comment, key->comment, sizeof(key->comment));
+    switch (key->type) {
+    case 1:
+    case 2:
+        output->integer = key->keyvalue.i;
+        break;
+    case 3:
+        output->integer = integer64(key);
+        break;
+    case 4:
+        // At most eight groups of nine digits with a sign.
+        long_integer(key, output->text, sizeof(output->text));
+        break;
+    case 5:
+        output->number[0] = key->keyvalue.f;
+        break;
+    case 6:
+    case 7:
+        memcpy(output->number, key->keyvalue.c, sizeof(output->number));
+        break;
+    default:
+        if (key->type > 0 && key->type % 10 == 8) {
+            memcpy(output->text, key->keyvalue.s, sizeof(key->keyvalue.s));
+        }
+        break;
+    }
+    return 1;
 }

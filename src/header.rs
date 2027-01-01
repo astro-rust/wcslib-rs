@@ -122,6 +122,7 @@ impl ParsedHeader {
     ///
     /// Lookup tables have to be filled here, because WCSLIB does not copy the
     /// table descriptors.
+    #[allow(dead_code, reason = "for the module that reads lookup tables")]
     pub(crate) fn as_mut_ptr(&mut self, index: usize) -> *mut c_void {
         self.as_ptr(index).cast_mut()
     }
@@ -191,11 +192,17 @@ pub(crate) fn parse(
 ) -> Result<ParsedHeader, Error> {
     ffi::init()?;
     let cards = check_cards(cards)?;
-    let mut parsed = run("wcspih", cards, relax, ctrl, |header, count, rejected, list| {
-        // SAFETY: count describes the writable cards, which have room for a
-        // terminator. The outputs refer to local values of the caller.
-        unsafe { native::wcsr_parse(header, count, relax, ctrl, rejected, list) }
-    })?;
+    let mut parsed = run(
+        "wcspih",
+        cards,
+        relax,
+        ctrl,
+        |header, count, rejected, list| {
+            // SAFETY: count describes the writable cards, which have room for a
+            // terminator. The outputs refer to local values of the caller.
+            unsafe { native::wcsr_parse(header, count, relax, ctrl, rejected, list) }
+        },
+    )?;
     if parsed.is_made_up(cards) {
         parsed.count = 0;
     }
@@ -222,12 +229,18 @@ pub(crate) fn parse_table(
         debug_assert_eq!(columns[0].unsigned_abs() as usize + 1, columns.len());
         columns.as_mut_ptr()
     });
-    run("wcsbth", cards, relax, ctrl, |header, count, rejected, list| {
-        // SAFETY: as in parse, and columns is null or starts with its length.
-        unsafe {
-            native::wcsr_parse_table(header, count, relax, ctrl, types, columns, rejected, list)
-        }
-    })
+    run(
+        "wcsbth",
+        cards,
+        relax,
+        ctrl,
+        |header, count, rejected, list| {
+            // SAFETY: as in parse, and columns is null or starts with its length.
+            unsafe {
+                native::wcsr_parse_table(header, count, relax, ctrl, types, columns, rejected, list)
+            }
+        },
+    )
 }
 
 /// Guard the cards, call a parser with its header, card count and outputs, and
@@ -286,16 +299,8 @@ fn run(
 
 /// Check the FITS card format and return the cards up to and including `END`.
 pub(crate) fn check_cards(cards: &[[u8; CARD]]) -> Result<&[[u8; CARD]], Error> {
-    if cards.is_empty() {
-        return Err(Error::EmptyHeader);
-    }
-    if cards.len() > (c_int::MAX as usize) / CARD {
-        return Err(Error::HeaderTooLarge);
-    }
+    check_characters(cards)?;
     for (index, card) in cards.iter().enumerate() {
-        if card.iter().any(|byte| !(b' '..=b'~').contains(byte)) {
-            return Err(Error::InvalidCard(index));
-        }
         if !is_end_keyword(keyword(card)) {
             continue;
         }
@@ -312,6 +317,23 @@ pub(crate) fn check_cards(cards: &[[u8; CARD]]) -> Result<&[[u8; CARD]], Error> 
         };
     }
     Ok(cards)
+}
+
+/// Check the number of cards and that they are printable ASCII.
+pub(crate) fn check_characters(cards: &[[u8; CARD]]) -> Result<(), Error> {
+    if cards.is_empty() {
+        return Err(Error::EmptyHeader);
+    }
+    if cards.len() > (c_int::MAX as usize) / CARD {
+        return Err(Error::HeaderTooLarge);
+    }
+    match cards
+        .iter()
+        .position(|card| card.iter().any(|byte| !(b' '..=b'~').contains(byte)))
+    {
+        Some(index) => Err(Error::InvalidCard(index)),
+        None => Ok(()),
+    }
 }
 
 /// The keyword of a card, without trailing spaces. Empty for non-ASCII.

@@ -61,6 +61,8 @@
 //! an error if any card is rejected. For a header with both `CDi_j` and
 //! `PCi_j`, see [`MatrixForm`](crate::MatrixForm).
 
+mod records;
+
 use std::convert::Infallible;
 use std::ffi::c_int;
 use std::fmt;
@@ -69,6 +71,8 @@ use crate::error::Error;
 use crate::header::{self, ParsedHeader};
 use crate::params::WcsParams;
 use crate::wcs::Wcs;
+
+pub use records::{FitsRecord, FitsValue, RecordDefect, fits_records};
 
 /// The key of a coordinate representation: primary, or an alternate `A` to `Z`.
 ///

@@ -418,7 +418,6 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
         );
         let wcs = alternate(&extra_axis, selected).unwrap();
         near(wcs.pixel_to_world(&[pixel], FITS).unwrap()[0].unwrap(), sky);
-
     }
     for invalid in ["0", "33", "'two'"] {
         let header = ALTERNATE.replace(

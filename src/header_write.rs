@@ -187,9 +187,7 @@ impl Wcs {
     /// Returns the errors of [`Self::to_header`].
     #[doc(alias = "wcshdo")]
     pub fn to_header_string(&self, options: &WriteOptions) -> Result<String, Error> {
-        self.write_header(options, |bytes| {
-            String::from_utf8_lossy(bytes).into_owned()
-        })
+        self.write_header(options, |bytes| String::from_utf8_lossy(bytes).into_owned())
     }
 
     fn write_header<T>(
