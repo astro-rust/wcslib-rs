@@ -1,59 +1,105 @@
+//! Builds the bundled WCSLIB, or finds an installed one.
+//!
+//! Metadata for the build script of `wcslib_rust`:
+//!
+//! | Variable | Value |
+//! | --- | --- |
+//! | `DEP_WCS_INCLUDE` | Include paths of the headers |
+//! | `DEP_WCS_BUNDLED` | 1 for the bundled library, otherwise missing |
+//! | `DEP_WCS_TESTS` | Directory with the input and output of WCSLIB's own tests |
+
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The C files of the library, without `getwcstab.c`, which needs CFITSIO.
+const SOURCES: [&str; 22] = [
+    "cel.c",
+    "dis.c",
+    "lin.c",
+    "log.c",
+    "prj.c",
+    "spc.c",
+    "sph.c",
+    "spx.c",
+    "tab.c",
+    "wcs.c",
+    "wcserr.c",
+    "wcsfix.c",
+    "wcshdr.c",
+    "wcsprintf.c",
+    "wcstrig.c",
+    "wcsunits.c",
+    "wcsutil.c",
+    "flexed/fitshdr.c",
+    "flexed/wcsbth.c",
+    "flexed/wcspih.c",
+    "flexed/wcsulex.c",
+    "flexed/wcsutrn.c",
+];
 
 fn main() {
     println!("cargo::rerun-if-env-changed=WCSLIB_SYSTEM_HAS_FIXES");
+    println!("cargo::rerun-if-env-changed=DOCS_RS");
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets it"));
     let bundled = cfg!(feature = "bundled");
     if bundled {
         println!("cargo::metadata=bundled=1");
         println!("cargo::rerun-if-changed=wcslib");
+        println!("cargo::rerun-if-changed=wcsconfig.h");
     }
-
-    // The inputs and reference outputs of WCSLIB's own tests, for the tests of
-    // wcslib_rust.
-    let tests = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("wcslib/C/test");
-    println!("cargo::metadata=tests={}", tests.display());
+    println!(
+        "cargo::metadata=tests={}",
+        root.join("wcslib/C/test").display()
+    );
 
     // Rustdoc needs the metadata above, but no library.
-    println!("cargo::rerun-if-env-changed=DOCS_RS");
     if env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;
     }
-
     let includes = if bundled {
-        build_bundled()
+        build_bundled(&root)
     } else {
-        // The version number does not tell whether a library has the fixes.
-        assert!(
-            env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1"),
-            "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of \
-             https://github.com/astro-rust/wcslib-mirror, which no WCSLIB release has yet. \
-             Use the default feature `bundled`, or install a library built from this branch \
-             and set WCSLIB_SYSTEM_HAS_FIXES=1. The commands are in \
-             https://github.com/astro-rust/wcslib_rust#system-library"
-        );
-        let emscripten = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "emscripten");
-        pkg_config::Config::new()
-            .atleast_version("8.10")
-            .statik(emscripten)
-            .probe("wcslib")
-            .expect("WCSLIB 8.10 or later is required. Set PKG_CONFIG_PATH for custom installs.")
-            .include_paths
+        find_installed()
     };
     println!(
         "cargo::metadata=include={}",
         env::join_paths(includes)
-            .expect("WCSLIB include paths")
+            .expect("an include path of WCSLIB contains the separator of a path list")
             .to_string_lossy()
     );
 }
 
-fn build_bundled() -> Vec<PathBuf> {
-    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let c = root.join("wcslib/C");
+/// Link the library that pkg-config finds, and return its include paths.
+fn find_installed() -> Vec<PathBuf> {
+    // The version number does not tell whether a library has the fixes.
     assert!(
-        c.join("flexed/wcspih.c").is_file(),
-        "WCSLIB sources are missing. Run git submodule update --init wcslib-src/wcslib."
+        env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1"),
+        "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of \
+         https://github.com/astro-rust/wcslib-mirror, which no WCSLIB release has yet. \
+         Use the default feature `bundled`, or install a library built from this branch \
+         and set WCSLIB_SYSTEM_HAS_FIXES=1. The commands are in \
+         https://github.com/astro-rust/wcslib_rust#system-library"
+    );
+    pkg_config::Config::new()
+        .atleast_version("8.10")
+        .statik(target_is("CARGO_CFG_TARGET_OS", "emscripten"))
+        .probe("wcslib")
+        .unwrap_or_else(|error| {
+            panic!(
+                "pkg-config did not find WCSLIB 8.10 or later. Set PKG_CONFIG_PATH to the \
+                 directory of its wcslib.pc, or use the default feature `bundled`.\n\n{error}"
+            )
+        })
+        .include_paths
+}
+
+/// Compile the bundled library, and return its include paths.
+fn build_bundled(root: &Path) -> Vec<PathBuf> {
+    let sources = root.join("wcslib/C");
+    assert!(
+        sources.join("flexed/wcspih.c").is_file(),
+        "The WCSLIB sources are missing. In a clone of wcslib_rust, run \
+         git submodule update --init"
     );
     assert!(
         root.join("wcslib/FIXES.md").is_file(),
@@ -61,46 +107,35 @@ fn build_bundled() -> Vec<PathBuf> {
          Use the commit of the branch `fixes` that the submodule names."
     );
 
-    println!("cargo::rerun-if-changed=wcsconfig.h");
-    let units = [
-        "cel.c",
-        "dis.c",
-        "lin.c",
-        "log.c",
-        "prj.c",
-        "spc.c",
-        "sph.c",
-        "spx.c",
-        "tab.c",
-        "wcs.c",
-        "wcserr.c",
-        "wcsfix.c",
-        "wcshdr.c",
-        "wcsprintf.c",
-        "wcstrig.c",
-        "wcsunits.c",
-        "wcsutil.c",
-        "flexed/fitshdr.c",
-        "flexed/wcsbth.c",
-        "flexed/wcspih.c",
-        "flexed/wcsulex.c",
-        "flexed/wcsutrn.c",
-    ];
+    let includes = vec![sources.clone(), root.to_owned()];
+    if let Err(error) = compile(&sources, &includes) {
+        panic!(
+            "could not compile WCSLIB. It needs a C11 compiler, such as GCC, Clang or the \
+             Build Tools for Visual Studio. The variable CC selects another one.\n\n{error}"
+        );
+    }
+    if target_is("CARGO_CFG_TARGET_FAMILY", "unix") {
+        println!("cargo::rustc-link-lib=m");
+    }
+    includes
+}
+
+fn compile(sources: &Path, includes: &[PathBuf]) -> Result<(), cc::Error> {
     let mut compiler = cc::Build::new();
     compiler
         .std("c11")
         .warnings(false)
-        .include(&c)
-        .include(&root);
-    let msvc = compiler.get_compiler().is_like_msvc();
-    let tls = if msvc {
+        .includes(includes)
+        .files(SOURCES.map(|source| sources.join(source)));
+    let msvc = compiler.try_get_compiler()?.is_like_msvc();
+    let thread_local = if msvc {
         "__declspec(thread)"
     } else {
         "_Thread_local"
     };
-    compiler.define("WCSLIB_TLS", tls);
-    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
-        // The shipped Flex scanners use the POSIX read and fileno names.
+    compiler.define("WCSLIB_TLS", thread_local);
+    if target_is("CARGO_CFG_TARGET_OS", "windows") {
+        // The Flex scanners use the POSIX names read and fileno.
         compiler
             .define("_CRT_DECLARE_NONSTDC_NAMES", "0")
             .define("NO_OLDNAMES", None)
@@ -115,13 +150,10 @@ fn build_bundled() -> Vec<PathBuf> {
             compiler.flag("-include").flag("io.h");
         }
     }
-    compiler
-        .files(units.map(|unit| c.join(unit)))
-        .compile("wcs");
-    if env::var("CARGO_CFG_TARGET_FAMILY")
-        .is_ok_and(|family| family.split(',').any(|f| f == "unix"))
-    {
-        println!("cargo::rustc-link-lib=m");
-    }
-    vec![c, root]
+    compiler.try_compile("wcs")
+}
+
+/// Whether a `CARGO_CFG_*` variable, a list with commas, has this value.
+fn target_is(variable: &str, value: &str) -> bool {
+    env::var(variable).is_ok_and(|values| values.split(',').any(|item| item == value))
 }
