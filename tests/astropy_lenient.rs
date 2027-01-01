@@ -5,7 +5,10 @@
 //! ```
 #![cfg(not(target_family = "wasm"))]
 
-use std::{collections::BTreeMap, env, process::Command};
+#[path = "astropy/runner.rs"]
+mod runner;
+
+use std::collections::BTreeMap;
 
 use wcslib::{PixelOrigin, Wcs, header::Repairs};
 
@@ -24,15 +27,7 @@ fn from_hex(hex: &str) -> Vec<u8> {
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn lenient_read_agrees_with_astropy() {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/lenient.py");
-    let output = Command::new(python).arg(script).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let output = String::from_utf8(output.stdout).unwrap();
+    let output = runner::run("lenient.py");
 
     let mut repairs: BTreeMap<&str, Repairs> = BTreeMap::new();
     let (mut failures, mut differences) = (Vec::new(), Vec::new());

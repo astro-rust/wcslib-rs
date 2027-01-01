@@ -10,11 +10,12 @@
 mod common;
 #[path = "common/pih.rs"]
 mod pih;
+#[path = "astropy/runner.rs"]
+mod runner;
 
 use std::collections::BTreeMap;
-use std::env;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use pih::pih_cards;
 use wcslib::celestial::LatpoleUse;
@@ -66,12 +67,7 @@ fn all_attributes_agree_with_astropy() {
 }
 
 fn reference(header: &[u8], arguments: &[&str]) -> String {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let mut child = Command::new(python)
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/astropy/keywords.py"
-        ))
+    let mut child = runner::command("keywords.py")
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -79,8 +75,12 @@ fn reference(header: &[u8], arguments: &[&str]) -> String {
         .expect("run keywords.py with local Astropy");
     child.stdin.take().unwrap().write_all(header).unwrap();
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "keywords.py failed");
-    String::from_utf8(output.stdout).unwrap()
+    assert!(
+        output.status.success(),
+        "keywords.py failed ({})",
+        output.status
+    );
+    String::from_utf8(output.stdout).expect("keywords.py emits UTF-8")
 }
 
 trait Text {

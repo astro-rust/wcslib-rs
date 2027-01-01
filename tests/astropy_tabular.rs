@@ -5,7 +5,9 @@
 //! `uv run --locked cargo test --locked --test astropy_tabular -- --ignored`.
 #![cfg(not(target_family = "wasm"))]
 
-use std::process::Command;
+#[path = "astropy/runner.rs"]
+mod runner;
+
 use std::str::Lines;
 
 use wcslib::tabular::TableData;
@@ -44,20 +46,7 @@ fn assert_matches(name: &str, status: &[Status], actual: &[f64], expected: &[f64
 #[test]
 #[ignore = "requires Astropy and its WCS test data"]
 fn matches_astropy_tables() {
-    let python = std::env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let output = Command::new(python)
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/astropy/tabular.py"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = runner::run("tabular.py");
     let mut lines = text.lines();
     println!("{}", lines.next().unwrap());
 

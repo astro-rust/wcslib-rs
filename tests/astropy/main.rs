@@ -1,6 +1,8 @@
 #![cfg(not(target_family = "wasm"))]
 
-use std::{collections::BTreeSet, env, process::Command};
+mod runner;
+
+use std::collections::BTreeSet;
 
 use wcslib::error::CoordinateError;
 use wcslib::header::{ParseOptions, WcsHeader};
@@ -18,24 +20,7 @@ const PROJECTION_CODES: [&str; 28] = [
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn matches_astropy_wcs() {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| {
-        if cfg!(windows) || env::var_os("VIRTUAL_ENV").is_some() {
-            "python".into()
-        } else {
-            "python3".into()
-        }
-    });
-    let reference = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/reference.py");
-    let output = Command::new(python)
-        .arg(reference)
-        .output()
-        .expect("run reference.py with local Astropy");
-    assert!(
-        output.status.success(),
-        "Astropy reference failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = std::str::from_utf8(&output.stdout).expect("reference emits UTF-8");
+    let stdout = runner::run("reference.py");
     let mut lines = stdout.lines();
     println!("{}", lines.next().expect("Astropy and WCSLIB versions"));
 

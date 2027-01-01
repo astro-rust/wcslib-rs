@@ -7,8 +7,8 @@
 //! Astropy has its own code for SIP, so this checks the polynomials too.
 #![cfg(not(target_family = "wasm"))]
 
-use std::env;
-use std::process::Command;
+#[path = "astropy/runner.rs"]
+mod runner;
 
 use wcslib::{CelestialWcs, PixelOrigin};
 
@@ -18,15 +18,7 @@ const PIXEL_TOLERANCE: f64 = 1e-6;
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn distorted_images_agree_with_astropy() {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/front_door.py");
-    let output = Command::new(python).arg(script).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let output = String::from_utf8(output.stdout).unwrap();
+    let output = runner::run("front_door.py");
     let (versions, cases) = output.split_once('\n').unwrap();
     println!("{versions}");
 

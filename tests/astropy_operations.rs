@@ -4,8 +4,8 @@
 #![cfg(not(target_family = "wasm"))]
 
 mod common;
-
-use std::{env, process::Command};
+#[path = "astropy/runner.rs"]
+mod runner;
 
 use common::cards;
 use wcslib::axis::AxisKind;
@@ -98,12 +98,7 @@ fn mix(wcs: &Wcs, arguments: &[&str]) -> Option<Vec<f64>> {
 #[test]
 #[ignore = "requires Astropy"]
 fn operations_match_astropy() {
-    let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/operations.py");
-    let output = Command::new(python).arg(script).output().unwrap();
-    let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{errors}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stdout = runner::run("operations.py");
     let mut lines = stdout.lines();
     println!("{}", lines.next().unwrap());
 
