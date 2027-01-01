@@ -9,7 +9,6 @@
 // C macro (wcsr.h)      Rust macro         getter, setter
 // WCSR_DOUBLE           double!            f64, f64
 // WCSR_DOUBLE           optional_double!   Option<f64>, Option<f64> (UNDEFINED)
-// WCSR_INT              int!               i32, i32
 // WCSR_AXIS_DOUBLES     axis_doubles!      &[f64], &[f64] of naxis values
 // WCSR_TEXT             text!              &str, &str
 // WCSR_AXIS_TEXTS       axis_texts!        Vec<&str>, &[impl AsRef<str>]
@@ -56,8 +55,6 @@ macro_rules! double {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use double;
 
 macro_rules! optional_double {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -90,33 +87,6 @@ macro_rules! optional_double {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use optional_double;
-
-#[allow(unused_macros, reason = "for the other modules with accessors")]
-macro_rules! int {
-    ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
-        $(#[$doc])*
-        pub fn $get(&self) -> i32 {
-            unsafe extern "C" {
-                fn $c_get(wcs: *const std::ffi::c_void) -> std::ffi::c_int;
-            }
-            // SAFETY: self owns a valid struct.
-            unsafe { $c_get(self.as_ptr()) }
-        }
-
-        #[doc = concat!("Set the value of [`Self::", stringify!($get), "`].")]
-        pub fn $set(&mut self, value: i32) {
-            unsafe extern "C" {
-                fn $c_set(wcs: *mut std::ffi::c_void, value: std::ffi::c_int);
-            }
-            // SAFETY: self owns a valid struct, borrowed exclusively.
-            unsafe { $c_set(self.as_mut_ptr(), value) }
-        }
-    };
-}
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use int;
 
 macro_rules! axis_doubles {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -148,8 +118,6 @@ macro_rules! axis_doubles {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use axis_doubles;
 
 macro_rules! text {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -183,8 +151,6 @@ macro_rules! text {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use text;
 
 macro_rules! axis_texts {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -228,7 +194,6 @@ macro_rules! axis_texts {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
 pub(crate) use axis_texts;
 
 /// Slice of a struct member that can be null.
@@ -401,7 +366,6 @@ impl WcsParams {
     /// `native` must point to a heap-allocated, initialized `struct wcsprm`
     /// that is not set up, and nothing else may own it. `wcsr_free` in
     /// `shim/wcs.c` releases it.
-    #[allow(dead_code, reason = "for modules whose shim returns a new struct")]
     pub(crate) unsafe fn from_ptr(native: NonNull<c_void>) -> Self {
         Self { native }
     }

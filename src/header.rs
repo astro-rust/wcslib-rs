@@ -71,6 +71,11 @@
 //! [`Wcs::from_header_bytes`] use the standard level in this way, and return
 //! an error if any card is rejected. For a header with both `CDi_j` and
 //! `PCi_j`, see [`MatrixForm`](crate::keywords::MatrixForm).
+//!
+//! # Not included
+//!
+//! `wcsidx` and `wcsbdx` index the structs of a parser. [`WcsHeader`] finds a
+//! representation by its key and column.
 
 pub(crate) mod parser;
 mod records;

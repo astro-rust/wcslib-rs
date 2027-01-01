@@ -73,6 +73,11 @@
 //!
 //! [`WcsParams::split_cd`] is a separate operation. It replaces a `CDi_j`
 //! matrix by `PCi_j` and meaningful `CDELTi`.
+//!
+//! # Not included
+//!
+//! `wcsfix` and `wcsfixi` run all fixers. [`WcsParams::fix`] calls the same
+//! functions in the same order, to keep the message of each.
 
 use std::ffi::c_int;
 use std::fmt;

@@ -1,6 +1,6 @@
 # Contributing to `wcslib_rust`
 
-This crate wraps WCSLIB for two-dimensional celestial FITS WCS.
+This crate wraps WCSLIB, the C library for FITS world coordinates.
 The [README](README.md) shows how to transform coordinates and explains
 pixel origins, axis order and per-coordinate errors.
 

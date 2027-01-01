@@ -56,6 +56,12 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Not included
+//!
+//! `tabsize` and `tabenq` report internal state of the C struct. `tabperr` prints
+//! what [`Error`] shows. `fits_read_wcstab` needs CFITSIO.
+//! [`WcsParams::into_wcs_with_tables`] takes the arrays from any FITS reader.
 
 use std::ffi::{c_int, c_void};
 use std::fmt;

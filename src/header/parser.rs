@@ -147,15 +147,6 @@ impl ParsedHeader {
         unsafe { native::wcsr_list_get(self.list.as_ptr(), index as c_int) }
     }
 
-    /// The `struct wcsprm` of one representation, owned by this list.
-    ///
-    /// Lookup tables have to be filled here, because WCSLIB does not copy the
-    /// table descriptors.
-    #[allow(dead_code, reason = "for the module that reads lookup tables")]
-    pub(crate) fn as_mut_ptr(&mut self, index: usize) -> *mut c_void {
-        self.as_ptr(index).cast_mut()
-    }
-
     /// Copy one representation out of the list.
     pub(crate) fn params(&self, index: usize) -> Result<WcsParams, Error> {
         // SAFETY: the element is initialized and lives in the list.

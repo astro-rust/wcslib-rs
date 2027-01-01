@@ -33,6 +33,10 @@
 //! WCSLIB reduces units to SI base units, with degrees for plane angles and
 //! the coulomb instead of the ampere. Counts, pixels, beams and other
 //! FITS units are dimensions of their own, see [`Dimension`].
+//!
+//! # Not included
+//!
+//! `wcsunits`, `wcsutrn` and `wcsulex` are deprecated forms of wrapped functions.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt;

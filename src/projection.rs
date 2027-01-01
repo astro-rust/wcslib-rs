@@ -42,6 +42,13 @@
 //! assert!(projection.is_equiareal());
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
+//!
+//! # Not included
+//!
+//! `prjsize` and `prjenq` report internal state of the C struct. `prjperr` prints
+//! what [`Error`] shows. `prjbchk` is a step of the projections, which
+//! [`BoundsChecks::NATIVE_RANGE`] controls. The functions of each projection, such as
+//! `tanset`, `tanx2s` and `tans2x`, are those of [`Projection`].
 
 use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};

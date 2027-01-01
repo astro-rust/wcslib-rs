@@ -24,6 +24,11 @@
 //! assert!((points.values()[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
+//!
+//! # Not included
+//!
+//! `celsize` and `celenq` report internal state of the C struct. `celperr` prints
+//! what [`Error`] shows.
 
 use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};

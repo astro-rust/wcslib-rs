@@ -1,4 +1,17 @@
 #![doc = include_str!("../README.md")]
+//!
+//! # WCSLIB functions that are not included
+//!
+//! Each module lists those of its header. Of the other headers:
+//!
+//! | Functions | Reason |
+//! | --- | --- |
+//! | `wcsini`, `wcsnpv`, `wcsnps` | use limits that are set for the whole process, `wcsinit` gets them as arguments |
+//! | `wcstrim` | frees members that other functions read, to save memory |
+//! | `wcssize`, `auxsize`, `wcsenq`, `wcserr_size` | report internal state of the C structs |
+//! | `wcsperr`, `wcserr_prt` | print what [`Error`] shows |
+//! | `wcserr_set`, `wcserr_copy`, `wcsprintf`, `wcsfprintf`, `wcsutil_*` | are for internal use by WCSLIB |
+//! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | are trigonometric functions in degrees, used inside WCSLIB |
 #![warn(missing_docs)]
 
 // Keep the native provider's WCSLIB link in the final library.
