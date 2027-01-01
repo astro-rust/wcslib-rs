@@ -48,8 +48,8 @@ compiler, and [uv](https://docs.astral.sh/uv/) for the Python checks.
 | Sanitizers, with Clang on Linux or macOS | `bash scripts/test-sanitizers.sh` |
 | Node and browser, with Emscripten | `bash scripts/check-browser.sh "$(mktemp -d)"` |
 | System library, [set up](docs/wcslib-fixes.md#use-a-system-library) first | `cargo test --locked --no-default-features` |
-| Coverage of Rust, the C shim and WCSLIB, see [testing](docs/testing.md#coverage) | `CC=clang python3 scripts/coverage.py` |
-| Speed against direct calls of C, see [performance](docs/performance.md) | `python3 scripts/benchmark.py` |
+| Coverage of Rust, the C shim and WCSLIB, see [testing](docs/testing.md#coverage) | `CC=clang uv run python scripts/coverage.py` |
+| Speed against direct calls of C, see [performance](docs/performance.md) | `uv run python scripts/benchmark.py` (add `--check` to compare results without timing) |
 
 CI runs all of them except coverage and speed. Before a pull request, run the tests,
 format, lint and documentation, and the checks of what you changed.

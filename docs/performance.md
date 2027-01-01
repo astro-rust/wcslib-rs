@@ -4,15 +4,18 @@ One command builds the same work twice, with this crate and with direct calls of
 WCSLIB in C, and runs both programs in turn:
 
 ```sh
-python3 scripts/benchmark.py
+uv run python scripts/benchmark.py
 ```
 
-It needs Linux or macOS, a C compiler and Python 3.12 or later. Both programs link
-the same compiled WCSLIB, the bundled one. Before timing, the command checks
-all rows of every transform in [Rust](../examples/throughput.rs) and
+The benchmark needs Linux or macOS and a C compiler. [uv](https://docs.astral.sh/uv/)
+selects Python 3.15 for this project. The script itself uses only the standard
+library of Python 3.12 or later.
+
+Both programs link the same build of the bundled WCSLIB. Before timing, the
+command checks all rows of every transform in [Rust](../examples/throughput.rs) and
 [C](../benchmarks/direct.c). All rows must be valid and finite. The Rust
 methods must agree exactly and match C within 1e-6 in the unit of each axis.
-Run `python3 scripts/benchmark.py --check` for this comparison alone.
+Run `uv run python scripts/benchmark.py --check` for this comparison alone.
 
 ## What is measured
 
