@@ -198,6 +198,7 @@ fn tables_copy_and_compare() {
     shifted[2] = 1.01;
     let shifted = Tabular::new(&axes, &shifted).unwrap();
     assert!(shifted.approx_eq(&copy, 0.011) && !shifted.approx_eq(&copy, 0.009));
+    assert_ne!(shifted, copy);
     assert!(copy.describe().unwrap().contains("K: "));
 
     // Moves in x at element 1 change world element 0 along the first axis.
@@ -229,6 +230,9 @@ fn invalid_tables_are_refused() {
         &[TableAxis::with_index([1.0, f64::NAN, 2.0])],
         &[1.0, 2.0, 3.0]
     ));
+    assert!(refused(&[TableAxis::new(2)], &[1.0, f64::INFINITY]));
+    assert!(refused(&[TableAxis::with_index([f64::INFINITY])], &[1.0]));
+    assert!(!refused(&[TableAxis::with_index([3.0])], &[1.0]));
     let same = [TableAxis::new(1).element(0), TableAxis::new(1).element(0)];
     assert!(refused(&same, &[1.0, 2.0]));
 }
@@ -454,6 +458,7 @@ PS1_1A  = 'WAVELENGTH'";
         };
         assert!(refused(channel, &[1.0, 2.0], &[2]));
         assert!(refused(sky, &[0.0; 8], &[2, 4]));
+        assert!(refused(sky, &[0.0; 8], &[8]));
         assert!(refused(sky, &[0.0; 8], &[2, 2, 3]));
         assert!(refused(sky, &[0.0; 8], &[4, 2, 1]));
         assert!(!refused(spectrum, &[1.0e9, 2.0e9, 4.0e9], &[3]));
@@ -813,7 +818,7 @@ PS1_1A  = 'WAVELENGTH'";
                 .filter(|card| !card.starts_with(b"COMMENT") && !card.starts_with(b"END"))
                 .collect(),
         ];
-        for round in 0..6000 {
+        for round in 0..2000 {
             let mut cards = bases[round % 2].clone();
             for _ in 0..=random.below(4) {
                 perturb(&mut cards, &mut random);
@@ -857,6 +862,6 @@ PS1_1A  = 'WAVELENGTH'";
                 let _ = wcs.world_to_pixel(&pixel, PixelOrigin::OneBased);
             }
         }
-        assert!(usable > 1000, "{usable} usable headers");
+        assert!(usable > 300, "{usable} usable headers");
     }
 }

@@ -5,6 +5,8 @@ mod common;
 use common::{cards, keyrec_cards};
 use wcslib_rust::error::CoordinateError;
 use wcslib_rust::keywords::{PsCard, PvCard};
+use wcslib_rust::spectral::{RestValue, Spectral};
+use wcslib_rust::tabular::{TableAxis, Tabular};
 use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams, library};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
@@ -447,4 +449,30 @@ with distortion"
 Axis 1: CTYPE '' CUNIT '' CRPIX 0.0 CRVAL 0.0 CDELT 2.0 PC 0.0 -1.0
 Axis 2: CTYPE '' CUNIT '' CRPIX 0.0 CRVAL 0.0 CDELT 2.0 PC 1.0 0.0"
     );
+}
+
+/// The types that own a C struct show its values, not an address.
+#[test]
+fn debug_output_has_the_values() {
+    let header = "CTYPE1  = 'RA---TPV'\nCTYPE2  = 'DEC--TPV'\nCRVAL1  = 83.25\nPV1_4   = 0.125";
+    let wcs = Wcs::from_header_cards(&cards(header)).unwrap();
+    let linear = wcs.to_linear().unwrap();
+    let table = Tabular::new(&[TableAxis::new(2)], &[1.5, 2.5]).unwrap();
+    let axis = Spectral::new("WAVE-F2W".parse().unwrap(), 0.25, RestValue::None).unwrap();
+    for (text, value) in [
+        (format!("{wcs:?}"), "crval: [83.25, 0.0]"),
+        (format!("{linear:?}"), "0.125"),
+        (
+            format!("{:?}", wcs.to_celestial()),
+            "reference: [83.25, 0.0]",
+        ),
+        (format!("{:?}", wcs.to_projection()), "code: Tan"),
+        (format!("{table:?}"), "coords: [1.5, 2.5]"),
+        (
+            format!("{axis:?}"),
+            "spectral_type: \"WAVE-F2W\", crval: 0.25",
+        ),
+    ] {
+        assert!(text.contains(value), "{value} in {text}");
+    }
 }

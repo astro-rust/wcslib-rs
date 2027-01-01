@@ -112,7 +112,7 @@ fn check_values(header: &WcsHeader, output: &str) {
 
 /// Write each representation, parse it and compare locations and transforms.
 fn check_round_trip(header: &WcsHeader, parse: impl Fn(&[[u8; 80]]) -> WcsHeader) {
-    for (representation, params) in header.iter() {
+    for (representation, params) in header {
         let wcs = params.unwrap().into_wcs().unwrap();
         let written = wcs.to_header().unwrap();
         let copy = parse(&written);
@@ -548,7 +548,7 @@ fn too_many_axes_are_an_error() {
 
 #[test]
 fn header_without_wcs_has_no_representation() {
-    let plain = "SIMPLE  = T\nBITPIX  = 8\nNAXIS   = 2\nNAXIS1  = 5\nNAXIS2  = 5\nEND";
+    let plain = "SIMPLE  = T\nBITPIX  = 8\nNAXIS   = 2\nNAXIS1  = 5\nNAXIS2  = 5\nCD1     = 3\nEND";
     let header = parse(plain, &ParseOptions::default());
     assert_eq!(header.representations(), []);
     assert_eq!(header.other_cards(), cards(plain));

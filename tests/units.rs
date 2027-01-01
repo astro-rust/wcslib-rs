@@ -170,6 +170,7 @@ fn parsed_units() {
     let unit = units::parse("m^(0.333333333333)").unwrap();
     assert_eq!(unit.exponent(Dimension::Length), 0.333333333333);
     assert!(units::parse("").unwrap().is_dimensionless());
+    assert!(!units::parse("m").unwrap().is_dimensionless());
 }
 
 #[test]

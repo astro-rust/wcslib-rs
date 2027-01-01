@@ -359,6 +359,7 @@ mod tests {
             ("DQ1     = 'TPD.FWD.1:                  INF'", true),
             ("CRPIX1  =                  1.0 / INF", false),
             ("WCSNAME = 'INF'", false),
+            ("WCSNAME = 'Limit: INF'", false),
             ("COMMENT INF", false),
         ] {
             assert_eq!(super::has_non_finite_value(&card(text)), expected, "{text}");

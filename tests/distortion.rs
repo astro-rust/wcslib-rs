@@ -517,6 +517,8 @@ fn statistics_use_the_pixel_origin() {
     // The largest offset from CRPIX1 = 50 is at the first pixel.
     assert!((largest(0.0, PixelOrigin::ZeroBased) - 1e-3 * 49.0 * 49.0).abs() < 1e-12);
     assert!((largest(0.0, FITS) - 1e-3 * 50.0 * 50.0).abs() < 1e-12);
+    // Beyond CRPIX1 it is at the last one.
+    assert!((largest(60.0, PixelOrigin::ZeroBased) - 1e-3 * 21.0 * 21.0).abs() < 1e-12);
 }
 
 /// A prior and a sequent distortion on the last of several representations,
