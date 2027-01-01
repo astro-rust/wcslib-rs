@@ -82,7 +82,7 @@ use crate::wcs::{Coordinates, Wcs};
 
 /// Largest number of axes of one table.
 ///
-/// The cost of a transform grows with the fourth power of 2 per axis.
+/// The cost of a transform grows by up to a factor of 4 per axis.
 pub const MAX_TABLE_AXES: usize = 8;
 
 /// Bound of the magnitude of table values. Differences stay finite.
