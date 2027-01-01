@@ -36,7 +36,9 @@ pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 /// if the header has SIP coefficients as well. Then call
 /// [`set`](WcsParams::set) and convert the result.
 ///
-/// Read a header directly, or convert a [`Wcs`] with [`TryFrom`].
+/// Read the primary representation of a header directly, or convert a [`Wcs`]
+/// with [`TryFrom`], for example an alternate representation of a
+/// [`WcsHeader`](crate::header_parse::WcsHeader).
 /// [`Self::as_wcs`] gives access to everything else, in the order of the FITS
 /// axes.
 ///
@@ -347,8 +349,8 @@ impl TryFrom<Wcs> for CelestialWcs {
     }
 }
 
-fn read(cards: &[[u8; 80]], key: char) -> Result<CelestialWcs, Error> {
-    let params = WcsParams::from_fits_cards_with_key(cards, key)?;
+fn read(cards: &[[u8; 80]]) -> Result<CelestialWcs, Error> {
+    let params = WcsParams::from_fits_cards(cards)?;
     // Name the reason before the setup asks for tables.
     check_axes(&params)?;
     params.set()?.try_into()

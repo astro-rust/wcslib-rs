@@ -1,6 +1,7 @@
 //! Building a WCS from keyword values in one expression.
 
 use crate::error::Error;
+use crate::header_parse::Alternate;
 use crate::params::{PsCard, PvCard, WcsParams};
 use crate::wcs::Wcs;
 
@@ -171,11 +172,17 @@ impl WcsBuilder {
         self.with(|params| params.set_specsys(name))
     }
 
-    /// Key of an alternate representation, `'A'` to `'Z'`. The default is a
-    /// space for the primary one.
+    /// Key of an alternate representation, `'A'` to `'Z'`. The default is
+    /// [`Alternate::PRIMARY`].
     #[doc(alias = "alt")]
-    pub fn alternate(self, key: char) -> Self {
-        self.with(|params| params.set_alternate_key(key))
+    pub fn alternate<A>(self, key: A) -> Self
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
+    {
+        self.with(|params| {
+            let key = key.try_into().map_err(Into::into)?;
+            params.set_alternate_key(key.into())
+        })
     }
 
     /// Name of this coordinate representation, `WCSNAME`.

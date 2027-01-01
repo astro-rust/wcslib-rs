@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::header_parse::RejectedCard;
+
 /// A failure of a whole call.
 ///
 /// Transforms of many coordinates report the failure of a single one in its
@@ -18,8 +20,15 @@ pub enum Error {
     TruncatedCard(usize),
     /// Zero-based index of a malformed input card.
     InvalidCard(usize),
-    /// Number of WCS cards rejected by the strict header parser.
-    RejectedWcsCards(u32),
+    /// WCSLIB rejected WCS cards of the header. Use
+    /// [`WcsHeader`](crate::header_parse::WcsHeader) to see all of them, or to
+    /// read the header regardless.
+    RejectedWcsCards {
+        /// Number of rejected cards.
+        count: u32,
+        /// The first rejected card with WCSLIB's reason.
+        first: RejectedCard,
+    },
     /// The header contains no WCS without an alternate-letter suffix.
     NoPrimaryWcs,
     /// The key is neither a space nor an uppercase ASCII letter.
@@ -56,7 +65,12 @@ impl fmt::Display for Error {
                 write!(f, "FITS header ends with {bytes} bytes of an 80-byte card")
             }
             Self::InvalidCard(index) => write!(f, "malformed FITS card at index {index}"),
-            Self::RejectedWcsCards(count) => write!(f, "WCSLIB rejected {count} FITS WCS cards"),
+            Self::RejectedWcsCards { count: 1, first } => {
+                write!(f, "WCSLIB rejected a FITS WCS card: {first}")
+            }
+            Self::RejectedWcsCards { count, first } => {
+                write!(f, "WCSLIB rejected {count} FITS WCS cards, first {first}")
+            }
             Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
             Self::InvalidWcsKey(key) => {
                 write!(f, "invalid FITS WCS key {key:?}. Use a space or A–Z")

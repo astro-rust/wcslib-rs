@@ -1,3 +1,4 @@
+use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::{CelestialWcs, CoordinateError, PixelOrigin};
 
 pub const TAN: &str = include_str!("../tan.hdr");
@@ -117,7 +118,8 @@ pub fn check_sin_invalid_rows() {
 
 pub fn check_alternate() {
     let header = cards(ALTERNATE);
-    let wcs = CelestialWcs::from_header_bytes_with_key(header.as_flattened(), 'A').unwrap();
+    let header = WcsHeader::parse(&header, &ParseOptions::default()).unwrap();
+    let wcs = CelestialWcs::try_from(header.wcs('A').unwrap()).unwrap();
     assert_eq!(
         [wcs.longitude_ctype(), wcs.latitude_ctype()],
         ["RA---TAN", "DEC--TAN"]
