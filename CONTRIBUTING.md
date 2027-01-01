@@ -35,6 +35,7 @@ wcslib_rust = { git = "https://github.com/astro-rust/wcslib_rust" }
 | Archives for crates.io, with everything committed | `uv run --locked python scripts/check-package.py` |
 | Python code | `uv run --locked ruff check`, `ruff format --check`, `pyrefly check` |
 | Browser and Node | `bash scripts/check-browser.sh "$(mktemp -d)"`, with Emscripten and the target `wasm32-unknown-emscripten` |
+| Memory errors, leaks and undefined behavior in the C code | `bash scripts/test-sanitizers.sh`, see [below](#run-the-tests-under-sanitizers) |
 | System library | `cargo test --locked --no-default-features`, see the [README](README.md#system-library) |
 
 [uv](https://docs.astral.sh/uv/) installs the locked Python environment with
@@ -123,6 +124,22 @@ cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o "$TMPDIR/wcs-
 "$TMPDIR/wcs-direct"
 WCSLIB_SYSTEM_HAS_FIXES=1 cargo run --locked --release --no-default-features --example throughput
 ```
+
+## Run the tests under sanitizers
+
+```sh
+bash scripts/test-sanitizers.sh
+```
+
+This compiles WCSLIB and the shim with AddressSanitizer and
+UndefinedBehaviorSanitizer and runs all tests and documentation examples against
+them. Any report ends the test program. It needs Clang on Linux or macOS and
+stable Rust. Memory leaks are found on Linux only. Further arguments go to
+`cargo test`, for example `--test combinations`. The build has its own directory,
+`target/sanitizers`.
+
+The Rust code is not instrumented. Its calls of the C code are covered, because
+memory errors and leaks show up in the C functions and in the shared allocator.
 
 ## Report a problem or open a pull request
 
