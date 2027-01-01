@@ -12,8 +12,8 @@ The first release of `wcslib` provides an experimental Rust API for WCSLIB 8.10.
   spectral, logarithmic and `-TAB` axes.
 - **Read and write WCS cards** for images, table columns and pixel lists, with
   alternates. The lenient reader repairs old headers and reports what it changed.
-  Of the distortions, only native TPV can be written to a table. Mixed distortions
-  in an image may require `Wcs::write_distortion_as_tpd`.
+  Of the distortions, only native TPV can be written to a table. Images with
+  mixed SIP/TPD or TPV/TPD pairs use TPD for both axes.
 - **Work with a WCS** built from values or a header. Select axes, cut out and bin
   images, compare WCS descriptions, translate spectral axes and compute pixel
   sizes and footprints. Pixel derivatives require a valid center and valid

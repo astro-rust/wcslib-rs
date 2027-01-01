@@ -41,13 +41,13 @@ CC=clang uv run python scripts/coverage.py
 ## WCSLIB itself
 
 The crate bundles [WCSLIB 8.10 with fixes](wcslib-fixes.md). See the checks in
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md#how-the-fixes-were-checked).
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5/FIXES.md#how-the-fixes-were-checked).
 These results come from several commits on the `fixes` branch.
 
 | Test | Result |
 | --- | --- |
-| A program for each change | 182 of the 187 changes to the library have a small program that fails before the change and passes after it. Five have none |
-| WCSLIB's own C and Fortran tests | Pass, some with corrected expected values |
+| Checks for individual changes | At `9e2b5a672`, 182 of 187 changes had a small program that failed before the change and passed after it. Each of the next eight changes through `fd87161da` has a separate check |
+| WCSLIB's own C and Fortran tests | Passed at `9e2b5a672`, some with corrected expected values |
 | Astropy's WCS tests | At `ec5ce0322`, 692 of 699 passed and 71 more were skipped. `FIXES.md` explains the seven failures |
 | [Comparison with the release](#comparison-with-the-release) | Each difference in the sample was traced to the commits that caused it |
 | [A second implementation](#a-second-implementation) | At `ec5ce0322`, the checks below confirmed results for 6,678 of 7,079 headers. |
@@ -68,7 +68,8 @@ an equal header in a simpler form, and with a separate program, which was writte
 the WCS papers and the distortion conventions without code of WCSLIB. That program
 confirmed all sampled positions for 5,039 headers. The other agreements relied on
 the simpler header, the return status or the contents of a WCSLIB struct.
-By `9e2b5a672`, one cause remained open and 5 headers were undecided.
+Five headers were undecided at `ec5ce0322`. At `024f87013` the rest frequency
+agreed with the reference, leaving four undecided.
 
 ### Fuzzing
 

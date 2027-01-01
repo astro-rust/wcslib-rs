@@ -306,6 +306,33 @@ fn statistics_agree_with_wcslibs_reference_output() {
     assert_eq!(params.axes[2], None);
 }
 
+#[test]
+fn statistics_resolve_small_deviations_from_a_constant_offset() -> Result<(), Error> {
+    // At x = 100 the correction is 0.1 + slope * y.
+    let domain = [Domain::new(100.0, 100.0), Domain::new(1.0, 1024.0)];
+    for slope in [0.0, 1e-9] {
+        let mut params = DistortionParams::new(Stage::Sequent, 2);
+        params.axes[0] = Some(
+            AxisDistortion::new(DistortionKind::Tpd)
+                .with("NAXES", 2)
+                .with("TPD.FWD.4", 1e-5)
+                .with("TPD.FWD.2", slope),
+        );
+        let stats = Distortion::new(&params)?.statistics(&domain)?;
+        assert_eq!(stats.samples, 1024);
+        let deviation = slope * ((1024.0_f64.powi(2) - 1.0) / 12.0).sqrt();
+        for m in [&stats.axes[0], &stats.total] {
+            assert!((m.mean - (0.1 + slope * 512.5)).abs() < 2e-13);
+            assert!(
+                (m.rms - deviation).abs() < 2e-13,
+                "{} vs {deviation}",
+                m.rms
+            );
+        }
+    }
+    Ok(())
+}
+
 fn tangent(code: &str, more: &str) -> Result<Wcs, Error> {
     Wcs::from_header_cards(&cards(&format!(
         "NAXIS   = 2\nCTYPE1  = 'RA---{code}'\nCTYPE2  = 'DEC--{code}'\n\

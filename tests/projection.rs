@@ -280,6 +280,23 @@ fn preserved_areas_and_angles() {
     }
 }
 
+#[test]
+fn xph_selects_the_equatorial_facet_at_the_antimeridian() -> Result<(), Error> {
+    let xph = Projection::builder(ProjectionCode::Xph).build()?;
+    let cut = 180.0_f64;
+    let native = [[cut.next_down(), 0.0], [cut, 0.0], [cut.next_up(), 0.0]];
+    let plane = xph.native_to_plane(&native)?;
+    assert!(plane.all_valid());
+    // The two edges meet the equator at (±45, 135) / sqrt(2) degrees.
+    // Longitude +180 is represented as -180.
+    let s = 45.0 / std::f64::consts::SQRT_2;
+    for (&[x, y], expected) in plane.values().iter().zip([s, -s, -s]) {
+        assert!((x - expected).abs() < TOLERANCE, "{x} vs {expected}");
+        assert!((y - 3.0 * s).abs() < TOLERANCE, "{y}");
+    }
+    Ok(())
+}
+
 /// From the descriptions of the projections in FITS Paper II.
 #[test]
 fn projections_of_the_whole_sphere() {

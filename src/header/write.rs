@@ -2,7 +2,6 @@
 
 use std::ptr;
 
-use crate::distortion::{DistortionKind, DistortionParams, Stage};
 use crate::error::Error;
 use crate::ffi::{ShimError, WCS};
 use crate::flags::flags;
@@ -159,13 +158,9 @@ impl Wcs {
     ///   position is known. `OBSGEO-X`, `-Y` and `-Z` are written only if all
     ///   three are given.
     /// - Distortions other than SIP and TPV are written in the form of a
-    ///   general polynomial (`TPD`).
+    ///   general polynomial (`TPD`). A mixed SIP/TPD or TPV/TPD pair uses
+    ///   TPD for both axes.
     /// - Lookup tables of `-TAB` axes are not part of the header.
-    ///
-    /// For mixed distortions, such as TPV on one axis and TPD on another,
-    /// writing returns [`Error::InvalidArgument`] if it would omit a distortion.
-    /// For an image, call [`Self::write_distortion_as_tpd`] first to request
-    /// TPD records for both axes.
     ///
     /// ```
     /// use wcslib::header::WriteOptions;
@@ -192,9 +187,10 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for text that does not fit on a card
-    /// because it contains quotes, for infinite or NaN values, for a pixel list
-    /// with missing column numbers or for a table that would lose a distortion.
-    /// Returns [`Error::Library`] for a failure in WCSLIB.
+    /// because it contains quotes, for infinite or NaN values or for a pixel
+    /// list with missing column numbers.
+    /// Returns [`Error::Library`] for a failure in WCSLIB, including a table
+    /// header that cannot represent a distortion.
     #[doc(alias = "wcshdo")]
     pub fn to_header(&self) -> Result<Vec<[u8; 80]>, Error> {
         self.to_header_with(&WriteOptions::new())
@@ -230,29 +226,6 @@ impl Wcs {
     #[doc(alias = "wcshdo")]
     pub fn to_header_string_with(&self, options: &WriteOptions) -> Result<String, Error> {
         self.write_header(options, |bytes| String::from_utf8_lossy(bytes).into_owned())
-    }
-
-    /// Only SIP before the matrix and TPV after it have native forms.
-    /// Every other distorted axis needs its own record, even in a mixed pair.
-    fn omits_distortion_axis(&self, cards: &[[u8; 80]]) -> bool {
-        let alternate = char::from(self.alternate());
-        let missing = |params: DistortionParams| {
-            let (prefix, native) = match params.stage {
-                Stage::Prior => ("CPDIS", DistortionKind::Sip),
-                Stage::Sequent => ("CQDIS", DistortionKind::Tpv),
-            };
-            params.axes.iter().enumerate().any(|(i, axis)| {
-                if axis.as_ref().is_none_or(|axis| axis.kind == native) {
-                    return false;
-                }
-                let keyword = format!("{prefix}{}{alternate}", i + 1);
-                !cards
-                    .iter()
-                    .any(|card| card.starts_with(keyword.as_bytes()))
-            })
-        };
-        self.prior_distortion().is_some_and(missing)
-            || self.sequent_distortion().is_some_and(missing)
     }
 
     fn write_header<T>(
@@ -299,22 +272,10 @@ impl Wcs {
                 // SAFETY: WCSLIB allocated count cards.
                 let bytes = unsafe { std::slice::from_raw_parts(cards.cast::<u8>(), count * 80) };
                 let records = bytes.as_chunks::<80>().0;
-                if (image_array || pixel_list) && records.iter().any(has_image_distortion) {
-                    Err(Error::invalid(
-                        "distortion",
-                        "needs image keywords that cannot be read back from a table",
-                    ))
-                } else if records.iter().any(has_non_finite_value) {
+                if records.iter().any(has_non_finite_value) {
                     Err(Error::invalid(
                         "keywords",
                         "have an infinite or NaN value, which a FITS header cannot express",
-                    ))
-                } else if self.has_distortion()
-                    && self.omits_distortion_axis(bytes.as_chunks::<80>().0)
-                {
-                    Err(Error::invalid(
-                        "distortion",
-                        "would lose an axis when written. For images, try write_distortion_as_tpd",
                     ))
                 } else {
                     Ok(convert(bytes))
@@ -331,14 +292,6 @@ impl Wcs {
         unsafe { native::wcsr_header_free(cards) };
         result
     }
-}
-
-/// Check what `wcshdo` actually wrote. Even TPV can be written as TPD.
-/// The table parser reads column parameters but ignores these image keywords.
-fn has_image_distortion(card: &[u8; 80]) -> bool {
-    matches!(&card[..8], b"A_ORDER " | b"B_ORDER ")
-        || card.starts_with(b"CPDIS")
-        || card.starts_with(b"CQDIS")
 }
 
 /// Whether a card has infinity or NaN as its number, also in a record such as
