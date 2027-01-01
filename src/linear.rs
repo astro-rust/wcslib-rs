@@ -4,7 +4,7 @@
 //! The first step from pixel to world coordinates subtracts the reference
 //! pixel `CRPIXj`, multiplies with the matrix `PCi_j` and scales with `CDELTi`
 //! ([WCS Paper I](https://doi.org/10.1051/0004-6361:20021326)). [`Linear`] does
-//! this step alone, for any number of axes, in both directions. It can include
+//! this step alone, for up to 31 axes, in both directions. It can include
 //! the distortions of [`distortion`](crate::distortion).
 //!
 //! ```

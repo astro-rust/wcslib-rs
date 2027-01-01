@@ -61,7 +61,7 @@ The [guide] has more, with tables for users of Astropy and of WCSLIB in C.
 | Task | Start with |
 | --- | --- |
 | Convert pixels of a sky image | [`CelestialWcs`], with `[longitude, latitude]` in degrees |
-| Convert pixels of a cube, a spectrum or time | [`Wcs`], for any number of axes |
+| Convert pixels of a cube, a spectrum or time | [`Wcs`], for up to 31 axes |
 | Read an old or non-standard header | [`from_header_bytes_lenient`], which reports its repairs |
 | Read alternates, tables and event lists | [`WcsHeader`] |
 | Make a WCS from keyword values | [`Wcs::builder`] |
