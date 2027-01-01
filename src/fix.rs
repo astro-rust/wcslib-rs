@@ -68,8 +68,16 @@
 //! writing the header. They work on the values only: keywords with
 //! non-standard names are the parser's task.
 //!
+//! Supply the lookup tables of `-TAB` axes first. Until then, the last two fixers
+//! fail with [`Error::MissingTables`], because they set up a copy of the WCS.
+//!
 //! [`WcsParams::split_cd`] is a separate operation. It replaces a `CDi_j`
 //! matrix by `PCi_j` and meaningful `CDELTi`.
+//!
+//! # Not included
+//!
+//! `wcsfix` and `wcsfixi` run all fixers. [`WcsParams::fix`] calls the same
+//! functions in the same order, to keep the message of each.
 
 use std::ffi::c_int;
 use std::fmt;

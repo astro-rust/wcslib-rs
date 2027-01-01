@@ -20,6 +20,25 @@ const char *wcsr_ops_cname(const struct wcsprm *wcs, int index)
 int wcsr_ops_sub(const struct wcsprm *wcs, int count, int *axes,
                  struct wcsprm **output, struct wcsr_error *error)
 {
+    // Face, longitude and latitude of a quad-cube belong together. Without the
+    // face, WCSLIB takes each position to be on the same one.
+    if (wcs->cubeface >= 0) {
+        int parts = 0;
+        for (int i = 0; i < count; ++i) {
+            const int axis = axes[i] - 1;
+            parts += axis >= 0
+                     && (axis == wcs->cubeface || axis == wcs->lng || axis == wcs->lat);
+        }
+        if (parts == 1 || parts == 2) {
+            memset(error, 0, sizeof(*error));
+            error->status = WCSERR_NON_SEPARABLE;
+            wcsr_copy_text(error->message,
+                           "The CUBEFACE axis is not separable from the celestial axes",
+                           sizeof(error->message));
+            return WCSERR_NON_SEPARABLE;
+        }
+    }
+
     struct wcsprm *sub = calloc(1, sizeof(*sub));
     if (sub == NULL) {
         return -1;

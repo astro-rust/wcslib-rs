@@ -20,7 +20,7 @@ needs `8.10.1`, which looks like a release of WCSLIB.
 2. CI passes on the commit of the release, and the opt-in
    [system library check](CONTRIBUTING.md#build-and-test) too.
 3. The submodule is at a commit of the `fixes` branch that stays reachable.
-4. `CHANGELOG.md` has the version and the date instead of "Unreleased".
+4. `CHANGELOG.md` has the version and the date instead of "unreleased".
 5. The repositories that the README links to are public.
 6. The archives are complete. `check-package.py` builds and tests them offline
    and runs a new program that uses them:

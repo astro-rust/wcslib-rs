@@ -67,6 +67,7 @@ pub(crate) enum Direction {
 /// # }
 /// ```
 #[doc(alias = "wcsprm")]
+#[doc(alias = "wcsfree")]
 pub struct Wcs {
     params: WcsParams,
 }
@@ -97,18 +98,6 @@ impl Wcs {
         Self { params }
     }
 
-    /// Take ownership of a struct allocated by the shim and set up in bypass
-    /// mode (`wcsr_set` in `shim/wcs.c`).
-    ///
-    /// # Safety
-    ///
-    /// As for [`WcsParams::from_ptr`], after a successful `wcsr_set`.
-    #[allow(dead_code, reason = "for modules whose shim returns a new struct")]
-    pub(crate) unsafe fn from_set_ptr(native: std::ptr::NonNull<c_void>) -> Self {
-        // SAFETY: guaranteed by the caller.
-        Self::from_set_params(unsafe { WcsParams::from_ptr(native) })
-    }
-
     /// The `struct wcsprm` for WCSLIB calls that keep it set up and change
     /// neither keyword values nor derived values.
     ///
@@ -135,6 +124,8 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
+    #[doc(alias = "wcssub")]
+    #[doc(alias = "wcscopy")]
     pub fn to_params(&self) -> Result<WcsParams, Error> {
         self.params.try_clone()
     }
@@ -145,6 +136,8 @@ impl Wcs {
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
     #[doc(alias = "wcscopy")]
+    #[doc(alias = "wcssub")]
+    #[doc(alias = "wcsset")]
     pub fn try_clone(&self) -> Result<Self, Error> {
         let mut copy = self.to_params()?.into_wcs()?;
         copy.set_bounds_checks(self.bounds_checks());

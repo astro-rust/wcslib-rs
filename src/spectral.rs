@@ -851,6 +851,7 @@ impl SpectralType {
     ///
     /// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] if they
     /// do not fit together, such as redshift with `W2F`.
+    #[doc(alias = "spctype")]
     pub fn new(variable: SpectralVariable, algorithm: SpectralAlgorithm) -> Result<Self, Error> {
         ctype_text(variable, algorithm).parse()
     }
@@ -1383,6 +1384,8 @@ impl Spectral {
     ///
     /// As [`Spectral::new`], and [`Error::InvalidArgument`] unless the type
     /// is a grism type.
+    #[doc(alias = "spcset")]
+    #[doc(alias = "spcini")]
     pub fn with_grism(
         spectral_type: SpectralType,
         crval: f64,
@@ -1670,16 +1673,23 @@ impl Wcs {
     ///
     /// Returns [`Error::Library`] without a spectral axis, for a logarithmic
     /// or tabular one, or if the translation needs a rest frequency or
-    /// wavelength that is not given. The WCS is unchanged after an error.
+    /// wavelength that is not given. Returns [`Error::InvalidArgument`] if the
+    /// reference value has no counterpart in the new variable, such as a velocity
+    /// beyond that of light. The WCS is unchanged after an error.
     #[doc(alias = "wcssptr")]
     pub fn translate_spectral(&mut self, target: impl Into<SpectralTarget>) -> Result<(), Error> {
         // WCSLIB fills in the code that fits the axis.
         let mut ctype = target.into().field()?;
-        *self = self.changed("wcssptr", |wcs, error| {
+        let changed = self.changed("wcssptr", |wcs, error| {
             // SAFETY: wcs is set up and exclusive. ctype has nine characters
             // with its terminator.
             unsafe { native::wcsr_ops_translate_spectral(wcs, ctype.as_mut_ptr(), error) }
         })?;
+        let values = [changed.crval(), changed.cdelt()];
+        if !values.into_iter().flatten().all(|value| value.is_finite()) {
+            return Err(NO_COUNTERPART);
+        }
+        *self = changed;
         Ok(())
     }
 }

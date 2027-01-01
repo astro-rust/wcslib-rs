@@ -147,15 +147,6 @@ impl ParsedHeader {
         unsafe { native::wcsr_list_get(self.list.as_ptr(), index as c_int) }
     }
 
-    /// The `struct wcsprm` of one representation, owned by this list.
-    ///
-    /// Lookup tables have to be filled here, because WCSLIB does not copy the
-    /// table descriptors.
-    #[allow(dead_code, reason = "for the module that reads lookup tables")]
-    pub(crate) fn as_mut_ptr(&mut self, index: usize) -> *mut c_void {
-        self.as_ptr(index).cast_mut()
-    }
-
     /// Copy one representation out of the list.
     pub(crate) fn params(&self, index: usize) -> Result<WcsParams, Error> {
         // SAFETY: the element is initialized and lives in the list.
@@ -516,5 +507,18 @@ mod native {
         pub fn wcsr_list_count(list: *const c_void) -> c_int;
         pub fn wcsr_list_get(list: *mut c_void, index: c_int) -> *mut c_void;
         pub fn wcsr_list_free(list: *mut c_void);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCSLIB ends the cards that it leaves with a NUL, also if it leaves all.
+    #[test]
+    fn keeps_cards_that_are_not_about_coordinates() {
+        let cards = crate::header::cards(["EXPOSURE= 1.", "OBJECT  = 'Crab'"]).unwrap();
+        let parsed = parse(&cards, 0, REPORT_AND_REMOVE).unwrap();
+        assert_eq!(parsed.remaining, cards);
     }
 }

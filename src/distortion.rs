@@ -90,6 +90,13 @@
 //! - **Speed.** WCSLIB transforms coordinates with a distortion one row at a
 //!   time and allocates memory for each. Expect a large factor compared with
 //!   the same WCS without distortion, most of all from world to pixel.
+//!
+//! # Not included
+//!
+//! `disini` and `disndp` use a limit that is set for the whole process, `disinit`
+//! gets it as an argument. `dpkeyi` reads a value as an integer, which
+//! [`RecordValue`] does by its type. `dissize` and `disenq` report internal state of
+//! the C struct. `disperr` prints what [`Error`] shows.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
@@ -596,6 +603,7 @@ fn check(function: &'static str, status: c_int, error: ShimError) -> Result<(), 
 ///
 /// As for [`Wcs`], give each thread a clone.
 #[doc(alias = "disprm")]
+#[doc(alias = "disfree")]
 pub struct Distortion {
     native: NonNull<c_void>,
     stage: Stage,

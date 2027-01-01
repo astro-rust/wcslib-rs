@@ -206,6 +206,31 @@ fn parameters_and_header_describe_the_same_wcs() {
     }
 }
 
+/// The part of WCSLIB that failed knows the cause.
+#[test]
+fn failed_setup_reports_the_innermost_cause() {
+    let setup = |ctype: &[&str], crval: &[f64]| {
+        let mut params = WcsParams::new(ctype.len()).unwrap();
+        params.set_ctype(ctype).unwrap();
+        params.set_crval(crval).unwrap();
+        params.into_wcs().unwrap_err().to_string()
+    };
+    for (error, cause) in [
+        (setup(&["VOPT-F2W"], &[1e6]), "Missing required rest"),
+        (
+            setup(&["RA---COP", "DEC--COP"], &[0.0; 2]),
+            "conic perspective",
+        ),
+        (setup(&["MASS-LOG"], &[-1.0]), "needs a positive CRVAL"),
+    ] {
+        assert!(error.contains(cause), "{error}");
+    }
+    let header = "NAXIS   = 1\nCTYPE1  = 'X'\nCQDIS1  = 'Polynomial'\nDQ1     = 'NAXES: 1'\n\
+                  DQ1     = 'NTERMS: 0'";
+    let error = Wcs::from_header_cards(&cards(header)).unwrap_err();
+    assert!(error.to_string().contains("number of terms"), "{error}");
+}
+
 #[test]
 fn failed_setup_reports_the_message_of_wcslib() {
     let mut unknown = WcsParams::new(2).unwrap();

@@ -9,7 +9,6 @@
 // C macro (wcsr.h)      Rust macro         getter, setter
 // WCSR_DOUBLE           double!            f64, f64
 // WCSR_DOUBLE           optional_double!   Option<f64>, Option<f64> (UNDEFINED)
-// WCSR_INT              int!               i32, i32
 // WCSR_AXIS_DOUBLES     axis_doubles!      &[f64], &[f64] of naxis values
 // WCSR_TEXT             text!              &str, &str
 // WCSR_AXIS_TEXTS       axis_texts!        Vec<&str>, &[impl AsRef<str>]
@@ -56,8 +55,6 @@ macro_rules! double {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use double;
 
 macro_rules! optional_double {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -90,33 +87,6 @@ macro_rules! optional_double {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use optional_double;
-
-#[allow(unused_macros, reason = "for the other modules with accessors")]
-macro_rules! int {
-    ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
-        $(#[$doc])*
-        pub fn $get(&self) -> i32 {
-            unsafe extern "C" {
-                fn $c_get(wcs: *const std::ffi::c_void) -> std::ffi::c_int;
-            }
-            // SAFETY: self owns a valid struct.
-            unsafe { $c_get(self.as_ptr()) }
-        }
-
-        #[doc = concat!("Set the value of [`Self::", stringify!($get), "`].")]
-        pub fn $set(&mut self, value: i32) {
-            unsafe extern "C" {
-                fn $c_set(wcs: *mut std::ffi::c_void, value: std::ffi::c_int);
-            }
-            // SAFETY: self owns a valid struct, borrowed exclusively.
-            unsafe { $c_set(self.as_mut_ptr(), value) }
-        }
-    };
-}
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use int;
 
 macro_rules! axis_doubles {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -148,8 +118,6 @@ macro_rules! axis_doubles {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use axis_doubles;
 
 macro_rules! text {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -183,8 +151,6 @@ macro_rules! text {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
-pub(crate) use text;
 
 macro_rules! axis_texts {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
@@ -228,7 +194,6 @@ macro_rules! axis_texts {
         }
     };
 }
-#[allow(unused_imports, reason = "for the other modules with accessors")]
 pub(crate) use axis_texts;
 
 /// Slice of a struct member that can be null.
@@ -329,6 +294,7 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// # }
 /// ```
 #[doc(alias = "wcsprm")]
+#[doc(alias = "wcsfree")]
 pub struct WcsParams {
     native: NonNull<c_void>,
 }
@@ -400,7 +366,6 @@ impl WcsParams {
     /// `native` must point to a heap-allocated, initialized `struct wcsprm`
     /// that is not set up, and nothing else may own it. `wcsr_free` in
     /// `shim/wcs.c` releases it.
-    #[allow(dead_code, reason = "for modules whose shim returns a new struct")]
     pub(crate) unsafe fn from_ptr(native: NonNull<c_void>) -> Self {
         Self { native }
     }
@@ -442,7 +407,6 @@ impl WcsParams {
     #[doc(alias = "wcsset")]
     pub fn into_wcs(mut self) -> Result<Wcs, Error> {
         self.check_conventions()?;
-        crate::tabular::check_tables(&self)?;
         let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct, error is a local value.
         let status = unsafe { native::wcsr_set(self.as_mut_ptr(), &mut error) };
@@ -456,16 +420,12 @@ impl WcsParams {
     ///
     /// Call this before any WCSLIB function that sets up the struct.
     pub(crate) fn check_conventions(&self) -> Result<(), Error> {
-        let has_table_axis = self
-            .ctype()
-            .iter()
-            .any(|ctype| ctype.get(4..8) == Some("-TAB"));
-        if has_table_axis && self.table_count() == 0 {
+        if self.has_table_axis() && self.table_count() == 0 {
             return Err(Error::MissingTables {
                 requests: Vec::new(),
             });
         }
-        Ok(())
+        crate::tabular::check_tables(self)
     }
 
     /// Mark the struct as changed, so that the next setup is complete.
@@ -480,6 +440,13 @@ impl WcsParams {
         // SAFETY: self owns an initialized struct.
         let naxis = unsafe { native::wcsr_get_naxis(self.as_ptr()) };
         usize::try_from(naxis).unwrap_or(0)
+    }
+
+    /// Whether an axis needs a lookup table.
+    pub(crate) fn has_table_axis(&self) -> bool {
+        self.ctype()
+            .iter()
+            .any(|ctype| ctype.get(4..8) == Some("-TAB"))
     }
 
     /// Number of coordinate lookup tables.
@@ -774,7 +741,8 @@ impl WcsParams {
             .collect()
     }
 
-    /// Replace all parameters `PVi_m`.
+    /// Replace all parameters `PVi_m`. Discards the lookup tables of `-TAB` axes
+    /// if the new parameters name others.
     ///
     /// # Errors
     ///
@@ -783,6 +751,10 @@ impl WcsParams {
     /// axis, or a value is not finite, and
     /// [`Error::Allocation`] without memory. The old cards stay in both cases.
     pub fn set_pv(&mut self, cards: &[PvCard]) -> Result<(), Error> {
+        self.keep_tables_in_step(|params| params.write_pv(cards))
+    }
+
+    fn write_pv(&mut self, cards: &[PvCard]) -> Result<(), Error> {
         for card in cards {
             check(
                 card.fits_axis <= self.naxis(),
@@ -838,7 +810,8 @@ impl WcsParams {
             .collect()
     }
 
-    /// Replace all parameters `PSi_m`.
+    /// Replace all parameters `PSi_m`. Discards the lookup tables of `-TAB` axes
+    /// if the new parameters name others.
     ///
     /// # Errors
     ///
@@ -847,6 +820,10 @@ impl WcsParams {
     /// axis, or a value is not a FITS keyvalue, and [`Error::Allocation`]
     /// without memory. The old cards stay in both cases.
     pub fn set_ps(&mut self, cards: &[PsCard]) -> Result<(), Error> {
+        self.keep_tables_in_step(|params| params.write_ps(cards))
+    }
+
+    fn write_ps(&mut self, cards: &[PsCard]) -> Result<(), Error> {
         for card in cards {
             check(
                 (1..=self.naxis()).contains(&card.fits_axis),

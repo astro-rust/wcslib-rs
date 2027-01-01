@@ -2,7 +2,7 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.0 (unreleased)
 
 - `CelestialWcs` for images and `Wcs` for any number of axes: pixel to world and
   back, one position or many, with a status for each row.
