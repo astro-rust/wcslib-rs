@@ -8,6 +8,7 @@ use std::ops::Deref;
 use crate::coordinates::{CoordinateSteps, CoordinateStepsMut, Coordinates, PixelOrigin, Status};
 use crate::error::Error;
 use crate::ffi::{self, ShimError, WCS};
+use crate::keywords::MatrixForm;
 use crate::params::{WcsParams, slice};
 use crate::projection::BoundsChecks;
 
@@ -768,8 +769,8 @@ impl fmt::Display for Wcs {
     /// value and scale, and a last line `with distortion` if there is one.
     ///
     /// The scale is the increment `CDELT`, followed by the row of the matrix
-    /// `PC` unless it is the unit matrix, or the row of the matrix `CD`. All
-    /// values are the normalized ones, see [`Wcs`].
+    /// `PC` unless it is the unit matrix, or the row of `CD` if it is in use.
+    /// All values are the normalized ones, see [`Wcs`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let naxis = self.naxis();
         let quote = |texts: Vec<&str>| texts.iter().map(|text| format!("'{text}'")).collect();
@@ -781,14 +782,14 @@ impl fmt::Display for Wcs {
             (" CRPIX", show(self.crpix())),
             (" CRVAL", show(self.crval())),
         ];
-        let matrix = if let Some(cd) = self.cd() {
-            Some((" CD", cd))
+        let pc = self.pc();
+        let matrix = if self.matrix_form() == MatrixForm::Cd {
+            Some((" CD", pc))
         } else {
             columns.push((" CDELT", show(self.cdelt())));
             let is_unit = |(index, &value): (usize, &f64)| {
                 value == f64::from(u8::from(index % (naxis + 1) == 0))
             };
-            let pc = self.pc();
             (!pc.iter().enumerate().all(is_unit)).then_some((" PC", pc))
         };
         if let Some((name, matrix)) = matrix {
