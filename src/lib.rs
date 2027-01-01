@@ -1,17 +1,48 @@
+// The README is the front page of the documentation. Its links lead to docs.rs.
+// The first definition of a link counts, so that these replace them here.
+//! [`CelestialWcs`]: CelestialWcs
+//! [`Wcs`]: Wcs
+//! [`Wcs::builder`]: Wcs::builder
+//! [`WcsParams`]: WcsParams
+//! [`into_wcs`]: WcsParams::into_wcs
+//! [`WcsHeader`]: header::WcsHeader
+//! [`PixelOrigin`]: PixelOrigin
+//! [`Coordinates`]: Coordinates
+//! [`Points`]: Points
+//! [`Status`]: Status
+//! [`AxisSelector`]: AxisSelector
+//! [`Error`]: enum@Error
+//! [`header::cards`]: header::cards
+//! [`header::fits_records`]: header::fits_records
+//! [`Distortion`]: distortion::Distortion
+//! [`Linear`]: linear::Linear
+//! [`Projection`]: projection::Projection
+//! [`Celestial`]: celestial::Celestial
+//! [`Spectral`]: spectral::Spectral
+//! [`Tabular`]: tabular::Tabular
+//! [`Wcs::pixel_to_world_steps`]: Wcs::pixel_to_world_steps
+//! [`cunit`]: WcsParams::cunit
+//! [`library()`]: library()
+//! [`into_wcs_with_tables`]: WcsParams::into_wcs_with_tables
+//! [`axis`]: mod@axis
+//! [`compare`]: mod@compare
+//! [`keywords`]: mod@keywords
+//! [`mixed`]: mod@mixed
+//! [`header`]: mod@header
+//! [`fix`]: mod@fix
+//! [`units`]: mod@units
+//! [`linear`]: mod@linear
+//! [`distortion`]: mod@distortion
+//! [`celestial`]: mod@celestial
+//! [`projection`]: mod@projection
+//! [`sphere`]: mod@sphere
+//! [`spectral`]: mod@spectral
+//! [`logarithmic`]: mod@logarithmic
+//! [`tabular`]: mod@tabular
+//! [`error`]: mod@error
+//! [guide]: mod@guide
+//! [repair]: guide#repair-a-non-standard-header
 #![doc = include_str!("../README.md")]
-//!
-//! # WCSLIB functions that are not included
-//!
-//! Each module lists those of its header. Of the other headers:
-//!
-//! | Functions | Reason |
-//! | --- | --- |
-//! | `wcsini`, `wcsnpv`, `wcsnps` | use limits that are set for the whole process, `wcsinit` gets them as arguments |
-//! | `wcstrim` | frees members that other functions read, to save memory |
-//! | `wcssize`, `auxsize`, `wcsenq`, `wcserr_size` | report internal state of the C structs |
-//! | `wcsperr`, `wcserr_prt` | print what [`Error`] shows |
-//! | `wcserr_set`, `wcserr_copy`, `wcsprintf`, `wcsfprintf`, `wcsutil_*` | are for internal use by WCSLIB |
-//! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | are trigonometric functions in degrees, used inside WCSLIB |
 #![warn(missing_docs)]
 
 // Keep the native provider's WCSLIB link in the final library.
@@ -37,6 +68,7 @@ pub mod distortion;
 pub mod error;
 #[doc(alias = "wcsfix")]
 pub mod fix;
+pub mod guide;
 #[doc(alias = "wcshdr")]
 #[doc(alias = "fitshdr")]
 pub mod header;

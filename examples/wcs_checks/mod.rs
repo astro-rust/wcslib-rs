@@ -40,12 +40,8 @@ pub fn check_tan_rotation() -> [f64; 2] {
         ["RA---TAN", "DEC--TAN"]
     );
     assert_eq!(wcs.radesys(), Some("ICRS"));
-    let center = wcs
-        .pixel_to_world(&[[128.5, 128.5]], FITS)
-        .unwrap()
-        .rows()
-        .collect::<Vec<_>>();
-    near(center[0].unwrap(), [83.0, 22.0]);
+    let center = wcs.pixel_to_world_one([128.5, 128.5], FITS).unwrap();
+    near(center, [83.0, 22.0]);
 
     // Rotation sends an X offset onto projected Y. TAN then maps that
     // direction to a declination offset of atan(Y in radians) at fixed RA.
@@ -56,22 +52,16 @@ pub fn check_tan_rotation() -> [f64; 2] {
         .pixel_to_world(&pixels, ZERO)
         .unwrap()
         .rows()
-        .collect::<Vec<_>>()
-        .into_iter()
         .collect::<Result<_, _>>()
         .unwrap();
     for (coord, pixel) in world.iter().zip(&pixels) {
         let y = (pixel[0] - 127.5) * 0.025;
         near(*coord, [83.0, 22.0 + y.to_radians().atan().to_degrees()]);
     }
-    let recovered = wcs
-        .world_to_pixel(&world, ZERO)
-        .unwrap()
-        .rows()
-        .collect::<Vec<_>>();
+    let recovered = wcs.world_to_pixel(&world, ZERO).unwrap();
     assert_eq!(world.len(), pixels.len());
     assert_eq!(recovered.len(), pixels.len());
-    for (coord, pixel) in recovered.into_iter().zip(pixels) {
+    for (coord, pixel) in recovered.rows().zip(pixels) {
         near(coord.unwrap(), pixel);
     }
     world[1024]
@@ -133,13 +123,7 @@ pub fn check_sin_invalid_rows() {
     assert_eq!(rejected(world[0]), 0b11);
     assert_eq!(world[1], Err(CoordinateError::LatitudeOutOfRange));
     near(world[2].unwrap(), [127.5, 127.5]);
-    assert!(
-        wcs.pixel_to_world(&[], ZERO)
-            .unwrap()
-            .rows()
-            .collect::<Vec<_>>()
-            .is_empty()
-    );
+    assert!(wcs.pixel_to_world(&[], ZERO).unwrap().is_empty());
 }
 
 pub fn check_alternate() {
@@ -163,8 +147,6 @@ pub fn check_alternate() {
         .pixel_to_world(&pixels, FITS)
         .unwrap()
         .rows()
-        .collect::<Vec<_>>()
-        .into_iter()
         .zip(expected)
     {
         near(row.unwrap(), sky);
@@ -173,8 +155,6 @@ pub fn check_alternate() {
         .world_to_pixel(&expected, FITS)
         .unwrap()
         .rows()
-        .collect::<Vec<_>>()
-        .into_iter()
         .zip(pixels)
     {
         near(row.unwrap(), pix);
