@@ -431,6 +431,11 @@ fn unusable_distortions_are_errors() {
         );
     }
 
+    assert!(matches!(
+        Distortion::new(&DistortionParams::new(Stage::Prior, 0)),
+        Err(Error::InvalidArgument { what: "params", .. })
+    ));
+
     // x + x^2 never gives -10: this row fails, the others do not.
     let mut params = DistortionParams::new(Stage::Prior, 2);
     params.axes[0] = Some(base().with("TPD.FWD.4", 1.0));

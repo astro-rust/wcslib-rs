@@ -2,8 +2,8 @@
 
 Usage: CC=<clang> python3 scripts/coverage.py [options of cargo llvm-cov]
 
-Needs cargo-llvm-cov and a Clang with the LLVM version of rustc, because the
-Rust and the C code write into one profile. With `--html`, for example, the
+Needs cargo-llvm-cov, the rustup component llvm-tools, and a Clang with the LLVM
+version of rustc, because the Rust and the C code write into one profile. With `--html`, for example, the
 options give the report by line in place of the table. The examples of the
 documentation are not part of the measurement, which stable Rust cannot do.
 """

@@ -280,6 +280,15 @@ fn invalid_elements_of_a_conversion() {
     assert!(output.iter().all(|value| value.is_nan()));
     assert_eq!(common::bits(&status), [1, 1]);
 
+    // Faster than light: a valid number without a frequency.
+    assert_eq!(
+        SpectralVariables::new(Velocity, 2.0 * C, rest).unwrap_err(),
+        Error::InvalidArgument {
+            what: "value",
+            reason: "has no finite counterpart in other variables"
+        }
+    );
+
     let error = library_error(SpectralVariables::new(Frequency, 0.0, rest));
     assert_eq!(error.kind, ErrorKind::InvalidSpectral);
     assert_eq!(error.message, "Invalid spectral variable: frequency == 0");

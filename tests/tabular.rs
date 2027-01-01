@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::cards;
 use wcslib_rust::error::{ErrorKind, Unsupported};
 use wcslib_rust::fix::{FixOptions, Fixer};
@@ -233,6 +235,7 @@ fn invalid_tables_are_refused() {
     assert!(refused(&[TableAxis::new(2)], &[1.0, f64::INFINITY]));
     assert!(refused(&[TableAxis::with_index([f64::INFINITY])], &[1.0]));
     assert!(!refused(&[TableAxis::with_index([3.0])], &[1.0]));
+    assert!(refused(&[TableAxis::new(1).reference(f64::NAN)], &[1.0]));
     let same = [TableAxis::new(1).element(0), TableAxis::new(1).element(0)];
     assert!(refused(&same, &[1.0, 2.0]));
 }
@@ -805,12 +808,26 @@ PS1_1A  = 'WAVELENGTH'";
         }
     }
 
+    /// The kind of an error, with the function of WCSLIB that failed.
+    fn variant(error: Error) -> String {
+        match error {
+            Error::Library(error) => format!("{} {:?}", error.function, error.kind),
+            Error::Unsupported(feature) => format!("{feature:?}"),
+            error => {
+                let text = format!("{error:?}");
+                let end = text.find(|c: char| !c.is_alphanumeric());
+                text[..end.unwrap_or(text.len())].to_owned()
+            }
+        }
+    }
+
     // A header that WCSLIB accepts gives a WCS that can be filled, copied and
     // used. Any other one gives an error.
     #[test]
     fn perturbed_headers_are_handled() {
         let mut random = Random(2027);
         let mut usable = 0;
+        let mut errors = BTreeSet::new();
         let bases = [
             cards(TWO_TABLES),
             keyrec_cards("wcstab.keyrec")
@@ -823,13 +840,17 @@ PS1_1A  = 'WAVELENGTH'";
             for _ in 0..=random.below(4) {
                 perturb(&mut cards, &mut random);
             }
-            let _ = CelestialWcs::from_header_cards(&cards);
-            let _ = Wcs::from_header_bytes(&cards.concat());
+            errors.extend(CelestialWcs::from_header_cards(&cards).err().map(variant));
+            errors.extend(Wcs::from_header_bytes(&cards.concat()).err().map(variant));
             let key = [' ', 'A'][random.below(2)];
-            let Ok(params) = WcsHeader::parse_cards(&cards, &ParseOptions::default())
-                .and_then(|header| header.params(key))
-            else {
-                continue;
+            let params = WcsHeader::parse_cards(&cards, &ParseOptions::default())
+                .and_then(|header| header.params(key));
+            let params = match params {
+                Ok(params) => params,
+                Err(error) => {
+                    errors.insert(variant(error));
+                    continue;
+                }
             };
             let mut length = 0;
             let wcs = params.clone().into_wcs_with_tables(|request| {
@@ -850,7 +871,13 @@ PS1_1A  = 'WAVELENGTH'";
                     shape,
                 ))
             });
-            let Ok(wcs) = wcs else { continue };
+            let wcs = match wcs {
+                Ok(wcs) => wcs,
+                Err(error) => {
+                    errors.insert(variant(error));
+                    continue;
+                }
+            };
             usable += 1;
             let naxis = wcs.naxis();
             let wcs = wcs.clone();
@@ -863,5 +890,17 @@ PS1_1A  = 'WAVELENGTH'";
             }
         }
         assert!(usable > 300, "{usable} usable headers");
+        // A change of the changes above must not lose a kind of failure.
+        let expected = [
+            "InvalidArgument",
+            "MissingTables",
+            "NoAlternateWcs",
+            "NotTwoAxes",
+            "RejectedWcsCards",
+            "TooManyAxes",
+            "wcspih InvalidTable",
+            "wcsset InconsistentAxisTypes",
+        ];
+        assert_eq!(errors, expected.map(str::to_owned).into());
     }
 }

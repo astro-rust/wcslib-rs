@@ -83,16 +83,18 @@ Intel Core i5-14600K, Linux, GCC 16.2:
 | cube | forward | 100000 | 87 ns |  | 92 ns (1.07) | 93 ns (1.07) |
 | cube | inverse | 100000 | 204 ns |  | 210 ns (1.03) | 212 ns (1.04) |
 
-In these runs the wrapper took at most 22% longer than C for one point or with slices of the
-caller, and at most 10% longer for 1000 rows or more. The extra work is the check of each row
+In the tables above, the wrapper took at most 22% longer than C for one point or with slices of
+the caller, and with slices at most 10% longer for 1000 rows or more (a new result: at most 12%). The extra work is the check of each row
 for values that are not finite, the pixel origin, and the status of each row. A new result for
 a single row costs up to 64% more, because of its allocations.
 
 ## What the numbers do not say
 
-- The difference between two runs of the same program can be as large as the one between the
-  columns. On the Mac, the shortest time of the C program for the inverse of the cube varied by
-  8% between two measurements. That the wrapper is faster there is no property of the wrapper.
+- On the Mac, the shortest times of the inverse of the cube varied by up to 27% between five
+  measurements with the same programs, for C too (277 to 352 ns for 1000 rows), and the ratio
+  for slices went from 0.90 to 1.08. Ratios on the Mac that differ by less than about 0.1, and
+  all of them for the inverse of the cube, show no difference. On Linux two more measurements
+  gave the same ratios within 0.04.
 - All coordinates are valid. Rows that WCSLIB rejects are not measured.
 - Other projections, lookup tables and other distortions have other times in WCSLIB. The cost of
   the wrapper is per row and call, so its share is smaller where WCSLIB has more work.

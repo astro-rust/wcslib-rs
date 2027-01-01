@@ -1,0 +1,19 @@
+COMMENT TNX convention, polynomial, no cross terms
+CTYPE1  = 'RA---TNX'
+CTYPE2  = 'DEC--TNX'
+CRPIX1  =               1024.5
+CRPIX2  =                980.0
+CD1_1   =              -0.0004
+CD1_2   =                3e-05
+CD2_1   =              2.5e-05
+CD2_2   =              0.00041
+CRVAL1  =               210.75
+CRVAL2  =                35.25
+WAT0_001= 'system=image'
+WAT1_001= 'wtype=tnx axtype=ra lngcor = "3. 4. 4. 0. -1.1 1.2 -1.3 1.05 -0.0019'
+WAT1_002= '3324 -0.00194176 0.00102235 -0.00100176 -0.00156205 0.00049921 -0.00'
+WAT1_003= '062231 "'
+WAT2_001= 'wtype=tnx axtype=dec latcor = "3. 4. 4. 0. -1.1 1.2 -1.3 1.05 -0.001'
+WAT2_002= '72194 -0.0013615 0.00010952 -0.00132742 -0.00090834 0.00084636 -0.00'
+WAT2_003= '018119 "'
+END
