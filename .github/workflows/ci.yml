@@ -64,6 +64,20 @@ jobs:
       - run: uv run --locked cargo test --locked --test 'astropy*' -- --ignored
       - run: uv run --locked python scripts/check-package.py
 
+  sanitizers:
+    name: Sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: bash scripts/test-sanitizers.sh --no-fail-fast
+        env:
+          RUSTUP_TOOLCHAIN: stable
+
   emscripten:
     name: Emscripten
     runs-on: ubuntu-24.04
