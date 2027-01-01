@@ -2,14 +2,14 @@
 //!
 //! | Group | Tasks |
 //! | --- | --- |
-//! | Transform | [one position](#how-to-convert-a-pixel-to-the-sky-and-back), [many positions](#how-to-transform-many-positions), [several threads](#how-to-use-several-threads), [intermediate steps](#how-to-see-the-intermediate-steps) |
-//! | Cubes | [sky plane](#how-to-take-the-sky-plane-of-a-cube), [spectral axis](#how-to-turn-channels-into-frequencies), [velocity](#how-to-express-a-spectral-axis-as-a-velocity), [select axes](#how-to-select-and-reorder-axes) |
-//! | Headers | [build and write](#how-to-build-a-wcs-and-write-its-header), [repair](#how-to-repair-a-non-standard-header), [alternates](#how-to-read-an-alternate-representation), [update a header](#how-to-replace-the-wcs-of-a-header), [compare](#how-to-compare-two-wcs) |
-//! | Special images | [SIP and TPV](#how-to-use-an-image-with-sip-or-tpv), [lookup tables](#how-to-load-the-tables-of-a--tab-axis), [event lists](#how-to-read-the-wcs-of-an-event-list) |
-//! | Parts of WCSLIB | [units](#how-to-convert-units), [projections](#how-to-use-a-projection-on-its-own), [separations](#how-to-measure-a-separation-and-position-angle) |
+//! | Transform | [one position](#convert-a-pixel-to-the-sky-and-back), [many positions](#transform-many-positions), [several threads](#use-several-threads), [intermediate steps](#see-the-intermediate-steps) |
+//! | Cubes | [sky plane](#take-the-sky-plane-of-a-cube), [spectral axis](#turn-channels-into-frequencies), [velocity](#express-a-spectral-axis-as-a-velocity), [select axes](#select-and-reorder-axes) |
+//! | Headers | [build and write](#build-a-wcs-and-write-its-header), [repair](#repair-a-non-standard-header), [alternates](#read-an-alternate-representation), [update a header](#replace-the-wcs-of-a-header), [compare](#compare-two-wcs) |
+//! | Special images | [SIP and TPV](#use-an-image-with-sip-or-tpv), [lookup tables](#load-the-tables-of-a--tab-axis), [event lists](#read-the-wcs-of-an-event-list) |
+//! | Parts of WCSLIB | [units](#convert-units), [projections](#use-a-projection-on-its-own), [separations](#measure-a-separation-and-position-angle) |
 //! | Coming from elsewhere | [arrays](#arrays-and-columns), [traps](#traps), [Astropy](#coming-from-astropy), [WCSLIB in C](#coming-from-wcslib-in-c) |
 //!
-//! # How to convert a pixel to the sky and back
+//! # Convert a pixel to the sky and back
 //!
 //! [`CelestialWcs`] is the type for images. Sky positions are
 //! `[longitude, latitude]` in degrees, also if the header has the latitude first.
@@ -30,7 +30,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to take the sky plane of a cube
+//! # Take the sky plane of a cube
 //!
 //! [`Wcs::celestial`] returns a [`CelestialWcs`], wherever the sky axes are in the
 //! cube. It is an error if they depend on another axis.
@@ -49,7 +49,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to turn channels into frequencies
+//! # Turn channels into frequencies
 //!
 //! [`Wcs::spectral`] returns a [`Wcs`] with one axis. WCSLIB has converted its
 //! unit to SI: [`cunit`](WcsParams::cunit) says `Hz`.
@@ -72,7 +72,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to express a spectral axis as a velocity
+//! # Express a spectral axis as a velocity
 //!
 //! [`Wcs::translate_spectral`] changes the keywords, not the pixels. WCSLIB
 //! chooses the algorithm, here `F2W` for channels of equal width in frequency.
@@ -94,7 +94,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to build a WCS and write its header
+//! # Build a WCS and write its header
 //!
 //! [`Wcs::builder`] takes keyword values and returns the first mistake from
 //! `build`. Use [`WcsParams`] for keywords that the builder does not have.
@@ -114,7 +114,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to repair a non-standard header
+//! # Repair a non-standard header
 //!
 //! The short constructors refuse a header with mistakes. To read it anyway, parse
 //! at the relaxed level, run the fixers, then set up. Each step reports.
@@ -150,7 +150,7 @@
 //! What a level does not accept is ignored by the last two, or listed in
 //! `rejected()` after `report_ignored()`. The [`header`](crate::header) module has the full table.
 //!
-//! # How to read an alternate representation
+//! # Read an alternate representation
 //!
 //! A header can describe its pixels several times. [`WcsHeader`](crate::header::WcsHeader) parses it once.
 //!
@@ -172,7 +172,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to use an image with SIP or TPV
+//! # Use an image with SIP or TPV
 //!
 //! The same as any other image: WCSLIB reads the coefficients and applies them in
 //! both directions. [`distortion`](crate::distortion) lists the conventions.
@@ -199,7 +199,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to load the tables of a `-TAB` axis
+//! # Load the tables of a `-TAB` axis
 //!
 //! A `-TAB` axis keeps its coordinates in a binary table of the same file. The
 //! closure gets each request and reads the column with your FITS library.
@@ -225,7 +225,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to transform many positions
+//! # Transform many positions
 //!
 //! Pass all of them in one call. A bad row does not fail the call: its values are
 //! NaN and its [`Status`] says why. The `_into` forms reuse your memory.
@@ -253,7 +253,7 @@
 //!
 //! [`CelestialWcs`] has the same methods with `&[[f64; 2]]` for its rows.
 //!
-//! # How to use several threads
+//! # Use several threads
 //!
 //! A WCS can move to another thread, but not be shared, because WCSLIB writes to
 //! it during a transform. Give each thread a clone.
@@ -276,7 +276,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to see the intermediate steps
+//! # See the intermediate steps
 //!
 //! [`Wcs::pixel_to_world_steps`] also returns the position in the plane of
 //! projection and on the native sphere of the projection.
@@ -296,7 +296,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to select and reorder axes
+//! # Select and reorder axes
 //!
 //! [`Wcs::select_axes`] takes axes by kind or by index, counted from 0. The second
 //! value says where each new axis comes from.
@@ -315,7 +315,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to replace the WCS of a header
+//! # Replace the WCS of a header
 //!
 //! [`to_header`](Wcs::to_header) writes the WCS cards only.
 //! [`other_cards`](crate::header::WcsHeader::other_cards) has the cards that are not about coordinates.
@@ -341,7 +341,7 @@
 //! | Changes | Units to degrees and SI, `CDi_j` and `CROTAi` to `PCi_j`, distortions other than SIP and TPV to `TPD` |
 //! | Lacks | `NAXIS`, `END` and the arrays of `-TAB` axes |
 //!
-//! # How to compare two WCS
+//! # Compare two WCS
 //!
 //! [`Wcs::compare`] compares the values after the setup, within a tolerance. It
 //! does not compare distortions.
@@ -360,7 +360,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to read the WCS of an event list
+//! # Read the WCS of an event list
 //!
 //! A table with one row per photon has the WCS in the keywords of its columns.
 //! Image arrays in a table column work in the same way, with
@@ -388,7 +388,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to convert units
+//! # Convert units
 //!
 //! [`conversion`](crate::units::conversion) and [`parse`](crate::units::parse) take
 //! standard FITS units. [`translate`](crate::units::translate) corrects common other spellings first.
@@ -406,7 +406,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to use a projection on its own
+//! # Use a projection on its own
 //!
 //! [`Projection`](crate::projection::Projection) maps between the plane and the
 //! native sphere. [`Celestial`](crate::celestial::Celestial) adds the rotation to
@@ -426,7 +426,7 @@
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
-//! # How to measure a separation and position angle
+//! # Measure a separation and position angle
 //!
 //! [`sphere`](crate::sphere) works on `[longitude, latitude]` in degrees. Position
 //! angles count from north through east.
@@ -478,7 +478,7 @@
 //!
 //! | Astropy | Here |
 //! | --- | --- |
-//! | `WCS(header)` | [`Wcs::from_header_bytes`], which refuses what Astropy repairs. [Repair](#how-to-repair-a-non-standard-header) has the lenient form |
+//! | `WCS(header)` | [`Wcs::from_header_bytes`], which refuses what Astropy repairs. [Repair](#repair-a-non-standard-header) has the lenient form |
 //! | `WCS(header, key='A')` | [`WcsHeader::wcs`](crate::header::WcsHeader::wcs)`('A')` |
 //! | `WCS(header, fobj=hdulist)` | [`WcsParams::into_wcs_with_tables`] for `-TAB`. Distortions in lookup tables are not supported |
 //! | `WCS(naxis=2)` | [`Wcs::builder`]`(2)` or [`WcsParams::new`]`(2)` |
@@ -505,7 +505,7 @@
 //!
 //! # Coming from WCSLIB in C
 //!
-//! Every C name is a search term of this documentation: search for `wcsp2s`.
+//! The C names of wrapped functions are search terms of this documentation. Try `wcsp2s`.
 //!
 //! | C | Here |
 //! | --- | --- |

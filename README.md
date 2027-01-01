@@ -18,15 +18,17 @@ license **LGPL-3.0-or-later**, see [Licenses](#licenses).
 use wcslib_rust::{CelestialWcs, PixelOrigin, header};
 
 fn main() -> Result<(), wcslib_rust::Error> {
-    let text = "CTYPE1  = 'RA---TAN'
-CTYPE2  = 'DEC--TAN'
-CRPIX1  = 100.0
-CRPIX2  = 50.0
-CRVAL1  = 83.63
-CRVAL2  = 22.01
-CDELT1  = -0.01
-CDELT2  = 0.01";
-    let wcs = CelestialWcs::from_header_cards(&header::cards(text.lines())?)?;
+    let cards = header::cards([
+        "CTYPE1  = 'RA---TAN'",
+        "CTYPE2  = 'DEC--TAN'",
+        "CRPIX1  = 100.0",
+        "CRPIX2  = 50.0",
+        "CRVAL1  = 83.63",
+        "CRVAL2  = 22.01",
+        "CDELT1  = -0.01",
+        "CDELT2  = 0.01",
+    ])?;
+    let wcs = CelestialWcs::from_header_cards(&cards)?;
     let [ra, dec] = wcs.pixel_to_world_one([99.0, 49.0], PixelOrigin::ZeroBased)?;
     assert!((ra - 83.63).abs() < 1e-10 && (dec - 22.01).abs() < 1e-10);
     let [x, y] = wcs.world_to_pixel_one([ra, dec], PixelOrigin::ZeroBased)?;
@@ -138,10 +140,7 @@ builds an example page and runs the tests in Node.
 
 ## Coverage of WCSLIB
 
-Every C name is a search term in the documentation: search for `wcsp2s`. The
-functions that are left out are deprecated forms, process-wide defaults,
-printing of errors, and queries of internal state or memory use. Each module
-page names them.
+The C names of wrapped functions are search terms in the documentation. Try `wcsp2s`.
 
 | WCSLIB header | Module | Functions | In Astropy |
 | --- | --- | ---: | --- |
@@ -159,10 +158,20 @@ page names them.
 | `tab.h`, `wtbarr.h` | [`tabular`] | 9 of 12 | the parameters |
 | `fitshdr.h` | [`header::fits_records`] | 1 of 1 | no |
 | `wcserr.h`, `wcsprintf.h` | [`error`] | used inside | messages |
-| `getwcstab.h` | needs CFITSIO. [`into_wcs_with_tables`] takes the arrays from any reader | 0 of 1 | replaced |
-| `wcstrig.h`, `wcsutil.h` | used inside WCSLIB | none | no |
 
-PGSBOX, the Fortran wrappers and the utility programs of WCSLIB are not included.
+Most functions that are left out are deprecated forms of others or belong to the
+C structs. Each module lists those of its header. Of the other headers:
+
+| Left out | Reason |
+| --- | --- |
+| `wcsini`, `wcsnpv`, `wcsnps` | Use limits for the whole process. `wcsinit` gets them as arguments |
+| `wcstrim` | Frees members that other functions read |
+| `wcssize`, `auxsize`, `wcsenq`, `wcserr_size` | Report internal state of the C structs |
+| `wcsperr`, `wcserr_prt` | Print what [`Error`] shows |
+| `fits_read_wcstab` | Needs CFITSIO. [`into_wcs_with_tables`] takes the arrays from any reader |
+| `wcserr_set`, `wcserr_copy`, `wcsprintf`, `wcsfprintf`, `wcsutil_*` | For internal use by WCSLIB |
+| `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | Trigonometric functions in degrees, used inside WCSLIB |
+| PGSBOX, Fortran wrappers, utility programs | Not part of the C library |
 
 ## Licenses
 
@@ -216,4 +225,4 @@ WCSLIB part: notices, and a way to relink with a modified WCSLIB.
 [`tabular`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/tabular/index.html
 [`error`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/error/index.html
 [guide]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html
-[repair]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html#how-to-repair-a-non-standard-header
+[repair]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html#repair-a-non-standard-header
