@@ -61,7 +61,7 @@ SPECSYS = 'BARYCENT'";
 #[test]
 fn wcslib_twcsfix() {
     let mut params = parse(TWCSFIX);
-    params.set_velref(2);
+    params.set_velref(2).unwrap();
     assert!(params.clone().set().is_err());
     let report = params
         .fix(&FixOptions {

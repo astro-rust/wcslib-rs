@@ -482,7 +482,7 @@ impl WcsParams {
                 "this WCSLIB cannot reorder parameters without an axis",
             ));
         }
-        self.check_tables()?;
+        self.check_conventions()?;
         let mut copy = self.try_clone()?;
         let mut angles = [0.0; 2];
         let mut celestial = 0;
@@ -516,22 +516,10 @@ impl WcsParams {
             .collect()
     }
 
-    /// The same condition as in [`Self::set`], for functions that call `wcsset`.
-    fn check_tables(&self) -> Result<(), Error> {
-        let tabular = self
-            .ctype()
-            .iter()
-            .any(|ctype| ctype.as_bytes().get(4..8) == Some(b"-TAB"));
-        if tabular && self.table_count() == 0 {
-            return Err(Error::UnsupportedHeader("tabular coordinates"));
-        }
-        Ok(())
-    }
-
     /// Run a fixer that calls `wcsset`. It normalizes values, and can stop
     /// half-way, so keep the result only if there is a repair.
     fn run_on_copy(&mut self, fixer: Fixer, size: &[c_int]) -> FixOutcome {
-        let mut copy = match self.check_tables().and_then(|()| self.try_clone()) {
+        let mut copy = match self.check_conventions().and_then(|()| self.try_clone()) {
             Ok(copy) => copy,
             Err(error) => return FixOutcome::Failed { error },
         };
