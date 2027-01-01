@@ -2,8 +2,9 @@
 mod wcs_checks;
 
 use wcs_checks::{ALTERNATE, FITS, TAN, ZERO, cards, near};
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
-use wcslib_rust::{CelestialWcs, CoordinateError, Error, LibraryError};
+use wcslib_rust::error::{CoordinateError, LibraryError};
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::{CelestialWcs, Error};
 
 #[test]
 fn tan_reference_and_rotation_use_pixel_centers() {
@@ -246,7 +247,7 @@ fn refuses_tabular_coordinates_and_lookup_distortions() {
         malformed,
         Error::Library(LibraryError {
             function: "wcspih",
-            kind: wcslib_rust::ErrorKind::InvalidTable,
+            kind: wcslib_rust::error::ErrorKind::InvalidTable,
             ..
         })
     ));

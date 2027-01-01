@@ -1,7 +1,9 @@
 //! The linear transformation alone. Ported from WCSLIB's `C/test/tlin.c`.
 
-use wcslib_rust::linear::{Domain, Linear};
-use wcslib_rust::{Error, ErrorKind, LibraryError, PixelOrigin};
+use wcslib_rust::distortion::Domain;
+use wcslib_rust::error::{ErrorKind, LibraryError};
+use wcslib_rust::linear::Linear;
+use wcslib_rust::{Error, PixelOrigin};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 /// `tol` in `tlin.c`, in pixels.

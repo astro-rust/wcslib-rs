@@ -3,9 +3,9 @@
 mod common;
 
 use common::{cards, keyrec_cards};
-use wcslib_rust::{
-    CelestialWcs, CoordinateError, Error, PixelOrigin, PsCard, PvCard, Wcs, WcsParams, library,
-};
+use wcslib_rust::error::CoordinateError;
+use wcslib_rust::keywords::{PsCard, PvCard};
+use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams, library};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;

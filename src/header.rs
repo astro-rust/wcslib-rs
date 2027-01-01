@@ -1,529 +1,701 @@
-//! The calls of WCSLIB's header parsers. Wraps `wcspih` and `wcsbth` of `wcshdr.h`.
+//! Reading and writing the coordinates of a FITS header. Wraps `wcshdr.h` and
+//! `fitshdr.h`.
+//!
+//! | Task | Item |
+//! | --- | --- |
+//! | Read the primary representation, and accept no mistakes | [`Wcs::from_fits_cards`], [`Wcs::from_header_bytes`] |
+//! | Read all representations, or a header that departs from the standard | [`WcsHeader`] |
+//! | Write a header | [`Wcs::to_header`] |
+//! | Read keywords that are not about coordinates | [`fits_records`] |
+//!
+//! # All representations of a header
+//!
+//! A header can describe the same pixels in up to 27 ways: the primary
+//! representation and alternates with the letters `A` to `Z`. [`WcsHeader`]
+//! parses the header once and hands out the representations. It also reports
+//! the cards that WCSLIB rejected, and why, and the cards that have nothing to
+//! do with coordinates.
+//!
+//! ```
+//! use wcslib_rust::header::{ParseFlags, ParseOptions, WcsHeader};
+//! use wcslib_rust::PixelOrigin;
+//!
+//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! let text = [
+//!     "NAXIS   =                    1",
+//!     "CTYPE1  = 'FREQ    '",
+//!     "CUNIT1  = 'Hz      '",
+//!     "CRVAL1  =       1420405752.0",
+//!     "CDELT1  =             1000.0",
+//!     "CTYPE1V = 'VRAD    '",
+//!     "CUNIT1V = 'm/s     '",
+//!     "CDELT1V =           -211.061",
+//!     "CRPIX01 =                1.0",
+//! ];
+//! let bytes: String = text.iter().map(|card| format!("{card:80}")).collect();
+//!
+//! let header = WcsHeader::parse_bytes(bytes.as_bytes(), &ParseOptions::default())?;
+//! let keys: Vec<char> = header.alternates().map(char::from).collect();
+//! assert_eq!(keys, [' ', 'V']);
+//!
+//! let velocity = header.wcs('V')?;
+//! let world = velocity.pixel_to_world(&[2.0], PixelOrigin::FitsOneBased)?;
+//! assert_eq!(world.coords, [-422.122]);
+//!
+//! // The standard does not allow leading zeros in keywords.
+//! let rejected = &header.rejected()[0];
+//! assert!(rejected.card.starts_with("CRPIX01"));
+//! assert!(rejected.reason.contains("leading zero"));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Headers that depart from the standard
+//!
+//! There are three levels, and [`ParseFlags`] for choices in between. Accepted
+//! cards are used, ignored ones have no effect, and rejected ones have no
+//! effect but are reported by [`WcsHeader::rejected`].
+//!
+//! | Cards | [`strict`](ParseOptions::strict) | [`standard`](ParseOptions::standard) | [`relaxed`](ParseOptions::relaxed) |
+//! | --- | --- | --- | --- |
+//! | `CROTAn`, `EPOCH`, `VELREF`, `RESTFREQ` (deprecated) | rejected | accepted | accepted |
+//! | `CROTAna`, `EPOCHa`, `VELREFa` with a letter | rejected | ignored | accepted |
+//! | `RADECSYS`, `PROJPn`, `PC00i00j`, `CD00i00j`, `PC0i_0j`, `MJD-REF` | rejected | ignored | accepted |
+//! | `CRPIX01`, `LONPOLE2` and others that only resemble a WCS keyword | rejected | ignored | ignored |
+//! | Standard keyword with an invalid value | rejected | rejected | rejected |
+//! | `CDi_j` together with `PCi_j` (not allowed by the standard) | accepted | accepted | accepted |
+//!
+//! With [`ParseOptions::report_ignored`], the cards marked as ignored are
+//! rejected instead. The short forms [`Wcs::from_fits_cards`] and
+//! [`Wcs::from_header_bytes`] use the standard level in this way, and return
+//! an error if any card is rejected. For a header with both `CDi_j` and
+//! `PCi_j`, see [`MatrixForm`](crate::keywords::MatrixForm).
 
-use std::ffi::{c_char, c_int, c_void};
-use std::ptr::{self, NonNull};
+pub(crate) mod parser;
+mod records;
+mod write;
 
+use std::ffi::c_int;
+use std::fmt;
+
+use crate::alternate::Alternate;
 use crate::error::Error;
-use crate::ffi::{self, ShimError};
-use crate::header_parse::{Alternate, ParseFlags, RejectedCard};
-use crate::params::{WcsParams, slice};
+use crate::params::WcsParams;
 use crate::wcs::Wcs;
 
-/// Number of characters in a FITS header card.
-const CARD: usize = 80;
+use parser::ParsedHeader;
 
-macro_rules! header_constructors {
-    ($read:path) => {
-        /// Read the primary WCS from contiguous 80-byte FITS header cards.
-        ///
-        /// Supply the header alone, without a trailing NUL. Space padding
-        /// after the `END` card is accepted.
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error::TruncatedCard`] for an incomplete final card, or
-        /// an error of [`Self::from_fits_cards`].
-        #[doc(alias = "wcspih")]
-        pub fn from_header_bytes(bytes: &[u8]) -> Result<Self, Error> {
-            Self::from_fits_cards($crate::header::split_cards(bytes)?)
+pub use records::{FitsRecord, FitsValue, RecordDefect, fits_records};
+pub use write::{WriteFlags, WriteOptions};
+
+/// Define a set of flags. Constants are numbered in the order of the matching
+/// array in `shim/header.c`, combined ones follow in a separate block.
+macro_rules! flags {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident;
+        $native:ident;
+        $($(#[$doc:meta])* $flag:ident = $bit:literal,)*
+        ;
+        $($(#[$set_doc:meta])* $set:ident = $value:expr,)*
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        pub struct $name(u32);
+
+        impl $name {
+            $($(#[$doc])* pub const $flag: Self = Self(1 << $bit);)*
+            $($(#[$set_doc])* pub const $set: Self = Self($value);)*
+
+            /// Whether all flags of `other` are set.
+            pub const fn contains(self, other: Self) -> bool {
+                self.0 & other.0 == other.0
+            }
+
+            /// These flags without those of `other`.
+            #[must_use]
+            pub const fn without(self, other: Self) -> Self {
+                Self(self.0 & !other.0)
+            }
+
+            /// The bits of the linked WCSLIB.
+            pub(crate) fn native(self) -> std::ffi::c_int {
+                unsafe extern "C" {
+                    fn $native(bits: std::ffi::c_uint) -> std::ffi::c_int;
+                }
+                // SAFETY: the shim accepts any integer.
+                unsafe { $native(self.0) }
+            }
         }
 
-        /// Read the primary WCS from FITS header cards. Wraps `wcspih`.
-        ///
-        /// Cards are printable ASCII, padded with spaces. An `END` card is
-        /// optional.
-        ///
-        /// WCSLIB reads all representations in the header by the FITS
-        /// standard, including deprecated keywords such as `CROTAn` and
-        /// `EPOCH`. A WCS card that is not standard or invalid is an error,
-        /// even if it belongs to another representation. Use
-        /// [`WcsHeader`](crate::header_parse::WcsHeader) for alternate
-        /// representations, for stricter or more relaxed rules, and to see
-        /// which cards are rejected.
-        ///
-        /// # Errors
-        ///
-        /// Returns an error for malformed or rejected cards, a header
-        /// without a primary WCS, features that this crate does not support,
-        /// or a failure in WCSLIB.
-        #[doc(alias = "wcspih")]
-        pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
-            $read(cards)
+        impl std::ops::BitOr for $name {
+            type Output = Self;
+
+            fn bitor(self, other: Self) -> Self {
+                Self(self.0 | other.0)
+            }
+        }
+
+        impl std::ops::BitOrAssign for $name {
+            fn bitor_assign(&mut self, other: Self) {
+                self.0 |= other.0;
+            }
+        }
+
+        /// Lists the names of the flags.
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(concat!(stringify!($name), "("))?;
+                let mut separator = "";
+                $(if self.contains(Self::$flag) {
+                    write!(f, "{separator}{}", stringify!($flag))?;
+                    separator = " | ";
+                })*
+                let _ = separator;
+                f.write_str(")")
+            }
         }
     };
 }
-pub(crate) use header_constructors;
+pub(crate) use flags;
 
-impl WcsParams {
-    header_constructors!(read_params);
-}
-
-impl Wcs {
-    header_constructors!(read_wcs);
-}
-
-/// The `ctrl` argument of the parsers to report each rejected card.
-const REPORT: c_int = 2;
-
-/// The `ctrl` argument of the parsers to report each rejected card, and to
-/// remove accepted and rejected ones.
-pub(crate) const REPORT_AND_REMOVE: c_int = -2;
-
-/// Split WCSLIB's report, which has the card and then the reason on a line of
-/// its own: `  Rejected (1), axis number must exceed 0.`
-pub(crate) fn rejected_cards(messages: &str) -> Vec<RejectedCard> {
-    let lines: Vec<&str> = messages.lines().collect();
-    lines
-        .windows(2)
-        .filter_map(|pair| {
-            let (_, reason) = pair[1].strip_prefix("  Rejected (")?.split_once("), ")?;
-            Some(RejectedCard {
-                card: pair[0].trim_end().to_owned(),
-                reason: reason.strip_suffix('.').unwrap_or(reason).to_owned(),
-            })
-        })
-        .collect()
-}
-
-fn read_params(cards: &[[u8; CARD]]) -> Result<WcsParams, Error> {
-    let flags = ParseFlags::REJECT.native();
-    let parsed = parse(cards, flags, 0)?;
-    if parsed.rejected != 0 {
-        // Parse again for the reasons.
-        let mut rejected = rejected_cards(&parse(cards, flags, REPORT)?.messages);
-        if rejected.is_empty() {
-            return Err(Error::Allocation);
-        }
-        return Err(Error::RejectedWcsCards {
-            count: parsed.rejected,
-            first: rejected.swap_remove(0),
-        });
-    }
-    let primary = (0..parsed.len())
-        .find(|&index| parsed.alternate(index) == Alternate::PRIMARY)
-        .ok_or(Error::NoPrimaryWcs)?;
-    parsed.params(primary)
-}
-
-fn read_wcs(cards: &[[u8; CARD]]) -> Result<Wcs, Error> {
-    read_params(cards)?.set()
-}
-
-pub(crate) fn check_key(key: char) -> Result<(), Error> {
-    Alternate::try_from(key).map(|_| ())
-}
-
-pub(crate) fn split_cards(bytes: &[u8]) -> Result<&[[u8; CARD]], Error> {
-    let (cards, rest) = bytes.as_chunks::<CARD>();
-    if rest.is_empty() {
-        Ok(cards)
-    } else {
-        Err(Error::TruncatedCard(rest.len()))
-    }
-}
-
-/// All representations that WCSLIB found in a header.
-pub(crate) struct ParsedHeader {
-    list: NonNull<c_void>,
-    count: usize,
-    /// Number of WCS cards that WCSLIB rejected.
-    pub(crate) rejected: u32,
-    /// What WCSLIB reported, for a nonzero `ctrl`.
-    pub(crate) messages: String,
-    /// The cards that are left if WCSLIB removes the WCS cards, for a
-    /// negative `ctrl`.
-    pub(crate) remaining: Vec<[u8; CARD]>,
-}
-
-// SAFETY: the value owns its list, which has no tie to a thread.
-unsafe impl Send for ParsedHeader {}
-
-impl ParsedHeader {
-    /// Number of representations.
-    pub(crate) fn len(&self) -> usize {
-        self.count
-    }
-
-    fn as_ptr(&self, index: usize) -> *const c_void {
-        assert!(index < self.count, "index of a parsed WCS");
-        // SAFETY: self owns the list and index is below its length.
-        unsafe { native::wcsr_list_get(self.list.as_ptr(), index as c_int) }
-    }
-
-    /// The `struct wcsprm` of one representation, owned by this list.
+flags! {
+    /// How far a header may depart from the FITS WCS standard. The `relax`
+    /// argument of `wcspih` and `wcsbth`.
     ///
-    /// Lookup tables have to be filled here, because WCSLIB does not copy the
-    /// table descriptors.
-    #[allow(dead_code, reason = "for the module that reads lookup tables")]
-    pub(crate) fn as_mut_ptr(&mut self, index: usize) -> *mut c_void {
-        self.as_ptr(index).cast_mut()
-    }
+    /// Combine flags with `|`. The [module documentation](self) compares the
+    /// common combinations. `REJECT` and `STRICT` can be combined with the
+    /// extensions to accept: `ParseFlags::ALL | ParseFlags::REJECT` accepts
+    /// what WCSLIB knows and reports the rest. Distortions are read with any
+    /// flags.
+    #[doc(alias = "relax")]
+    pub struct ParseFlags;
+    wcsr_header_parse_flags;
 
-    /// Copy one representation out of the list.
-    pub(crate) fn params(&self, index: usize) -> Result<WcsParams, Error> {
-        // SAFETY: the element is initialized and lives in the list.
-        unsafe { WcsParams::copy_from_ptr(self.as_ptr(index)) }
-    }
+    /// Accept `CROTAia`, `iCROTna` and `TCROTna`, the AIPS rotation in an
+    /// alternate representation.
+    #[doc(alias = "WCSHDR_CROTAia")]
+    ALTERNATE_CROTA = 0,
+    /// Accept `VELREFa`, the AIPS velocity reference in an alternate
+    /// representation.
+    #[doc(alias = "WCSHDR_VELREFa")]
+    ALTERNATE_VELREF = 1,
+    /// Accept `CD00i00j`, an early form of `CDi_j`.
+    #[doc(alias = "WCSHDR_CD00i00j")]
+    PADDED_CD = 2,
+    /// Accept `PC00i00j`, an early form of `PCi_j`.
+    #[doc(alias = "WCSHDR_PC00i00j")]
+    PADDED_PC = 3,
+    /// Accept `PROJPn`, an early form of `PVi_m` for the latitude axis.
+    #[doc(alias = "WCSHDR_PROJPn")]
+    PROJP = 4,
+    /// Accept leading zeros in `CDi_ja`, as in `CD01_01`.
+    #[doc(alias = "WCSHDR_CD0i_0ja")]
+    LEADING_ZERO_CD = 5,
+    /// Accept leading zeros in `PCi_ja`, as in `PC01_01`.
+    #[doc(alias = "WCSHDR_PC0i_0ja")]
+    LEADING_ZERO_PC = 6,
+    /// Accept leading zeros in `PVi_ma`, as in `PV02_01`.
+    #[doc(alias = "WCSHDR_PV0i_0ma")]
+    LEADING_ZERO_PV = 7,
+    /// Accept leading zeros in `PSi_ma`, as in `PS01_00`.
+    #[doc(alias = "WCSHDR_PS0i_0ma")]
+    LEADING_ZERO_PS = 8,
+    /// In tables, accept `DOBSn`, the `DATE-OBS` of a column.
+    #[doc(alias = "WCSHDR_DOBSn")]
+    COLUMN_DATE_OBS = 9,
+    /// In tables, accept `OBSGLn`, `OBSGBn` and `OBSGHn`, the `OBSGEO-L`,
+    /// `-B` and `-H` of a column.
+    #[doc(alias = "WCSHDR_OBSGLBHn")]
+    COLUMN_OBSGEO = 10,
+    /// Accept `RADECSYS`, an early form of `RADESYSa`.
+    #[doc(alias = "WCSHDR_RADECSYS")]
+    RADECSYS = 11,
+    /// Accept `EPOCHa`, the old form of `EQUINOXa`, in an alternate
+    /// representation.
+    #[doc(alias = "WCSHDR_EPOCHa")]
+    ALTERNATE_EPOCH = 12,
+    /// Accept `VSOURCEa` and `VSOUna`, early forms of `ZSOURCEa` and `ZSOUna`.
+    #[doc(alias = "WCSHDR_VSOURCE")]
+    VSOURCE = 13,
+    /// Accept `DATE-REF`, `MJD-REF`, `JD-REF` and the like for `DATEREF`,
+    /// `MJDREF` and `JDREF`.
+    #[doc(alias = "WCSHDR_DATEREF")]
+    DATE_REF = 14,
+    /// In tables, accept the long forms of alternate keywords, such as
+    /// `TCTYPna` for `TCTYna` and `TPCn_ka` for `TPn_ka`.
+    #[doc(alias = "WCSHDR_LONGKEY")]
+    LONG_KEYWORDS = 15,
+    /// In tables, accept `iCNAMn`, `iCRDEn`, `iCSYEn`, `iCZPHn`, `iCPERn` and
+    /// their pixel list forms in the primary representation.
+    #[doc(alias = "WCSHDR_CNAMn")]
+    COLUMN_AXIS_NAMES = 16,
+    /// In tables, use auxiliary keywords of image headers, such as `LONPOLEa`
+    /// and `EQUINOXa`, as defaults for all columns.
+    #[doc(alias = "WCSHDR_AUXIMG")]
+    INHERIT_AUXILIARY = 17,
+    /// In tables, use all keywords of image headers as defaults for image
+    /// arrays. Needed also to read an image header with
+    /// [`WcsHeader::parse_table`].
+    #[doc(alias = "WCSHDR_ALLIMG")]
+    INHERIT_ALL = 18,
+    /// Reject cards that are not standard instead of ignoring them.
+    #[doc(alias = "WCSHDR_reject")]
+    REJECT = 19,
+    /// As [`REJECT`](Self::REJECT), and reject also the deprecated keywords
+    /// `CROTAn`, `EPOCH`, `VELREF` and `RESTFREQ`.
+    #[doc(alias = "WCSHDR_strict")]
+    STRICT = 20,
+    ;
+    /// Accept no extension and ignore cards that are not standard.
+    #[doc(alias = "WCSHDR_none")]
+    NONE = 0,
+    /// Accept all extensions. Ignore other cards that are not standard.
+    #[doc(alias = "WCSHDR_all")]
+    ALL = (1 << 19) - 1,
+}
 
-    pub(crate) fn alternate(&self, index: usize) -> Alternate {
-        // SAFETY: the element is initialized and lives in the list.
-        let key = unsafe { native::wcsr_get_alt(self.as_ptr(index)) };
-        u8::try_from(key)
-            .ok()
-            .and_then(|key| Alternate::try_from(char::from(key)).ok())
-            .unwrap_or_default()
-    }
+flags! {
+    /// Types of keywords in the header of a binary table. The `keysel`
+    /// argument of `wcsbth`.
+    #[doc(alias = "keysel")]
+    pub struct KeywordTypes;
+    wcsr_header_keyword_types;
 
-    /// Column number of an image array in a table, otherwise 0.
-    pub(crate) fn array_column(&self, index: usize) -> usize {
-        // SAFETY: the element is initialized and lives in the list.
-        let column = unsafe { native::wcsr_get_colnum(self.as_ptr(index)) };
-        usize::try_from(column).unwrap_or(0)
-    }
+    /// Keywords of image headers, such as `CTYPEia`.
+    #[doc(alias = "WCSHDR_IMGHEAD")]
+    IMAGE_HEADER = 0,
+    /// Keywords of columns that hold image arrays, such as `iCTYna`.
+    ///
+    /// Keywords such as `EQUIna` belong to image arrays and to pixel lists.
+    #[doc(alias = "WCSHDR_BIMGARR")]
+    IMAGE_ARRAY = 1,
+    /// Keywords of pixel lists, such as `TCTYna`.
+    #[doc(alias = "WCSHDR_PIXLIST")]
+    PIXEL_LIST = 2,
+    ;
+    /// Keywords of all types.
+    ALL = 0b111,
+}
 
-    /// Column numbers of the axes of a pixel list, otherwise empty.
-    pub(crate) fn pixel_list_columns(&self, index: usize) -> Vec<usize> {
-        let wcs = self.as_ptr(index);
-        // SAFETY: the element is initialized and lives in the list, and the
-        // member is null or holds one number per axis.
-        let columns = unsafe {
-            let naxis = usize::try_from(native::wcsr_get_naxis(wcs)).unwrap_or(0);
-            slice(native::wcsr_get_colax(wcs), naxis)
+/// Columns of a binary table, counted from 1. The `colsel` argument of `wcsbth`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[doc(alias = "colsel")]
+pub enum Columns {
+    /// All columns.
+    #[default]
+    All,
+    /// Only these columns.
+    Only(Vec<usize>),
+    /// All columns except these.
+    Except(Vec<usize>),
+}
+
+impl Columns {
+    /// The columns for WCSLIB, after their number, which is negative to
+    /// exclude them.
+    fn native(&self) -> Result<Option<Vec<c_int>>, Error> {
+        let (columns, sign) = match self {
+            Self::All => return Ok(None),
+            // A zero count would select all columns.
+            Self::Only(columns) if columns.is_empty() => {
+                return Err(Error::InvalidArgument("no table column is selected"));
+            }
+            Self::Only(columns) => (columns, 1),
+            Self::Except(columns) => (columns, -1),
         };
-        columns
-            .iter()
-            .filter_map(|&column| usize::try_from(column).ok().filter(|&column| column > 0))
-            .collect()
-    }
-
-    /// Whether the only representation is the linear one that `wcspih` makes
-    /// up for a header with `NAXIS` and without WCS cards.
-    ///
-    /// WCSLIB marks it with a name. A header can have this name only through
-    /// a `WCSNAME` card, but then the representation is not made up.
-    fn is_made_up(&self, cards: &[[u8; CARD]]) -> bool {
-        self.count == 1
-            && !cards.iter().any(|card| keyword(card) == "WCSNAME")
-            && self
-                .params(0)
-                .is_ok_and(|params| params.wcsname() == "DEFAULTS")
-    }
-}
-
-impl Drop for ParsedHeader {
-    fn drop(&mut self) {
-        // SAFETY: self is the only owner of the list.
-        unsafe { native::wcsr_list_free(self.list.as_ptr()) }
-    }
-}
-
-/// Parse an image header with WCSLIB. Every constructor uses this function.
-///
-/// `relax` and `ctrl` are the arguments of `wcspih`.
-pub(crate) fn parse(
-    cards: &[[u8; CARD]],
-    relax: c_int,
-    ctrl: c_int,
-) -> Result<ParsedHeader, Error> {
-    ffi::init()?;
-    let cards = check_cards(cards)?;
-    let mut parsed = run("wcspih", cards, ctrl, |header, count, rejected, list| {
-        // SAFETY: count describes the writable cards, which have room for a
-        // terminator. The outputs refer to local values of the caller.
-        unsafe { native::wcsr_parse(header, count, relax, ctrl, rejected, list) }
-    })?;
-    if parsed.is_made_up(cards) {
-        parsed.count = 0;
-    }
-    Ok(parsed)
-}
-
-/// Parse the header of a binary table with WCSLIB.
-///
-/// `relax`, `ctrl`, `types` and `columns` are the arguments of `wcsbth`,
-/// where `columns` starts with the count.
-pub(crate) fn parse_table(
-    cards: &[[u8; CARD]],
-    relax: c_int,
-    ctrl: c_int,
-    types: c_int,
-    mut columns: Option<Vec<c_int>>,
-) -> Result<ParsedHeader, Error> {
-    ffi::init()?;
-    let cards = check_cards(cards)?;
-    let columns = columns.as_mut().map_or(ptr::null_mut(), |columns| {
-        debug_assert_eq!(columns[0].unsigned_abs() as usize + 1, columns.len());
-        columns.as_mut_ptr()
-    });
-    run("wcsbth", cards, ctrl, |header, count, rejected, list| {
-        // SAFETY: as in parse, and columns is null or starts with its length.
-        unsafe {
-            native::wcsr_parse_table(header, count, relax, ctrl, types, columns, rejected, list)
+        if columns.len() > 999 || columns.iter().any(|column| !(1..=999).contains(column)) {
+            return Err(Error::InvalidArgument(
+                "table columns are outside the range 1 to 999",
+            ));
         }
-    })
+        let count = sign * columns.len() as c_int;
+        Ok(Some(
+            std::iter::once(count)
+                .chain(columns.iter().map(|&column| column as c_int))
+                .collect(),
+        ))
+    }
 }
 
-/// Guard the cards, call a parser with its header, card count and outputs, and
-/// take over the results.
-fn run(
-    function: &'static str,
-    cards: &[[u8; CARD]],
-    ctrl: c_int,
-    parser: impl Fn(*mut c_char, c_int, &mut c_int, &mut *mut c_void) -> c_int,
-) -> Result<ParsedHeader, Error> {
-    guard_cards(cards)?;
-    let count = cards.len() as c_int;
-    // The parsers can edit the header and append a NUL. Keep the caller's
-    // cards unchanged.
-    let mut header = Vec::with_capacity(cards.len() + 1);
-    header.extend_from_slice(cards);
-    header.push([0; CARD]);
-    let mut rejected = 0;
-    let mut list = ptr::null_mut();
-    let mut call = || {
-        parser(
-            header.as_mut_ptr().cast::<c_char>(),
-            count,
-            &mut rejected,
-            &mut list,
+/// How to parse a header.
+///
+/// ```
+/// use wcslib_rust::header::{Columns, KeywordTypes, ParseFlags, ParseOptions};
+///
+/// // Accept all extensions of the standard and report what is still ignored.
+/// let relaxed = ParseOptions::relaxed().report_ignored();
+///
+/// // Accept one extension.
+/// let old = ParseOptions::standard().flags(ParseFlags::RADECSYS);
+///
+/// // Read the image that columns 3 and 4 of an event list form.
+/// let events = ParseOptions::standard()
+///     .keyword_types(KeywordTypes::PIXEL_LIST)
+///     .columns(Columns::Only(vec![3, 4]));
+/// # let _ = (relaxed, old, events);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseOptions {
+    flags: ParseFlags,
+    keyword_types: KeywordTypes,
+    columns: Columns,
+}
+
+impl ParseOptions {
+    fn new(flags: ParseFlags) -> Self {
+        Self {
+            flags,
+            keyword_types: KeywordTypes::ALL,
+            columns: Columns::All,
+        }
+    }
+
+    /// Accept the published standard without its deprecated keywords, and
+    /// reject everything else ([`ParseFlags::STRICT`]).
+    ///
+    /// Good to check whether a header conforms to the standard. Many real
+    /// images have `CROTAn` or `EPOCH` and do not.
+    pub fn strict() -> Self {
+        Self::new(ParseFlags::STRICT)
+    }
+
+    /// Accept the published standard with its deprecated keywords, and ignore
+    /// everything else ([`ParseFlags::NONE`]).
+    pub fn standard() -> Self {
+        Self::new(ParseFlags::NONE)
+    }
+
+    /// Accept all extensions of the standard that WCSLIB knows, and ignore
+    /// everything else ([`ParseFlags::ALL`]).
+    ///
+    /// Astropy does this by default.
+    pub fn relaxed() -> Self {
+        Self::new(ParseFlags::ALL)
+    }
+
+    /// Reject the cards that would be ignored because they are not standard,
+    /// so that [`WcsHeader::rejected`] lists them.
+    #[must_use]
+    pub fn report_ignored(mut self) -> Self {
+        self.flags |= ParseFlags::REJECT;
+        self
+    }
+
+    /// Set exactly what to accept, instead of one of the levels.
+    #[must_use]
+    pub fn flags(mut self, flags: ParseFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// Restrict the types of keywords that [`WcsHeader::parse_table`] reads.
+    #[must_use]
+    pub fn keyword_types(mut self, types: KeywordTypes) -> Self {
+        self.keyword_types = types;
+        self
+    }
+
+    /// Restrict the table columns that [`WcsHeader::parse_table`] reads.
+    #[must_use]
+    pub fn columns(mut self, columns: Columns) -> Self {
+        self.columns = columns;
+        self
+    }
+}
+
+/// The standard level with [`ParseOptions::report_ignored`].
+impl Default for ParseOptions {
+    fn default() -> Self {
+        Self::standard().report_ignored()
+    }
+}
+
+/// The pixels that a representation belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Location {
+    /// The image of an image header, or no particular column of a table.
+    Image,
+    /// The image arrays in one column of a binary table.
+    #[doc(alias = "colnum")]
+    ImageArray {
+        /// Column number, counted from 1.
+        column: usize,
+    },
+    /// The image formed by columns with pixel coordinates, one row per event.
+    #[doc(alias = "colax")]
+    PixelList {
+        /// Column number for each axis, counted from 1.
+        columns: Vec<usize>,
+    },
+}
+
+/// Key and location of one coordinate representation in a header.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Representation {
+    /// Key of the representation.
+    pub alternate: Alternate,
+    /// The pixels that it belongs to.
+    pub location: Location,
+}
+
+/// A card that WCSLIB did not accept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectedCard {
+    /// The card, without trailing spaces.
+    pub card: String,
+    /// WCSLIB's reason.
+    pub reason: String,
+}
+
+impl fmt::Display for RejectedCard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.card, self.reason)
+    }
+}
+
+/// The coordinate representations of a header.
+///
+/// See the [module documentation](self) for an example.
+#[doc(alias = "wcspih")]
+#[doc(alias = "wcsbth")]
+pub struct WcsHeader {
+    parsed: ParsedHeader,
+    representations: Vec<Representation>,
+    rejected: Vec<RejectedCard>,
+}
+
+impl WcsHeader {
+    /// Parse the cards of an image header. Wraps `wcspih`.
+    ///
+    /// The number of axes of each representation is the highest one of
+    /// `NAXIS`, `WCSAXESa` and the axis numbers in its keywords. If a keyword
+    /// occurs more than once, the last one counts.
+    ///
+    /// Rejected cards are no error here. Check [`Self::rejected`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed cards, features that this crate does
+    /// not support, or a failure in WCSLIB. A header without a WCS is no
+    /// error.
+    #[doc(alias = "wcspih")]
+    pub fn parse(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
+        parser::parse(cards, options.flags.native(), parser::REPORT_AND_REMOVE).map(Self::new)
+    }
+
+    /// Parse contiguous 80-byte cards of an image header. See [`Self::parse`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TruncatedCard`] for an incomplete final card, or an
+    /// error of [`Self::parse`].
+    #[doc(alias = "wcspih")]
+    pub fn parse_bytes(bytes: &[u8], options: &ParseOptions) -> Result<Self, Error> {
+        Self::parse(parser::split_cards(bytes)?, options)
+    }
+
+    /// Parse the cards of a binary table header. Wraps `wcsbth`.
+    ///
+    /// Finds the coordinates of image arrays in table columns and of pixel
+    /// lists, such as event lists. See [`Location`],
+    /// [`ParseOptions::keyword_types`] and [`ParseOptions::columns`].
+    ///
+    /// Keywords of image headers are not standard in a table. With
+    /// [`ParseFlags::INHERIT_ALL`], which is part of [`ParseFlags::ALL`], they
+    /// are defaults for the image arrays, or form representations of their
+    /// own if the table has no image array with this key. This function does
+    /// not read distortions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] for an invalid column selection,
+    /// [`Error::UnsupportedHeader`] if the linked WCSLIB does not support this
+    /// function, or an error as described for [`Self::parse`]. It is a failure
+    /// in WCSLIB if a matrix element such as `TPn_ka` connects a selected
+    /// column with one that is not selected.
+    #[doc(alias = "wcsbth")]
+    pub fn parse_table(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
+        if options.keyword_types.native() == 0 {
+            return Err(Error::InvalidArgument("no keyword type is selected"));
+        }
+        parser::parse_table(
+            cards,
+            options.flags.native(),
+            parser::REPORT_AND_REMOVE,
+            options.keyword_types.native(),
+            options.columns.native()?,
         )
-    };
-    let (status, messages) = if ctrl == 0 {
-        (call(), String::new())
-    } else {
-        ffi::capture(call)?
-    };
-    match status {
-        0 => (),
-        native::NO_MEMORY => return Err(Error::Allocation),
-        _ => return Err(ffi::wcshdr_error(function, status, ShimError::new())),
+        .map(Self::new)
     }
-    let list = NonNull::new(list).ok_or(Error::Allocation)?;
-    // SAFETY: the list was just returned by the shim.
-    let count = unsafe { native::wcsr_list_count(list.as_ptr()) };
-    if ctrl < 0 {
-        let end = header.iter().position(|card| card[0] == 0);
-        header.truncate(end.unwrap_or(header.len()));
-    } else {
-        header.clear();
-    }
-    Ok(ParsedHeader {
-        list,
-        count: usize::try_from(count).unwrap_or(0),
-        rejected: rejected.unsigned_abs(),
-        messages,
-        remaining: header,
-    })
-}
 
-/// Check the FITS card format and return the cards up to and including `END`.
-pub(crate) fn check_cards(cards: &[[u8; CARD]]) -> Result<&[[u8; CARD]], Error> {
-    check_characters(cards)?;
-    for (index, card) in cards.iter().enumerate() {
-        if !is_end_keyword(keyword(card)) {
-            continue;
+    /// Parse contiguous 80-byte cards of a binary table header. See
+    /// [`Self::parse_table`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TruncatedCard`] for an incomplete final card, or an
+    /// error of [`Self::parse_table`].
+    #[doc(alias = "wcsbth")]
+    pub fn parse_table_bytes(bytes: &[u8], options: &ParseOptions) -> Result<Self, Error> {
+        Self::parse_table(parser::split_cards(bytes)?, options)
+    }
+
+    fn new(parsed: ParsedHeader) -> Self {
+        let representations = (0..parsed.len())
+            .map(|index| {
+                let columns = parsed.pixel_list_columns(index);
+                let location = match parsed.array_column(index) {
+                    0 if columns.is_empty() => Location::Image,
+                    0 => Location::PixelList { columns },
+                    column => Location::ImageArray { column },
+                };
+                Representation {
+                    alternate: parsed.alternate(index),
+                    location,
+                }
+            })
+            .collect();
+        let rejected = parser::rejected_cards(&parsed.messages);
+        Self {
+            parsed,
+            representations,
+            rejected,
         }
-        if !card.starts_with(b"END") || card[3..].iter().any(|&byte| byte != b' ') {
-            return Err(Error::InvalidCard(index));
-        }
-        let end = index + 1;
-        return match cards[end..]
+    }
+
+    /// Key and location of all representations, in WCSLIB's order: images,
+    /// image arrays by column, pixel lists, each sorted by key.
+    pub fn representations(&self) -> &[Representation] {
+        &self.representations
+    }
+
+    /// Keys of the representations of the image, sorted. Empty if the header
+    /// has no WCS.
+    ///
+    /// Representations of image arrays and pixel lists in a table are not
+    /// included. See [`Self::representations`].
+    pub fn alternates(&self) -> impl Iterator<Item = Alternate> {
+        self.representations
             .iter()
-            .position(|card| card.iter().any(|&byte| byte != b' '))
-        {
-            Some(position) => Err(Error::InvalidCard(end + position)),
-            None => Ok(&cards[..end]),
-        };
+            .filter(|representation| representation.location == Location::Image)
+            .map(|representation| representation.alternate)
     }
-    Ok(cards)
-}
 
-/// Check the number of cards and that they are printable ASCII.
-pub(crate) fn check_characters(cards: &[[u8; CARD]]) -> Result<(), Error> {
-    if cards.is_empty() {
-        return Err(Error::EmptyHeader);
-    }
-    if cards.len() > (c_int::MAX as usize) / CARD {
-        return Err(Error::HeaderTooLarge);
-    }
-    match cards
-        .iter()
-        .position(|card| card.iter().any(|byte| !(b' '..=b'~').contains(byte)))
+    /// The keyword values of one representation of the image. Replaces `wcsidx`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidWcsKey`] for an invalid key,
+    /// [`Error::NoPrimaryWcs`] or [`Error::NoAlternateWcs`] if the header has
+    /// no such representation, or an error if WCSLIB cannot allocate.
+    #[doc(alias = "wcsidx")]
+    pub fn params<A>(&self, alternate: A) -> Result<WcsParams, Error>
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
     {
-        Some(index) => Err(Error::InvalidCard(index)),
-        None => Ok(()),
+        self.find(alternate, |location| *location == Location::Image)
+    }
+
+    /// One representation of the image, ready to transform coordinates.
+    ///
+    /// The same as [`Self::params`] followed by [`WcsParams::set`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of these two functions.
+    #[doc(alias = "wcsidx")]
+    pub fn wcs<A>(&self, alternate: A) -> Result<Wcs, Error>
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
+    {
+        self.params(alternate)?.set()
+    }
+
+    /// The keyword values for the image arrays in a table column, counted from
+    /// 1. Replaces `wcsbdx`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::params`].
+    #[doc(alias = "wcsbdx")]
+    pub fn image_array_params<A>(&self, column: usize, alternate: A) -> Result<WcsParams, Error>
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
+    {
+        self.find(alternate, |location| {
+            *location == Location::ImageArray { column }
+        })
+    }
+
+    /// The keyword values for the pixel list with this key. Replaces `wcsbdx`.
+    ///
+    /// WCSLIB collects all columns with the same key in one representation. If
+    /// a table has several pixel lists, select the columns of one of them with
+    /// [`ParseOptions::columns`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::params`].
+    #[doc(alias = "wcsbdx")]
+    pub fn pixel_list_params<A>(&self, alternate: A) -> Result<WcsParams, Error>
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
+    {
+        self.find(alternate, |location| {
+            matches!(location, Location::PixelList { .. })
+        })
+    }
+
+    fn find<A>(&self, alternate: A, at: impl Fn(&Location) -> bool) -> Result<WcsParams, Error>
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
+    {
+        let alternate = alternate.try_into().map_err(Into::into)?;
+        let index = self
+            .representations
+            .iter()
+            .position(|found| found.alternate == alternate && at(&found.location))
+            .ok_or(match alternate {
+                Alternate::PRIMARY => Error::NoPrimaryWcs,
+                _ => Error::NoAlternateWcs(alternate.into()),
+            })?;
+        self.parsed.params(index)
+    }
+
+    /// All representations with their keyword values, in the order of
+    /// [`Self::representations`].
+    ///
+    /// The result is an error if WCSLIB cannot allocate.
+    pub fn iter(&self) -> impl Iterator<Item = (&Representation, Result<WcsParams, Error>)> {
+        self.representations
+            .iter()
+            .enumerate()
+            .map(|(index, representation)| (representation, self.parsed.params(index)))
+    }
+
+    /// The cards that WCSLIB rejected, in header order.
+    ///
+    /// Which cards these are depends on the [`ParseFlags`].
+    pub fn rejected(&self) -> &[RejectedCard] {
+        &self.rejected
+    }
+
+    /// The cards that WCSLIB does not use for coordinates, such as `SIMPLE`,
+    /// `NAXIS` and `COMMENT`.
+    ///
+    /// Rejected cards are not among them. Combine these cards with those of
+    /// [`Wcs::to_header`] to replace the WCS of a header.
+    pub fn other_cards(&self) -> &[[u8; 80]] {
+        &self.parsed.remaining
     }
 }
 
-/// The keyword of a card, without trailing spaces. Empty for non-ASCII.
-pub(crate) fn keyword(card: &[u8; CARD]) -> &str {
-    str::from_utf8(&card[..8]).unwrap_or_default().trim_end()
-}
-
-/// The value field of a card up to a comment, for values that are not text.
-pub(crate) fn plain_value(card: &[u8; CARD]) -> Option<&str> {
-    let field = str::from_utf8(&card[8..]).ok()?;
-    field.strip_prefix("= ")?.split('/').next().map(str::trim)
-}
-
-fn is_end_keyword(key: &str) -> bool {
-    let Some(suffix) = key.trim_start().strip_prefix("END") else {
-        return false;
-    };
-    // Keep distinct keywords such as ENDTIME. Let the caller reject an END
-    // with invalid placement or content, including an adjacent '='.
-    !matches!(
-        suffix.as_bytes().first().copied(),
-        Some(b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-')
-    )
-}
-
-/// Validate parameters that WCSLIB's parsers assume to be consistent.
-///
-/// No card reaches a WCSLIB parser without passing this function.
-fn guard_cards(cards: &[[u8; CARD]]) -> Result<(), Error> {
-    cards.iter().try_for_each(guard_axis_count)?;
-    cards.iter().try_for_each(guard_velref)?;
-    cards.iter().try_for_each(guard_lookup_distortion)
-}
-
-/// Refuse lookup-table distortions, which WCSLIB does not evaluate.
-fn guard_lookup_distortion(card: &[u8; CARD]) -> Result<(), Error> {
-    let key = keyword(card);
-    let ignored = key == "AXISCORR"
-        || key.starts_with("DET2IM")
-        || key.starts_with("D2IMDIS")
-        || key.starts_with("D2IMERR")
-        || matches!(key, "D2IMARR" | "D2IMEXT")
-        || starts_with_number(key, "D2IM");
-    let names_lookup = ["CPDIS", "CQDIS"]
-        .iter()
-        .any(|prefix| starts_with_number(key, prefix))
-        && card[8..]
-            .windows(7)
-            .any(|text| text.eq_ignore_ascii_case(b"'lookup"));
-    if ignored || names_lookup {
-        return Err(Error::UnsupportedHeader("lookup-table distortions"));
-    }
-    Ok(())
-}
-
-/// Refuse more axes than WCSLIB supports with a clear error.
-fn guard_axis_count(card: &[u8; CARD]) -> Result<(), Error> {
-    let key = keyword(card);
-    // SAFETY: the shim returns a constant.
-    let limit = unsafe { native::wcsr_max_axes() }.unsigned_abs();
-    let counts_axes = key == "NAXIS"
-        || key
-            .strip_prefix("WCSAXES")
-            .is_some_and(|suffix| suffix.len() <= 1)
-        || starts_with_number(key, "WCAX");
-    let too_many = counts_axes && integer_value(card).is_some_and(|count| count > limit.into())
-        || axis_numbers(key)
-            .into_iter()
-            .flatten()
-            .any(|axis| axis > limit);
-    if too_many {
-        return Err(Error::UnsupportedHeader("more axes than WCSLIB supports"));
-    }
-    Ok(())
-}
-
-/// Pixel and world axis numbers in an image WCS keyword. Keywords with two
-/// numbers can have leading zeros, which [`ParseFlags`] accepts.
-fn axis_numbers(key: &str) -> [Option<u32>; 2] {
-    const MATRICES: [&str; 2] = ["PC", "CD"];
-    const OTHERS: [&str; 19] = [
-        "CRPIX", "CDELT", "CRVAL", "CUNIT", "CTYPE", "CROTA", "CNAME", "CRDER", "CSYER", "CZPHS",
-        "CPERI", "PV", "PS", "CPDIS", "CQDIS", "CPERR", "CQERR", "DP", "DQ",
-    ];
-    let number = |text: &str| {
-        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-        text[..digits].parse().ok()
-    };
-    if let Some(suffix) = MATRICES.iter().find_map(|root| key.strip_prefix(root)) {
-        return match suffix.split_once('_') {
-            Some((row, column)) => [number(row), number(column)],
-            // The early form with three digits for each, as in PC001002.
-            None if suffix.len() == 6 => [number(&suffix[..3]), number(&suffix[3..])],
-            None => [None, None],
-        };
-    }
-    let suffix = OTHERS.iter().find_map(|root| key.strip_prefix(root));
-    [suffix.and_then(number), None]
-}
-
-/// The value of a card if it is an integer, saturated to the range of `i64`.
-fn integer_value(card: &[u8; CARD]) -> Option<i64> {
-    let value = plain_value(card)?;
-    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    Some(value.parse().unwrap_or(if value.starts_with('-') {
-        i64::MIN
-    } else {
-        i64::MAX
-    }))
-}
-
-/// Refuse velocity codes outside the AIPS convention.
-fn guard_velref(card: &[u8; CARD]) -> Result<(), Error> {
-    let is_key = keyword(card)
-        .strip_prefix("VELREF")
-        .is_some_and(|suffix| suffix.len() <= 1);
-    let valid = |value| i32::try_from(value).is_ok_and(is_velref);
-    if is_key && integer_value(card).is_some_and(|value| !valid(value)) {
-        return Err(Error::UnsupportedHeader(
-            "VELREF outside the AIPS convention",
-        ));
-    }
-    Ok(())
-}
-
-/// Whether `VELREF` is a reference frame of the AIPS convention, with or
-/// without the 256 that marks a radio velocity.
-pub(crate) fn is_velref(value: i32) -> bool {
-    matches!(value, 0..=7 | 256..=263)
-}
-
-pub(crate) fn starts_with_number(key: &str, prefix: &str) -> bool {
-    key.strip_prefix(prefix)
-        .is_some_and(|suffix| suffix.starts_with(|c: char| c.is_ascii_digit()))
-}
-
-mod native {
-    use std::ffi::{c_char, c_int, c_void};
-
-    /// Status of the shim if it could not allocate.
-    pub const NO_MEMORY: c_int = -1;
-
-    unsafe extern "C" {
-        pub fn wcsr_max_axes() -> c_int;
-        pub fn wcsr_parse(
-            header: *mut c_char,
-            count: c_int,
-            relax: c_int,
-            ctrl: c_int,
-            rejected: *mut c_int,
-            output: *mut *mut c_void,
-        ) -> c_int;
-        pub fn wcsr_parse_table(
-            header: *mut c_char,
-            count: c_int,
-            relax: c_int,
-            ctrl: c_int,
-            types: c_int,
-            columns: *mut c_int,
-            rejected: *mut c_int,
-            output: *mut *mut c_void,
-        ) -> c_int;
-        pub fn wcsr_get_colnum(wcs: *const c_void) -> c_int;
-        pub fn wcsr_get_colax(wcs: *const c_void) -> *const c_int;
-        pub fn wcsr_get_naxis(wcs: *const c_void) -> c_int;
-        pub fn wcsr_get_alt(wcs: *const c_void) -> c_int;
-        pub fn wcsr_list_count(list: *const c_void) -> c_int;
-        pub fn wcsr_list_get(list: *mut c_void, index: c_int) -> *mut c_void;
-        pub fn wcsr_list_free(list: *mut c_void);
+impl fmt::Debug for WcsHeader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WcsHeader")
+            .field("representations", &self.representations)
+            .field("rejected", &self.rejected)
+            .finish_non_exhaustive()
     }
 }

@@ -3,10 +3,9 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::{
-    CelestialWcs, Error, ErrorKind, LibraryError, MatrixForm, PixelOrigin, PsCard, PvCard, Wcs,
-    WcsParams,
-};
+use wcslib_rust::error::{ErrorKind, LibraryError};
+use wcslib_rust::keywords::{MatrixForm, PsCard, PvCard};
+use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
@@ -63,7 +62,8 @@ fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
         assert_eq!(wcs.longitude_axis(), Some(0));
         assert_eq!(wcs.latitude_axis(), Some(1));
         assert_eq!(wcs.spectral_axis(), Some(2));
-        assert_eq!(wcs.axis_types()[..3], [2200, 2201, 3000]);
+        let codes: Vec<i32> = wcs.axes().iter().map(|axis| axis.code).collect();
+        assert_eq!(codes[..3], [2200, 2201, 3000]);
         assert_eq!(wcs.cunit()[..3], ["deg", "deg", "Hz"]);
         assert_eq!(wcs.lonpole(), Some(180.0));
 

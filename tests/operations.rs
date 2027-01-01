@@ -4,12 +4,14 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::ops::{
-    AxisAlgorithm, AxisKind, AxisSelector, CelestialRotation, CompareOptions, CrpixComparison,
-};
+use wcslib_rust::axis::{AxisAlgorithm, AxisKind};
+use wcslib_rust::celestial::CelestialRotation;
+use wcslib_rust::compare::{CompareOptions, CrpixComparison};
+use wcslib_rust::error::ErrorKind;
+use wcslib_rust::keywords::PvCard;
 use wcslib_rust::projection::BoundsChecks;
 use wcslib_rust::spectral::SpectralVariable;
-use wcslib_rust::{Error, ErrorKind, PixelOrigin, PvCard, Wcs, WcsParams};
+use wcslib_rust::{AxisSelector, Error, PixelOrigin, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 const C: f64 = 299_792_458.0;
@@ -112,7 +114,7 @@ fn sub_refuses_coupled_axes_as_twcssub() {
     unity.iter_mut().step_by(5).for_each(|value| *value = 1.0);
     params.set_pc(&unity).unwrap();
     let wcs = params.set().unwrap();
-    assert!(wcs.is_unity());
+    assert!(wcs.to_linear().unwrap().is_unity());
     let error = wcs.sub(&[AxisSelector::Longitude]).unwrap_err();
     assert_eq!(kind(error), ErrorKind::InconsistentAxisTypes);
 }
@@ -136,7 +138,10 @@ fn sub_handles_unusual_selections() {
     // Only new axes, and the largest WCS, also with the axes at its end.
     let new = vec![AxisSelector::New; 31];
     let (sub, _) = wcs.sub(&new).unwrap();
-    assert_eq!((sub.naxis(), sub.is_unity()), (31, true));
+    assert_eq!(
+        (sub.naxis(), sub.to_linear().unwrap().is_unity()),
+        (31, true)
+    );
     let mut mixed = vec![AxisSelector::New; 27];
     mixed.push(AxisSelector::Except(&[]));
     let (sub, origin) = wcs.sub(&mixed).unwrap();
@@ -564,7 +569,7 @@ fn galactic_pole_and_frequency_as_twcsfix() {
 
 mod mixed {
     use super::*;
-    use wcslib_rust::ops::{KnownCelestial, MixedSearch, MixedSolution};
+    use wcslib_rust::mixed::{KnownCelestial, MixedSearch, MixedSolution};
 
     /// WCSLIB's twcsmix.c on its graticule, every third degree of latitude.
     #[test]
@@ -793,11 +798,10 @@ mod mixed {
 }
 
 #[test]
-fn description_and_size() {
+fn description_has_all_parts() {
     let wcs = four_axes().set().unwrap();
     let text = wcs.describe().unwrap();
     for expected in ["naxis: 4", "\"WAVE-F2W\"", "lin.*", "cel.*"] {
         assert!(text.contains(expected), "{expected} in {text}");
     }
-    assert!(wcs.memory_size() > 4 * 4 * 8);
 }

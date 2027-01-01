@@ -1,4 +1,4 @@
-//! Opt-in comparison of `wcslib_rust::ops` with Astropy. See
+//! Opt-in comparison of `wcslib_rust` whole-WCS operations with Astropy. See
 //! `tests/astropy/README.md` for the environment. Both call WCSLIB, so this
 //! checks the two wrappers against each other.
 #![cfg(not(target_family = "wasm"))]
@@ -8,12 +8,12 @@ mod common;
 use std::{env, process::Command};
 
 use common::cards;
-use wcslib_rust::ops::{
-    AxisKind, AxisSelector, CompareOptions, CrpixComparison, KnownCelestial, MixedSearch,
-};
+use wcslib_rust::axis::AxisKind;
+use wcslib_rust::compare::{CompareOptions, CrpixComparison};
+use wcslib_rust::mixed::{KnownCelestial, MixedSearch};
 use wcslib_rust::projection::BoundsChecks;
 use wcslib_rust::spectral::SpectralVariable;
-use wcslib_rust::{Error, PixelOrigin, Wcs};
+use wcslib_rust::{AxisSelector, Error, PixelOrigin, Wcs};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 const RELATIVE_TOLERANCE: f64 = 1e-12;
@@ -51,7 +51,7 @@ fn selector(name: &str) -> AxisSelector<'static> {
     }
 }
 
-/// All combinations of options and tolerances, in the order of ops.py.
+/// All combinations of options and tolerances, in the order of operations.py.
 fn compare(a: &Wcs, b: &Wcs) -> Vec<f64> {
     let mut equal = Vec::new();
     for ignore_ancillary in [false, true] {
@@ -96,7 +96,7 @@ fn mix(wcs: &Wcs, arguments: &[&str]) -> Option<Vec<f64>> {
 #[ignore = "requires Astropy"]
 fn operations_match_astropy() {
     let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/ops.py");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/operations.py");
     let output = Command::new(python).arg(script).output().unwrap();
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{errors}");

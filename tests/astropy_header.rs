@@ -6,8 +6,7 @@
 
 use std::{env, process::Command};
 
-use wcslib_rust::header_parse::{Location, ParseOptions, WcsHeader};
-use wcslib_rust::header_write::{WriteFlags, WriteOptions};
+use wcslib_rust::header::{Location, ParseOptions, WcsHeader, WriteFlags, WriteOptions};
 
 /// One representation found by Astropy: key, axis count, column number of an
 /// image array, column numbers of a pixel list, and the written header.

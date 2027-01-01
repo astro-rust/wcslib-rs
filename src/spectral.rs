@@ -8,7 +8,8 @@
 //! - [`SpectralType`]: the meaning of a `CTYPE` such as `VOPT-F2W`,
 //! - [`Spectral`]: a spectral axis that transforms coordinates,
 //! - [`SpectralAxis::translate`]: rewrite the keywords of an axis for another variable,
-//! - [`translate_aips`]: translate `CTYPE` values of the older AIPS convention.
+//! - [`translate_aips`]: translate `CTYPE` values of the older AIPS convention,
+//! - [`Wcs::translate_spectral`]: express the spectral axis of a WCS in another variable.
 //!
 //! ```
 //! use wcslib_rust::spectral::{RestValue, Spectral, SpectralType, SpectralVariable, convert};
@@ -90,6 +91,7 @@ use std::str::FromStr;
 
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, ShimError};
+use crate::wcs::Wcs;
 
 /// Speed of light in m/s, as in WCSLIB.
 const C: f64 = 299_792_458.0;
@@ -1596,6 +1598,69 @@ impl fmt::Debug for Spectral {
     }
 }
 
+impl Wcs {
+    /// Variable and algorithm of the spectral axis.
+    ///
+    /// With the reference value and [`RestValue`]
+    /// it gives the transformation of this axis alone, see
+    /// [`Spectral`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] if WCSLIB does not recognize the type.
+    #[doc(alias = "spc")]
+    pub fn spectral_type(&self) -> Result<Option<SpectralType>, Error> {
+        self.spectral_axis()
+            .map(|axis| self.ctype()[axis].parse())
+            .transpose()
+    }
+
+    /// Express the spectral axis in another variable. Wraps `wcssptr`.
+    ///
+    /// Pixels keep their physical meaning: an axis that is linear in
+    /// frequency stays so, and WCSLIB chooses the algorithm code of the new
+    /// [`ctype`](WcsParams::ctype) to match, such as `VOPT-F2W`. The unit
+    /// becomes the SI unit of the new variable. `SPECSYS`, `RESTFRQ` and
+    /// `RESTWAV` stay the same.
+    ///
+    /// WCSLIB does not convert `CNAMEi`, `CRDERi`, `CSYERi` and `CZPHSi` of
+    /// the axis. They still describe the old variable.
+    ///
+    /// ```
+    /// use wcslib_rust::spectral::SpectralVariable;
+    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let mut params = WcsParams::new(1)?;
+    /// params.set_ctype(&["FREQ"])?;
+    /// params.set_crval(&[1.42e9])?;
+    /// let mut wcs = params.set()?;
+    /// wcs.translate_spectral(SpectralVariable::VacuumWavelength)?;
+    /// assert_eq!(wcs.ctype(), ["WAVE-F2W"]);
+    /// let wave = wcs.pixel_to_world(&[0.0], PixelOrigin::FitsOneBased)?;
+    /// assert!((wave.coords[0] - 299_792_458.0 / 1.42e9).abs() < 1e-12);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] without a spectral axis, for a logarithmic
+    /// or tabular one, or if the translation needs a rest frequency or
+    /// wavelength that is not given. The WCS is unchanged after an error.
+    #[doc(alias = "wcssptr")]
+    pub fn translate_spectral(&mut self, variable: SpectralVariable) -> Result<(), Error> {
+        // WCSLIB fills in the code that fits the axis.
+        let mut ctype: [c_char; 9] = ffi::field_from_str(&format!("{}-???", variable.code()))?;
+        *self = self.changed("wcssptr", |wcs, error| {
+            // SAFETY: wcs is set up and exclusive. ctype has nine characters
+            // with its terminator.
+            unsafe { native::wcsr_ops_translate_spectral(wcs, ctype.as_mut_ptr(), error) }
+        })?;
+        Ok(())
+    }
+}
+
 fn spx_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
     // SAFETY: the shim accepts any status and returns a static text.
     let (kind, text) = unsafe {
@@ -1619,7 +1684,7 @@ fn spc_error(function: &'static str, status: c_int, error: ShimError) -> Library
 }
 
 mod native {
-    use std::ffi::{c_char, c_double, c_int};
+    use std::ffi::{c_char, c_double, c_int, c_void};
 
     use crate::ffi::ShimError;
 
@@ -1654,6 +1719,11 @@ mod native {
     ) -> c_int;
 
     unsafe extern "C" {
+        pub fn wcsr_ops_translate_spectral(
+            wcs: *mut c_void,
+            ctype: *mut c_char,
+            error: *mut ShimError,
+        ) -> c_int;
         pub fn wcsr_spx_text(status: c_int) -> *const c_char;
         pub fn wcsr_spc_text(status: c_int) -> *const c_char;
         pub fn wcsr_spx_kind(status: c_int) -> c_int;

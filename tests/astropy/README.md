@@ -31,7 +31,7 @@ This checks the Rust wrapper against Astropy's interface. Both use WCSLIB
 for projection mathematics. The crate's separate analytic tests exercise
 known sky positions and malformed inputs independently.
 
-`astropy_ops.rs` compares the operations of `wcslib_rust::ops` in the same
+`astropy_operations.rs` compares the operations on a whole `Wcs` in the same
 environment: sub-images, comparison, mixed solutions, spectral translation and
-bounds checks. Run it with `--test astropy_ops`. It uses `3d_cd.hdr` of Astropy
+bounds checks. Run it with `--test astropy_operations`. It uses `3d_cd.hdr` of Astropy
 and headers of its own.

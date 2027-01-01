@@ -2,10 +2,9 @@
 //! and against known values.
 
 use wcslib_rust::celestial::{Celestial, CelestialBuilder, LatpoleUse};
-use wcslib_rust::projection::{
-    BoundsChecks, Points, Projection, ProjectionBuilder, ProjectionCode,
-};
-use wcslib_rust::{Error, ErrorKind};
+use wcslib_rust::error::ErrorKind;
+use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib_rust::{Error, Points};
 
 fn grid() -> Vec<[f64; 2]> {
     (-18..=18)
@@ -49,7 +48,7 @@ fn agrees_with_projection_and_rotation() {
         let points = celestial.plane_to_sky(&plane).unwrap();
         assert!(points.status.contains(&0), "{case:?}");
 
-        let projection = celestial.projection().unwrap();
+        let projection = celestial.to_projection().unwrap();
         let Points {
             coords: native,
             status,
@@ -227,7 +226,7 @@ fn bounds_checks_can_change() {
     let points = tan.sky_to_plane(&far).unwrap();
     assert_eq!(points.status, [0]);
     assert!(points.coords[0].iter().all(|value| value.is_finite()));
-    assert_eq!(tan.projection().unwrap().bounds(), BoundsChecks::NONE);
+    assert_eq!(tan.to_projection().unwrap().bounds(), BoundsChecks::NONE);
     tan.set_bounds(BoundsChecks::ALL);
     assert_eq!(tan.sky_to_plane(&far).unwrap().status, [1]);
 }

@@ -3,8 +3,8 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::ErrorKind;
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
+use wcslib_rust::error::ErrorKind;
+use wcslib_rust::header::{ParseOptions, WcsHeader};
 use wcslib_rust::tabular::{TableAxis, Tabular};
 use wcslib_rust::{CelestialWcs, Error, Wcs, WcsParams};
 
@@ -233,8 +233,9 @@ fn inconsistent_table_parameters_are_errors() {
 mod header {
     use super::*;
     use common::{keyrec_cards, wcslib_test_text};
+    use wcslib_rust::PixelOrigin;
+    use wcslib_rust::keywords::{PsCard, PvCard};
     use wcslib_rust::tabular::{TableArray, TableData, TableRequest};
-    use wcslib_rust::{PixelOrigin, PsCard, PvCard};
 
     /// The arrays that WCSLIB's `twcstab.c` writes to its FITS file.
     fn twcstab_array(request: &TableRequest) -> Result<TableData, Error> {
@@ -361,7 +362,7 @@ mod header {
             assert!((first - second).abs() < 1e-8);
         }
 
-        let tables = wcs.tables().unwrap();
+        let tables = wcs.to_tables().unwrap();
         let widths: Vec<_> = tables.iter().map(Tabular::row_width).collect();
         assert_eq!(widths, [2, 3, 4]);
         assert_eq!(tables[2].coords(), TIME_COORDS);

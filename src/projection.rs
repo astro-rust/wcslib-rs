@@ -50,8 +50,10 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::str::FromStr;
 
+use crate::coordinates::Points;
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
+use crate::wcs::Wcs;
 
 /// Number of projection parameters, `PVi_0` to `PVi_29`.
 #[doc(alias = "PVN")]
@@ -393,24 +395,6 @@ impl ProjectionBuilder {
             settings.fiducial_given = 1;
         }
         Ok(settings)
-    }
-}
-
-/// Transformed points with a status for each.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Points {
-    /// Pairs in the order of the input. Invalid points hold NaN.
-    pub coords: Vec<[f64; 2]>,
-    /// 0 for a valid point, 1 for an invalid one.
-    pub status: Vec<u32>,
-}
-
-impl Points {
-    fn new(len: usize) -> Self {
-        Self {
-            coords: vec![[0.0; 2]; len],
-            status: vec![0; len],
-        }
     }
 }
 
@@ -776,6 +760,30 @@ pub(crate) fn finite_points(input: &[[f64; 2]], points: &mut [[f64; 2]; CHUNK]) 
     }
 }
 
+impl Wcs {
+    /// An independent copy of the map projection, with its name, properties
+    /// and parameters.
+    ///
+    /// `None` without celestial axes, and if they are linear or tabular.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    #[doc(alias = "prj")]
+    pub fn to_projection(&self) -> Result<Option<Projection>, Error> {
+        // SAFETY: self owns a struct that is set up.
+        let source = unsafe { native::wcsr_get_prj(self.as_ptr()) };
+        if source.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: the projection is set up. The shim returns an owned copy.
+        unsafe {
+            let copy = NonNull::new(native::wcsr_prj_copy(source)).ok_or(Error::Allocation)?;
+            Projection::from_native(copy).map(Some)
+        }
+    }
+}
+
 fn library_error(function: &'static str, status: c_int, error: ShimError) -> Error {
     // SAFETY: both functions accept any status and the text is static.
     let (kind, text) = unsafe {
@@ -850,7 +858,7 @@ impl Default for Info {
 }
 
 pub(crate) mod native {
-    use std::ffi::{c_char, c_double, c_int};
+    use std::ffi::{c_char, c_double, c_int, c_void};
 
     use super::{Info, Settings, ShimError};
 
@@ -865,6 +873,7 @@ pub(crate) mod native {
         pub fn wcsr_prj_code_count() -> c_int;
         #[cfg(test)]
         pub fn wcsr_prj_code(index: c_int) -> *const c_char;
+        pub fn wcsr_get_prj(wcs: *const c_void) -> *const Projection;
         pub fn wcsr_prj_text(status: c_int) -> *const c_char;
         pub fn wcsr_prj_kind(status: c_int) -> c_int;
         pub fn wcsr_prj_new(

@@ -2,10 +2,11 @@
 
 use std::fmt;
 
+use crate::coordinates::PixelOrigin;
 use crate::error::{CoordinateError, Error};
-use crate::header::header_constructors;
+use crate::header::parser::header_constructors;
 use crate::params::WcsParams;
-use crate::wcs::{Direction, PixelOrigin, Wcs};
+use crate::wcs::{Direction, Wcs};
 
 const SMALL_BATCH: usize = 16;
 const MEDIUM_BATCH: usize = 128;
@@ -38,7 +39,7 @@ pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 ///
 /// Read the primary representation of a header directly, or convert a [`Wcs`]
 /// with [`TryFrom`], for example an alternate representation of a
-/// [`WcsHeader`](crate::header_parse::WcsHeader).
+/// [`WcsHeader`](crate::header::WcsHeader).
 /// [`Self::as_wcs`] gives access to everything else, in the order of the FITS
 /// axes.
 ///

@@ -1,8 +1,9 @@
 //! Building a WCS from keyword values in one expression.
 
+use crate::alternate::Alternate;
 use crate::error::Error;
-use crate::header_parse::Alternate;
-use crate::params::{PsCard, PvCard, WcsParams};
+use crate::keywords::{PsCard, PvCard};
+use crate::params::WcsParams;
 use crate::wcs::Wcs;
 
 /// The keyword values of a new WCS. Created by [`Wcs::builder`].

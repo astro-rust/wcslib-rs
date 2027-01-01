@@ -1,0 +1,112 @@
+//! Comparison of two WCS. Wraps `wcscompare` of `wcs.h`.
+//!
+//! [`Wcs::compare`] does the work. This module holds its options.
+
+use std::ffi::c_int;
+
+use crate::error::Error;
+use crate::ffi::ShimError;
+use crate::wcs::{Wcs, check_status};
+
+/// How [`Wcs::compare`] treats the reference pixel `CRPIXj`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CrpixComparison {
+    /// The values must match.
+    #[default]
+    Match,
+    /// The values can differ by whole pixels, as for tiles of one map.
+    #[doc(alias = "WCSCOMPARE_TILING")]
+    Tiling,
+    /// The values are ignored.
+    #[doc(alias = "WCSCOMPARE_CRPIX")]
+    Ignore,
+}
+
+/// What [`Wcs::compare`] looks at. The default is everything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct CompareOptions {
+    /// Ignore keywords that do not change the transformation, such as
+    /// `DATE-OBS` or `EQUINOX`.
+    #[doc(alias = "WCSCOMPARE_ANCILLARY")]
+    pub ignore_ancillary: bool,
+    /// Treatment of the reference pixel.
+    pub crpix: CrpixComparison,
+}
+
+impl Wcs {
+    /// Whether two WCS have the same keyword values. Wraps `wcscompare`.
+    ///
+    /// The values are those after setup, so `CUNIT = 'arcsec'` can equal
+    /// `CUNIT = 'deg'`. Two numbers match if they differ by at most half of
+    /// `tolerance`, in the unit of the keyword. A tolerance of zero asks for
+    /// equal numbers.
+    ///
+    /// WCSLIB does not compare distortions. If a header gives a parameter
+    /// `PVi_m` or `PSi_m` twice with different values, its WCS does not even
+    /// equal itself. The setters refuse such parameters.
+    ///
+    /// ```
+    /// use wcslib_rust::compare::{CompareOptions, CrpixComparison};
+    /// use wcslib_rust::WcsParams;
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let map = WcsParams::new(2)?;
+    /// let mut tile = map.clone();
+    /// tile.set_crpix(&[-512.0, 0.0])?;
+    /// let (map, tile) = (map.set()?, tile.set()?);
+    /// assert!(!map.compare(&tile, CompareOptions::default(), 0.0)?);
+    /// let same_grid = CompareOptions { crpix: CrpixComparison::Tiling, ..Default::default() };
+    /// assert!(map.compare(&tile, same_grid, 0.0)?);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if the tolerance is negative, NaN
+    /// or infinite.
+    #[doc(alias = "wcscompare")]
+    pub fn compare(
+        &self,
+        other: &Self,
+        options: CompareOptions,
+        tolerance: f64,
+    ) -> Result<bool, Error> {
+        if !(tolerance.is_finite() && tolerance >= 0.0) {
+            return Err(Error::InvalidArgument(
+                "the tolerance is negative or not finite",
+            ));
+        }
+        let mut equal = 0;
+        // SAFETY: both structs are set up and only read.
+        let status = unsafe {
+            native::wcsr_ops_compare(
+                self.as_ptr(),
+                other.as_ptr(),
+                c_int::from(options.ignore_ancillary),
+                c_int::from(options.crpix == CrpixComparison::Tiling),
+                c_int::from(options.crpix == CrpixComparison::Ignore),
+                tolerance,
+                &mut equal,
+            )
+        };
+        check_status("wcscompare", status, ShimError::new())?;
+        Ok(equal != 0)
+    }
+}
+
+mod native {
+    use std::ffi::{c_double, c_int, c_void};
+
+    unsafe extern "C" {
+        pub fn wcsr_ops_compare(
+            a: *const c_void,
+            b: *const c_void,
+            ignore_ancillary: c_int,
+            ignore_tiling: c_int,
+            ignore_crpix: c_int,
+            tolerance: c_double,
+            equal: *mut c_int,
+        ) -> c_int;
+    }
+}

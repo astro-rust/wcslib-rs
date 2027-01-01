@@ -1,11 +1,12 @@
 //! Spectral variables and axes, with the arithmetic of WCSLIB's test programs
 //! `tspx.c`, `tspc.c`, `tspctrne.c`, `tspcspxe.c` and `tspcaips.c`.
 
+use wcslib_rust::Error;
+use wcslib_rust::error::ErrorKind;
 use wcslib_rust::spectral::{
     GrismParameters, RestValue, Spectral, SpectralAxis, SpectralType, SpectralVariable,
     SpectralVariables, convert, translate_aips,
 };
-use wcslib_rust::{Error, ErrorKind};
 
 use SpectralVariable::{
     AirWavelength, AngularFrequency, Beta, Energy, Frequency, OpticalVelocity, RadioVelocity,
@@ -30,7 +31,7 @@ fn one(from: SpectralVariable, to: SpectralVariable, rest: RestValue, value: f64
     result.values[0]
 }
 
-fn library_error<T: std::fmt::Debug>(result: Result<T, Error>) -> wcslib_rust::LibraryError {
+fn library_error<T: std::fmt::Debug>(result: Result<T, Error>) -> wcslib_rust::error::LibraryError {
     match result {
         Err(Error::Library(error)) => error,
         other => panic!("expected a library error, got {other:?}"),

@@ -69,10 +69,11 @@ use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
+use crate::coordinates::Coordinates;
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, ShimError};
 use crate::params::WcsParams;
-use crate::wcs::{Coordinates, Wcs};
+use crate::wcs::Wcs;
 
 /// Largest number of axes of one table.
 ///
@@ -982,7 +983,7 @@ impl Wcs {
     ///
     /// Returns an error if WCSLIB cannot allocate the copies.
     #[doc(alias = "tab")]
-    pub fn tables(&self) -> Result<Vec<Tabular>, Error> {
+    pub fn to_tables(&self) -> Result<Vec<Tabular>, Error> {
         (0..self.table_count())
             .map(|table| {
                 let width = self

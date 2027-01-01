@@ -248,3 +248,9 @@ void wcsr_lin_print(const struct linprm *lin)
 {
     linprt(lin);
 }
+
+int wcsr_lin_is_unity(const struct linprm *lin) { return lin->unity; }
+
+// naxis * naxis doubles, or null if the PC matrix is the unit matrix.
+const double *wcsr_lin_piximg(const struct linprm *lin) { return lin->piximg; }
+const double *wcsr_lin_imgpix(const struct linprm *lin) { return lin->imgpix; }

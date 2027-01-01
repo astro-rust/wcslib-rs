@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::header_parse::RejectedCard;
+use crate::header::RejectedCard;
 
 /// A failure of a whole call.
 ///
@@ -21,7 +21,7 @@ pub enum Error {
     /// Zero-based index of a malformed input card.
     InvalidCard(usize),
     /// WCSLIB rejected WCS cards of the header. Use
-    /// [`WcsHeader`](crate::header_parse::WcsHeader) to see all of them, or to
+    /// [`WcsHeader`](crate::header::WcsHeader) to see all of them, or to
     /// read the header regardless.
     RejectedWcsCards {
         /// Number of rejected cards.

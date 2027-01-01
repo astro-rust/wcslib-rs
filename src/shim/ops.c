@@ -15,11 +15,6 @@ const char *wcsr_ops_cname(const struct wcsprm *wcs, int index)
     return wcs->cname != NULL ? wcs->cname[index] : NULL;
 }
 
-int wcsr_ops_unity(const struct wcsprm *wcs)
-{
-    return wcs->lin.unity != 0;
-}
-
 // Extract the axes with the given distinct one-based numbers, zero for a new
 // axis. WCSLIB can write to axes. The result is not set up.
 int wcsr_ops_sub(const struct wcsprm *wcs, int count, int *axes,
@@ -109,11 +104,4 @@ int wcsr_ops_change_celestial(struct wcsprm *wcs, double lng2p1, double lat2p1,
 int wcsr_ops_print(const struct wcsprm *wcs)
 {
     return wcsprt(wcs);
-}
-
-int wcsr_ops_size(const struct wcsprm *wcs)
-{
-    int sizes[2];
-    wcssize(wcs, sizes);
-    return sizes[0] + sizes[1];
 }

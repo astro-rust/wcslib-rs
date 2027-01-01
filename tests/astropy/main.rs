@@ -2,8 +2,9 @@
 
 use std::{collections::BTreeSet, env, process::Command};
 
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
-use wcslib_rust::{CelestialWcs, CoordinateError, Error, PixelOrigin};
+use wcslib_rust::error::CoordinateError;
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::{CelestialWcs, Error, PixelOrigin};
 
 const SKY_TOLERANCE_DEG: f64 = 1e-8;
 const PIXEL_TOLERANCE: f64 = 1e-6;

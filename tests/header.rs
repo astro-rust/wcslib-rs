@@ -3,13 +3,12 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
-use wcslib_rust::header_parse::{Alternate, Columns, KeywordTypes, Location};
-use wcslib_rust::header_parse::{
-    FitsValue, ParseFlags, ParseOptions, RecordDefect, WcsHeader, fits_records,
+use wcslib_rust::header::{
+    Columns, FitsValue, KeywordTypes, Location, ParseFlags, ParseOptions, RecordDefect, WcsHeader,
+    WriteFlags, WriteOptions, fits_records,
 };
-use wcslib_rust::header_write::WriteFlags;
-use wcslib_rust::header_write::WriteOptions;
-use wcslib_rust::{Error, PixelOrigin, PsCard, Wcs, WcsParams};
+use wcslib_rust::keywords::PsCard;
+use wcslib_rust::{Alternate, Error, PixelOrigin, Wcs, WcsParams};
 
 const IMAGE: &str = "NAXIS   = 2\n\
     CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n\

@@ -1,9 +1,8 @@
 //! Map projections against WCSLIB's `tprj1.c` and against their formulas.
 
-use wcslib_rust::projection::{
-    BoundsChecks, Points, Projection, ProjectionBuilder, ProjectionCode,
-};
-use wcslib_rust::{Error, ErrorKind};
+use wcslib_rust::error::ErrorKind;
+use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib_rust::{Error, Points};
 
 const DEGREE: f64 = 180.0 / std::f64::consts::PI;
 

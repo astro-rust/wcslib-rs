@@ -18,8 +18,9 @@ use std::process::{Command, Stdio};
 
 use pih::pih_cards;
 use wcslib_rust::celestial::LatpoleUse;
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
-use wcslib_rust::{MatrixForm, Wcs, WcsParams};
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::keywords::MatrixForm;
+use wcslib_rust::{Wcs, WcsParams};
 
 /// Attribute name to printed value, as in `keywords.py`.
 type Values = BTreeMap<String, String>;
@@ -211,26 +212,38 @@ fn add_derived_values(values: &mut Values, wcs: &Wcs) {
     add("lat", index(wcs.latitude_axis()));
     add("spec", index(wcs.spectral_axis()));
     add("cubeface", index(wcs.cubeface_axis()));
-    add("axis_types", wcs.axis_types().text());
+    add(
+        "axis_types",
+        wcs.axes()
+            .iter()
+            .map(|axis| axis.code)
+            .collect::<Vec<_>>()
+            .text(),
+    );
     add("lngtyp", wcs.longitude_type().unwrap().text());
     add("lattyp", wcs.latitude_type().unwrap().text());
 
-    let linear = wcs.linear_setup();
-    if !linear.is_unity {
-        add("piximg_matrix", linear.pixel_to_intermediate.text());
-        add("imgpix_matrix", linear.intermediate_to_pixel.text());
+    let linear = wcs.to_linear().unwrap();
+    if !linear.is_unity() {
+        add("piximg_matrix", linear.matrix().text());
+        add("imgpix_matrix", linear.inverse_matrix().text());
     }
 
-    let celestial = wcs.celestial_setup().unwrap();
-    let [phi0, theta0] = celestial.fiducial_point;
-    let [longitude, latitude] = celestial.reference;
-    let poles = [longitude, latitude, celestial.lonpole, celestial.latpole];
-    let latpreq = match celestial.latpole_use {
+    let celestial = wcs.to_celestial().unwrap().unwrap();
+    let [phi0, theta0] = celestial.fiducial_point();
+    let [longitude, latitude] = celestial.reference();
+    let poles = [
+        longitude,
+        latitude,
+        celestial.lonpole(),
+        celestial.latpole(),
+    ];
+    let latpreq = match celestial.latpole_use() {
         LatpoleUse::NotRequired => 0,
         LatpoleUse::Disambiguation => 1,
         LatpoleUse::Specification => 2,
     };
-    let euler = celestial.euler_angles;
+    let euler = celestial.euler_angles();
     let euler = [
         euler.native_pole_longitude(),
         euler.native_pole_colatitude(),
@@ -240,14 +253,14 @@ fn add_derived_values(values: &mut Values, wcs: &Wcs) {
         add(&format!("{prefix}phi0"), phi0.text());
         add(&format!("{prefix}theta0"), theta0.text());
     }
-    add("cel_offset", celestial.has_offset.text());
-    add("cel.offset", celestial.has_offset.text());
+    add("cel_offset", celestial.has_offset().text());
+    add("cel.offset", celestial.has_offset().text());
     add("cel.ref", poles.text());
     add("cel.euler", euler.text());
     add("cel.latpreq", latpreq.text());
-    add("cel.isolat", celestial.preserves_latitude.text());
+    add("cel.isolat", celestial.preserves_latitude().text());
 
-    let projection = wcs.projection().unwrap().unwrap();
+    let projection = wcs.to_projection().unwrap().unwrap();
     let parameters: Vec<_> = projection
         .parameter_range()
         .map(|m| projection.parameter(m))

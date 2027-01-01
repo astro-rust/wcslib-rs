@@ -1,7 +1,8 @@
 //! Logarithmic axes, with the closure test of WCSLIB's `tlog.c`.
 
+use wcslib_rust::Error;
+use wcslib_rust::error::ErrorKind;
 use wcslib_rust::logarithmic::{intermediate_to_world, world_to_intermediate};
-use wcslib_rust::{Error, ErrorKind};
 
 #[test]
 fn closure_of_a_logarithmic_axis() {

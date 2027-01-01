@@ -85,7 +85,8 @@ This example constructs a TAN header, transforms a batch and round-trips the
 two valid rows.
 
 ```rust
-use wcslib_rust::{CoordinateError, PixelOrigin, CelestialWcs};
+use wcslib_rust::error::CoordinateError;
+use wcslib_rust::{CelestialWcs, PixelOrigin};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cards = [

@@ -1,5 +1,6 @@
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
-use wcslib_rust::{CelestialWcs, CoordinateError, PixelOrigin};
+use wcslib_rust::error::CoordinateError;
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::{CelestialWcs, PixelOrigin};
 
 pub const TAN: &str = include_str!("../tan.hdr");
 pub const ALTERNATE: &str = include_str!("../alternate.hdr");

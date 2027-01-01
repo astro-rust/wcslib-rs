@@ -8,7 +8,8 @@
 //! the distortions of [`distortion`](crate::distortion).
 //!
 //! ```
-//! use wcslib_rust::{PixelOrigin, linear::Linear};
+//! use wcslib_rust::linear::Linear;
+//! use wcslib_rust::PixelOrigin;
 //!
 //! // Two axes, rotated by 90 degrees, with 0.5 units per pixel.
 //! let linear = Linear::new(&[10.0, 20.0], &[0.0, -1.0, 1.0, 0.0], &[0.5, 0.5])?;
@@ -28,11 +29,14 @@ use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-use crate::distortion::{Distortion, DistortionParams, Stage};
+use crate::coordinates::{Coordinates, PixelOrigin};
+use crate::distortion::{
+    Distortion, DistortionParams, DistortionStatistics, Domain, Stage, sample,
+};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
 use crate::params::slice;
-use crate::wcs::{Coordinates, PixelOrigin, Wcs};
+use crate::wcs::Wcs;
 
 /// Rows in one call into the shim.
 const CHUNK: usize = 1 << 20;
@@ -104,9 +108,9 @@ impl Linear {
     /// `lindist`.
     ///
     /// ```
-    /// use wcslib_rust::PixelOrigin;
     /// use wcslib_rust::distortion::*;
     /// use wcslib_rust::linear::Linear;
+    /// use wcslib_rust::PixelOrigin;
     ///
     /// let mut params = DistortionParams::new(Stage::Prior, 2);
     /// params.axes[1] = Some(
@@ -180,6 +184,52 @@ impl Linear {
     pub fn cdelt(&self) -> &[f64] {
         // SAFETY: the struct holds naxis values. They do not change.
         unsafe { slice(native::wcsr_lin_cdelt(self.native.as_ptr()), self.naxis()) }
+    }
+
+    /// The matrix from pixel offsets to intermediate world coordinates in
+    /// row-major order: the product of `CDELTi` and `PCi_j`.
+    ///
+    /// With a distortion that follows the matrix, WCSLIB applies `CDELTi`
+    /// after the distortion and this is `PCi_j` alone.
+    #[doc(alias = "piximg")]
+    #[must_use]
+    pub fn matrix(&self) -> Vec<f64> {
+        // SAFETY: self owns a struct that is set up. The matrix is null or
+        // holds naxis * naxis values, unchanged while self is borrowed.
+        let matrix = unsafe { native::wcsr_lin_piximg(self.native.as_ptr()) };
+        self.stored_or_diagonal(matrix, |scale| scale)
+    }
+
+    /// The inverse of [`Self::matrix`].
+    #[doc(alias = "imgpix")]
+    #[must_use]
+    pub fn inverse_matrix(&self) -> Vec<f64> {
+        // SAFETY: as in matrix.
+        let matrix = unsafe { native::wcsr_lin_imgpix(self.native.as_ptr()) };
+        self.stored_or_diagonal(matrix, f64::recip)
+    }
+
+    /// Copy a matrix. WCSLIB stores none if `PCi_j` is the unit matrix.
+    fn stored_or_diagonal(&self, matrix: *const f64, element: impl Fn(f64) -> f64) -> Vec<f64> {
+        let naxis = self.naxis();
+        if !self.is_unity() {
+            // SAFETY: the callers pass null or naxis * naxis values.
+            return unsafe { slice(matrix, naxis * naxis) }.to_vec();
+        }
+        let is_sequent = self.sequent_distortion().is_some();
+        let mut diagonal = vec![0.0; naxis * naxis];
+        for (axis, &cdelt) in self.cdelt().iter().enumerate() {
+            diagonal[axis * (naxis + 1)] = if is_sequent { 1.0 } else { element(cdelt) };
+        }
+        diagonal
+    }
+
+    /// Whether the matrix [`pc`](Self::pc) is the unit matrix.
+    #[doc(alias = "unity")]
+    #[must_use]
+    pub fn is_unity(&self) -> bool {
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_lin_is_unity(self.native.as_ptr()) != 0 }
     }
 
     /// Whether the transformation has no distortions.
@@ -318,7 +368,7 @@ impl Linear {
         &self,
         domain: &[Domain],
         origin: PixelOrigin,
-    ) -> Result<WarpStatistics, Error> {
+    ) -> Result<DistortionStatistics, Error> {
         warp(self.native.as_ptr(), domain, origin)
     }
 
@@ -398,154 +448,12 @@ impl Wcs {
     }
 }
 
-/// How to sample a [`Domain`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Sampling {
-    /// Distance between samples.
-    Step(f64),
-    /// Number of samples from the start to the end.
-    Points(u32),
-}
-
-/// Range of coordinates on one axis for distortion statistics.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Domain {
-    /// First coordinate.
-    pub start: f64,
-    /// Last coordinate, not less than `start`.
-    pub end: f64,
-    /// Position of the samples in between.
-    pub sampling: Sampling,
-}
-
-impl Domain {
-    /// Sample the range at each integer distance from `start`.
-    #[must_use]
-    pub fn new(start: f64, end: f64) -> Self {
-        Self {
-            start,
-            end,
-            sampling: Sampling::Step(1.0),
-        }
-    }
-
-    /// Change the sampling.
-    #[must_use]
-    pub fn sampled(self, sampling: Sampling) -> Self {
-        Self { sampling, ..self }
-    }
-
-    /// The step for WCSLIB and an upper limit of the number of samples.
-    fn step(&self) -> Result<(f64, f64), Error> {
-        let span = self.end - self.start;
-        let (step, samples) = match self.sampling {
-            // A step beyond the end gives one sample.
-            _ if span == 0.0 => (1.0, 1.0),
-            Sampling::Points(1) => (2.0 * span, 1.0),
-            Sampling::Points(points) => (span / (f64::from(points) - 1.0), f64::from(points)),
-            Sampling::Step(step) => (step, span / step + 2.0),
-        };
-        let advances = |from: f64| from + step > from;
-        if span >= 0.0
-            && samples >= 1.0
-            && step.is_finite()
-            && advances(self.start)
-            && advances(self.end)
-        {
-            Ok((step, samples))
-        } else {
-            Err(Error::InvalidArgument(
-                "a domain for distortion statistics is empty or cannot be sampled",
-            ))
-        }
-    }
-}
-
-/// Size of a distortion, from the difference between distorted and
-/// undistorted coordinates at each sample.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WarpStatistics {
-    /// Number of samples.
-    pub samples: usize,
-    /// Measures of each axis.
-    pub axes: Vec<WarpMeasures>,
-    /// Measures of the length of the displacement over all axes.
-    pub total: WarpMeasures,
-}
-
-/// Measures of a set of displacements.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WarpMeasures {
-    /// Largest absolute value.
-    pub max: f64,
-    /// Mean value.
-    pub mean: f64,
-    /// Root mean square deviation from the mean.
-    pub rms: f64,
-}
-
-/// Output of `linwarp` and `diswarp`, with the total after the axes.
-pub(crate) struct RawStatistics {
-    pub(crate) samples: c_int,
-    pub(crate) max: Vec<f64>,
-    pub(crate) mean: Vec<f64>,
-    pub(crate) rms: Vec<f64>,
-}
-
-/// Check `domain`, let `call` compute the measures for its start, end and
-/// step, and convert them. `offset` is added to the coordinates.
-pub(crate) fn sample(
-    domain: &[Domain],
-    naxis: usize,
-    offset: f64,
-    call: impl FnOnce(&[f64], &[f64], &[f64], &mut RawStatistics) -> Result<(), Error>,
-) -> Result<WarpStatistics, Error> {
-    if domain.len() != naxis {
-        return Err(Error::InvalidArgument("expected one domain per axis"));
-    }
-    let mut steps = Vec::with_capacity(naxis);
-    let mut samples = 1.0;
-    let shifted = |axis: &Domain| Domain {
-        start: axis.start + offset,
-        end: axis.end + offset,
-        ..*axis
-    };
-    let domain: Vec<Domain> = domain.iter().map(shifted).collect();
-    for axis in &domain {
-        let (step, count) = axis.step()?;
-        steps.push(step);
-        samples *= count;
-    }
-    if samples > f64::from(c_int::MAX) {
-        return Err(Error::InvalidArgument("the domain has too many samples"));
-    }
-    let start: Vec<f64> = domain.iter().map(|axis| axis.start).collect();
-    let end: Vec<f64> = domain.iter().map(|axis| axis.end).collect();
-    let mut raw = RawStatistics {
-        samples: 0,
-        max: vec![0.0; naxis + 1],
-        mean: vec![0.0; naxis + 1],
-        rms: vec![0.0; naxis + 1],
-    };
-    call(&start, &end, &steps, &mut raw)?;
-    let measures = |index: usize| WarpMeasures {
-        max: raw.max[index],
-        mean: raw.mean[index],
-        rms: raw.rms[index],
-    };
-    Ok(WarpStatistics {
-        samples: usize::try_from(raw.samples).unwrap_or_default(),
-        axes: (0..naxis).map(measures).collect(),
-        total: measures(naxis),
-    })
-}
-
 /// Statistics of the distortions in the initialized `struct linprm`.
 pub(crate) fn warp(
     lin: *const c_void,
     domain: &[Domain],
     origin: PixelOrigin,
-) -> Result<WarpStatistics, Error> {
+) -> Result<DistortionStatistics, Error> {
     sample(
         domain,
         naxis_of(lin),
@@ -688,6 +596,9 @@ mod native {
         pub fn wcsr_lin_crpix(lin: *const c_void) -> *const f64;
         pub fn wcsr_lin_pc(lin: *const c_void) -> *const f64;
         pub fn wcsr_lin_cdelt(lin: *const c_void) -> *const f64;
+        pub fn wcsr_lin_piximg(lin: *const c_void) -> *const f64;
+        pub fn wcsr_lin_imgpix(lin: *const c_void) -> *const f64;
+        pub fn wcsr_lin_is_unity(lin: *const c_void) -> c_int;
         pub fn wcsr_lin_is_affine(lin: *const c_void) -> c_int;
         pub fn wcsr_lin_distortion(lin: *const c_void, sequence: c_int) -> *const c_void;
         pub fn wcsr_lin_transform(

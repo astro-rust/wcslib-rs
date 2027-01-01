@@ -1,32 +1,10 @@
-//! Writing a WCS as FITS header cards. Wraps `wcshdo` of `wcshdr.h`.
-//!
-//! ```
-//! use wcslib_rust::header_write::WriteOptions;
-//! use wcslib_rust::{Wcs, WcsParams};
-//!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
-//! let mut params = WcsParams::new(2)?;
-//! params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
-//! params.set_crpix(&[128.5, 128.5])?;
-//! params.set_crval(&[83.633, 22.014])?;
-//! params.set_cdelt(&[-0.02, 0.02])?;
-//! let wcs = params.set()?;
-//!
-//! let cards = wcs.to_header(&WriteOptions::new())?;
-//! let copy = Wcs::from_fits_cards(&cards)?;
-//! assert_eq!(copy.crval(), wcs.crval());
-//!
-//! let text = wcs.to_header_string(&WriteOptions::new().readable())?;
-//! assert!(text.contains("CRVAL1  =               83.633 / [deg] Coordinate value"));
-//! # Ok(())
-//! # }
-//! ```
+//! Writing a WCS as FITS header cards. Wraps `wcshdo`.
 
 use std::ptr;
 
 use crate::error::Error;
 use crate::ffi::{self, ShimError};
-use crate::header_parse::flags;
+use crate::header::flags;
 use crate::wcs::Wcs;
 
 flags! {
@@ -171,6 +149,28 @@ impl Wcs {
     ///   general polynomial (`TPD`).
     /// - Lookup tables of `-TAB` axes are not part of the header.
     ///
+    /// ```
+    /// use wcslib_rust::header::WriteOptions;
+    /// use wcslib_rust::{Wcs, WcsParams};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let mut params = WcsParams::new(2)?;
+    /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
+    /// params.set_crpix(&[128.5, 128.5])?;
+    /// params.set_crval(&[83.633, 22.014])?;
+    /// params.set_cdelt(&[-0.02, 0.02])?;
+    /// let wcs = params.set()?;
+    ///
+    /// let cards = wcs.to_header(&WriteOptions::new())?;
+    /// let copy = Wcs::from_fits_cards(&cards)?;
+    /// assert_eq!(copy.crval(), wcs.crval());
+    ///
+    /// let text = wcs.to_header_string(&WriteOptions::new().readable())?;
+    /// assert!(text.contains("CRVAL1  =               83.633 / [deg] Coordinate value"));
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for an unsupported number of digits,
@@ -306,7 +306,9 @@ mod native {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Error, ErrorKind, Wcs, WcsParams, header_write::WriteOptions};
+    use crate::error::ErrorKind;
+    use crate::header::WriteOptions;
+    use crate::{Error, Wcs, WcsParams};
 
     #[test]
     fn failure_of_wcshdo_is_an_error() {

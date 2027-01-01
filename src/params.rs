@@ -24,6 +24,7 @@ use std::ptr::{self, NonNull};
 
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError};
+use crate::keywords::{MatrixForm, PsCard, PvCard};
 use crate::wcs::Wcs;
 
 macro_rules! double {
@@ -310,44 +311,6 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
     }
 }
 
-/// The form in which the linear transformation is given.
-///
-/// See `altlin` in `wcs.h`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum MatrixForm {
-    /// `PCi_j` and `CDELTi`, the default.
-    #[default]
-    Pc,
-    /// `CDi_j`. `CDELTi` is ignored.
-    Cd,
-    /// `CROTAi` and `CDELTi`, the older AIPS convention.
-    Crota,
-}
-
-/// A numeric projection or coordinate parameter `PVi_m`. Wraps `struct pvcard`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[doc(alias = "pvcard")]
-pub struct PvCard {
-    /// FITS axis number `i`, counted from 1. Zero stands for the latitude axis.
-    pub axis: usize,
-    /// Parameter number `m`, at most 99.
-    pub index: usize,
-    /// Parameter value.
-    pub value: f64,
-}
-
-/// A text coordinate parameter `PSi_m`. Wraps `struct pscard`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[doc(alias = "pscard")]
-pub struct PsCard {
-    /// FITS axis number `i`, counted from 1.
-    pub axis: usize,
-    /// Parameter number `m`, at most 99.
-    pub index: usize,
-    /// Parameter value, at most 68 printable ASCII characters.
-    pub value: String,
-}
-
 /// The keyword values of a WCS, before setup. Wraps `struct wcsprm`.
 ///
 /// Parse a header or start from [`WcsParams::new`], change the values, then
@@ -626,7 +589,7 @@ impl WcsParams {
     ///
     /// Returns [`Error::InvalidArgument`] for any other value.
     pub fn set_velref(&mut self, value: i32) -> Result<(), Error> {
-        if !crate::header::is_velref(value) {
+        if !crate::header::parser::is_velref(value) {
             return Err(Error::InvalidArgument(
                 "VELREF is not a code of the AIPS convention",
             ));
@@ -687,7 +650,7 @@ impl WcsParams {
     /// Returns [`Error::InvalidWcsKey`] unless `key` is a space or an
     /// uppercase ASCII letter.
     pub fn set_alternate_key(&mut self, key: char) -> Result<(), Error> {
-        crate::header::check_key(key)?;
+        crate::Alternate::try_from(key)?;
         // SAFETY: self owns an initialized struct and key is ASCII.
         unsafe { native::wcsr_set_alt(self.as_mut_ptr(), key as c_int) };
         Ok(())

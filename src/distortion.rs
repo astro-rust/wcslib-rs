@@ -19,7 +19,8 @@
 //! # Distortions in a header
 //!
 //! ```
-//! use wcslib_rust::{PixelOrigin, Wcs, distortion::DistortionKind};
+//! use wcslib_rust::distortion::DistortionKind;
+//! use wcslib_rust::{PixelOrigin, Wcs};
 //!
 //! let cards = [
 //!     "NAXIS   = 2",
@@ -97,10 +98,11 @@ use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
+use crate::coordinates::{Coordinates, PixelOrigin};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, FIELD, ShimError};
-use crate::linear::{self, Domain, WarpStatistics};
-use crate::wcs::{Coordinates, PixelOrigin, Wcs};
+use crate::linear;
+use crate::wcs::Wcs;
 
 /// Place of a distortion in the chain from pixel to world coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -398,7 +400,7 @@ impl Wcs {
         &self,
         domain: &[Domain],
         origin: PixelOrigin,
-    ) -> Result<WarpStatistics, Error> {
+    ) -> Result<DistortionStatistics, Error> {
         linear::warp(self.lin_ptr(), domain, origin)
     }
 
@@ -423,6 +425,148 @@ impl Wcs {
         // SAFETY: self owns a struct that is set up.
         unsafe { native::wcsr_wcs_lin(self.as_ptr()) }
     }
+}
+
+/// How to sample a [`Domain`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sampling {
+    /// Distance between samples.
+    Step(f64),
+    /// Number of samples from the start to the end.
+    Points(u32),
+}
+
+/// Range of coordinates on one axis for distortion statistics.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Domain {
+    /// First coordinate.
+    pub start: f64,
+    /// Last coordinate, not less than `start`.
+    pub end: f64,
+    /// Position of the samples in between.
+    pub sampling: Sampling,
+}
+
+impl Domain {
+    /// Sample the range at each integer distance from `start`.
+    #[must_use]
+    pub fn new(start: f64, end: f64) -> Self {
+        Self {
+            start,
+            end,
+            sampling: Sampling::Step(1.0),
+        }
+    }
+
+    /// Change the sampling.
+    #[must_use]
+    pub fn sampled(self, sampling: Sampling) -> Self {
+        Self { sampling, ..self }
+    }
+
+    /// The step for WCSLIB and an upper limit of the number of samples.
+    fn step(&self) -> Result<(f64, f64), Error> {
+        let span = self.end - self.start;
+        let (step, samples) = match self.sampling {
+            // A step beyond the end gives one sample.
+            _ if span == 0.0 => (1.0, 1.0),
+            Sampling::Points(1) => (2.0 * span, 1.0),
+            Sampling::Points(points) => (span / (f64::from(points) - 1.0), f64::from(points)),
+            Sampling::Step(step) => (step, span / step + 2.0),
+        };
+        let advances = |from: f64| from + step > from;
+        if span >= 0.0
+            && samples >= 1.0
+            && step.is_finite()
+            && advances(self.start)
+            && advances(self.end)
+        {
+            Ok((step, samples))
+        } else {
+            Err(Error::InvalidArgument(
+                "a domain for distortion statistics is empty or cannot be sampled",
+            ))
+        }
+    }
+}
+
+/// Size of a distortion, from the difference between distorted and
+/// undistorted coordinates at each sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DistortionStatistics {
+    /// Number of samples.
+    pub samples: usize,
+    /// Measures of each axis.
+    pub axes: Vec<DistortionMeasures>,
+    /// Measures of the length of the displacement over all axes.
+    pub total: DistortionMeasures,
+}
+
+/// Measures of a set of displacements.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DistortionMeasures {
+    /// Largest absolute value.
+    pub max: f64,
+    /// Mean value.
+    pub mean: f64,
+    /// Root mean square deviation from the mean.
+    pub rms: f64,
+}
+
+/// Output of `linwarp` and `diswarp`, with the total after the axes.
+pub(crate) struct RawStatistics {
+    pub(crate) samples: c_int,
+    pub(crate) max: Vec<f64>,
+    pub(crate) mean: Vec<f64>,
+    pub(crate) rms: Vec<f64>,
+}
+
+/// Check `domain`, let `call` compute the measures for its start, end and
+/// step, and convert them. `offset` is added to the coordinates.
+pub(crate) fn sample(
+    domain: &[Domain],
+    naxis: usize,
+    offset: f64,
+    call: impl FnOnce(&[f64], &[f64], &[f64], &mut RawStatistics) -> Result<(), Error>,
+) -> Result<DistortionStatistics, Error> {
+    if domain.len() != naxis {
+        return Err(Error::InvalidArgument("expected one domain per axis"));
+    }
+    let mut steps = Vec::with_capacity(naxis);
+    let mut samples = 1.0;
+    let shifted = |axis: &Domain| Domain {
+        start: axis.start + offset,
+        end: axis.end + offset,
+        ..*axis
+    };
+    let domain: Vec<Domain> = domain.iter().map(shifted).collect();
+    for axis in &domain {
+        let (step, count) = axis.step()?;
+        steps.push(step);
+        samples *= count;
+    }
+    if samples > f64::from(c_int::MAX) {
+        return Err(Error::InvalidArgument("the domain has too many samples"));
+    }
+    let start: Vec<f64> = domain.iter().map(|axis| axis.start).collect();
+    let end: Vec<f64> = domain.iter().map(|axis| axis.end).collect();
+    let mut raw = RawStatistics {
+        samples: 0,
+        max: vec![0.0; naxis + 1],
+        mean: vec![0.0; naxis + 1],
+        rms: vec![0.0; naxis + 1],
+    };
+    call(&start, &end, &steps, &mut raw)?;
+    let measures = |index: usize| DistortionMeasures {
+        max: raw.max[index],
+        mean: raw.mean[index],
+        rms: raw.rms[index],
+    };
+    Ok(DistortionStatistics {
+        samples: usize::try_from(raw.samples).unwrap_or_default(),
+        axes: (0..naxis).map(measures).collect(),
+        total: measures(naxis),
+    })
 }
 
 /// Turn a status of `dis.h` into a result.
@@ -658,8 +802,8 @@ impl Distortion {
     ///
     /// As for [`Wcs::distortion_statistics`].
     #[doc(alias = "diswarp")]
-    pub fn statistics(&self, domain: &[Domain]) -> Result<WarpStatistics, Error> {
-        linear::sample(domain, self.naxis(), 0.0, |start, end, step, output| {
+    pub fn statistics(&self, domain: &[Domain]) -> Result<DistortionStatistics, Error> {
+        sample(domain, self.naxis(), 0.0, |start, end, step, output| {
             let mut error = ShimError::new();
             // SAFETY: the input arrays have naxis and the output arrays
             // naxis + 1 values.

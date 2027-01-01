@@ -5,14 +5,13 @@ mod common;
 mod pih;
 
 use pih::pih_cards;
-use wcslib_rust::Wcs;
 use wcslib_rust::celestial::{Celestial, LatpoleUse};
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
-use wcslib_rust::params_ext::{
-    AuxKeywords, CelestialSetup, LinearSetup, ObserverKeywords, SpectralFrameKeywords, TimeKeywords,
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::keywords::{
+    AuxKeywords, MatrixForm, ObserverKeywords, PvCard, SpectralFrameKeywords, TimeKeywords,
 };
 use wcslib_rust::projection::{ProjectionBuilder, ProjectionCode};
-use wcslib_rust::{Error, MatrixForm, PixelOrigin, PvCard, WcsParams};
+use wcslib_rust::{Error, PixelOrigin, Wcs, WcsParams};
 
 fn pih(key: char) -> WcsParams {
     WcsHeader::parse(&pih_cards(), &ParseOptions::default())
@@ -237,18 +236,18 @@ fn derived_values_describe_the_wcslib_test_header() {
     let wcs = pih('A').set().unwrap();
     assert_eq!(wcs.longitude_type(), Some("RA"));
     assert_eq!(wcs.latitude_type(), Some("DEC"));
-    let celestial = wcs.celestial_setup().unwrap();
-    assert_eq!(celestial.reference, [150.0, -30.0]);
-    assert_eq!(celestial.fiducial_point, [0.0, 90.0]);
-    assert_eq!(celestial.lonpole, 195.0);
+    let celestial = wcs.to_celestial().unwrap().unwrap();
+    assert_eq!(celestial.reference(), [150.0, -30.0]);
+    assert_eq!(celestial.fiducial_point(), [0.0, 90.0]);
+    assert_eq!(celestial.lonpole(), 195.0);
     // A zenithal projection has its native pole at the reference point.
-    assert_eq!(celestial.latpole, -30.0);
-    assert_eq!(celestial.latpole_use, LatpoleUse::NotRequired);
-    assert_eq!(celestial.euler_angles.native_pole_longitude(), 150.0);
-    assert_eq!(celestial.euler_angles.native_pole_colatitude(), 120.0);
-    assert_eq!(celestial.euler_angles.celestial_pole_longitude(), 195.0);
-    assert!(!celestial.has_offset && !celestial.preserves_latitude);
-    let projection = wcs.projection().unwrap().unwrap();
+    assert_eq!(celestial.latpole(), -30.0);
+    assert_eq!(celestial.latpole_use(), LatpoleUse::NotRequired);
+    assert_eq!(celestial.euler_angles().native_pole_longitude(), 150.0);
+    assert_eq!(celestial.euler_angles().native_pole_colatitude(), 120.0);
+    assert_eq!(celestial.euler_angles().celestial_pole_longitude(), 195.0);
+    assert!(!celestial.has_offset() && !celestial.preserves_latitude());
+    let projection = wcs.to_projection().unwrap().unwrap();
     assert_eq!(projection.code(), ProjectionCode::Szp);
     assert_eq!(projection.name(), "slant zenithal perspective");
     assert_eq!(
@@ -263,12 +262,12 @@ fn derived_values_describe_the_wcslib_test_header() {
     // ZPN with a CD matrix.
     let wcs = pih('I').set().unwrap();
     assert_eq!(wcs.matrix_form(), MatrixForm::Cd);
-    let projection = wcs.projection().unwrap().unwrap();
+    let projection = wcs.to_projection().unwrap().unwrap();
     assert_eq!(projection.code(), ProjectionCode::Zpn);
     assert_eq!(projection.parameter(3), Some(0.333333333));
-    let linear = wcs.linear_setup();
-    let (forward, inverse) = (&linear.pixel_to_intermediate, &linear.intermediate_to_pixel);
-    assert!(!linear.is_unity && linear.is_affine);
+    let linear = wcs.to_linear().unwrap();
+    let (forward, inverse) = (linear.matrix(), linear.inverse_matrix());
+    assert!(!linear.is_unity() && linear.is_affine());
     assert_eq!(forward[..2], [-0.086602540, -0.05]);
     assert_eq!(forward[15], 0.01);
     for i in 0..4 {
@@ -288,23 +287,18 @@ fn a_linear_wcs_has_scales_and_no_celestial_values() {
     params.set_cdelt(&[0.5, -4.0]).unwrap();
     let wcs = params.set().unwrap();
     assert_eq!(wcs.longitude_type(), None);
-    assert_eq!(wcs.celestial_setup(), None);
-    assert!(wcs.projection().unwrap().is_none());
+    assert!(wcs.to_celestial().unwrap().is_none());
+    assert!(wcs.to_projection().unwrap().is_none());
     assert_eq!(wcs.spectral_type(), Ok(None));
-    assert_eq!(
-        wcs.linear_setup(),
-        LinearSetup {
-            pixel_to_intermediate: vec![0.5, 0.0, 0.0, -4.0],
-            intermediate_to_pixel: vec![2.0, 0.0, 0.0, -0.25],
-            is_unity: true,
-            is_affine: true,
-        }
-    );
+    let linear = wcs.to_linear().unwrap();
+    assert_eq!(linear.matrix(), [0.5, 0.0, 0.0, -4.0]);
+    assert_eq!(linear.inverse_matrix(), [2.0, 0.0, 0.0, -0.25]);
+    assert!(linear.is_unity() && linear.is_affine());
 }
 
 /// The setup of a whole WCS against a celestial transformation on its own.
 #[test]
-fn celestial_setup_agrees_with_a_standalone_transformation() {
+fn celestial_part_agrees_with_a_standalone_transformation() {
     use LatpoleUse::{Disambiguation, Specification};
     // CRVAL, LONPOLE, LATPOLE, PV1_1 and PV1_2 with an offset, use of LATPOLE,
     // and whether the native and celestial axes coincide.
@@ -343,25 +337,20 @@ fn celestial_setup_agrees_with_a_standalone_transformation() {
         }
         let wcs = params.set().unwrap();
         let expected = builder.build().unwrap();
-        let actual = wcs.celestial_setup().unwrap();
-        assert_eq!(
-            actual,
-            CelestialSetup {
-                reference: crval,
-                lonpole,
-                latpole: expected.latpole(),
-                latpole_use,
-                fiducial_point: fiducial.unwrap_or([0.0, 0.0]),
-                has_offset: fiducial.is_some(),
-                euler_angles: expected.euler_angles(),
-                preserves_latitude,
-            }
-        );
+        let actual = wcs.to_celestial().unwrap().unwrap();
+        assert_eq!(actual.reference(), crval);
+        assert_eq!(actual.lonpole(), lonpole);
+        assert_eq!(actual.latpole(), expected.latpole());
+        assert_eq!(actual.latpole_use(), latpole_use);
+        assert_eq!(actual.fiducial_point(), fiducial.unwrap_or([0.0, 0.0]));
+        assert_eq!(actual.has_offset(), fiducial.is_some());
+        assert_eq!(actual.euler_angles(), expected.euler_angles());
+        assert_eq!(actual.preserves_latitude(), preserves_latitude);
         assert_eq!(expected.latpole_use(), latpole_use);
         assert_eq!(expected.preserves_latitude(), preserves_latitude);
         assert_eq!(
-            wcs.projection().unwrap().unwrap().offset(),
-            expected.projection().unwrap().offset()
+            wcs.to_projection().unwrap().unwrap().offset(),
+            expected.to_projection().unwrap().offset()
         );
     }
 }
@@ -379,8 +368,8 @@ fn linear_celestial_axes_have_types_but_no_projection() {
         [wcs.longitude_type(), wcs.latitude_type()],
         [Some("RA"), Some("DEC")]
     );
-    assert_eq!(wcs.celestial_setup(), None);
-    assert!(wcs.projection().unwrap().is_none());
+    assert!(wcs.to_celestial().unwrap().is_none());
+    assert!(wcs.to_projection().unwrap().is_none());
 }
 
 /// WCSLIB applies `CDELT` after a distortion that follows the matrix.
@@ -404,15 +393,11 @@ PV2_1   = 1.0
     ] {
         let cards = common::cards(&format!("{header}{matrix}"));
         let wcs = Wcs::from_fits_cards(&cards).unwrap();
-        assert_eq!(
-            wcs.linear_setup(),
-            LinearSetup {
-                pixel_to_intermediate: forward.to_vec(),
-                intermediate_to_pixel: inverse.to_vec(),
-                is_unity: matrix.is_empty(),
-                is_affine: false,
-            }
-        );
+        let linear = wcs.to_linear().unwrap();
+        assert_eq!(linear.matrix(), forward);
+        assert_eq!(linear.inverse_matrix(), inverse);
+        assert_eq!(linear.is_unity(), matrix.is_empty());
+        assert!(!linear.is_affine());
     }
 }
 

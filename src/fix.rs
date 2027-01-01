@@ -6,8 +6,8 @@
 //! [`set`](WcsParams::set). Astropy does the same in `WCS(header, fix=True)`.
 //!
 //! ```
-//! use wcslib_rust::WcsParams;
 //! use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer};
+//! use wcslib_rust::WcsParams;
 //!
 //! # fn main() -> Result<(), wcslib_rust::Error> {
 //! let mut header = String::new();
@@ -448,8 +448,8 @@ impl WcsParams {
     /// an error they stay as they were.
     ///
     /// ```
-    /// use wcslib_rust::WcsParams;
     /// use wcslib_rust::fix::SplitCdOptions;
+    /// use wcslib_rust::WcsParams;
     ///
     /// # fn main() -> Result<(), wcslib_rust::Error> {
     /// let (sin, cos) = 30_f64.to_radians().sin_cos();

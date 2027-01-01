@@ -10,7 +10,7 @@
 //!   [`translate`].
 //!
 //! ```
-//! use wcslib_rust::units::{self, AmbiguousUnits};
+//! use wcslib_rust::units::{AmbiguousUnits, self};
 //!
 //! let to_si = units::conversion("km/s", "m/s")?;
 //! assert_eq!(to_si.apply(2.5), 2500.0);
@@ -170,7 +170,7 @@ impl ParsedUnit {
 /// unit inside: `log(m)^2` is read as `log(m2)`.
 ///
 /// ```
-/// use wcslib_rust::units::{self, Dimension};
+/// use wcslib_rust::units::{Dimension, self};
 ///
 /// let unit = units::parse("mJy/beam")?;
 /// assert!((unit.scale / 1e-29 - 1.0).abs() < 1e-14);
@@ -414,7 +414,7 @@ pub struct Translation {
 /// A blank after a number or a closing parenthesis means multiplication.
 ///
 /// ```
-/// use wcslib_rust::units::{self, AmbiguousUnits};
+/// use wcslib_rust::units::{AmbiguousUnits, self};
 ///
 /// let unit = units::translate("KM/S", AmbiguousUnits::AS_TIME)?;
 /// assert_eq!(unit.unit, "km/s");
