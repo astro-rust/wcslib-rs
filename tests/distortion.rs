@@ -755,3 +755,69 @@ fn wat_strings_give_the_same_or_are_refused() {
         }
     }
 }
+
+#[test]
+#[ignore = "needs the WATi_m type check of 2027-01-01 in the bundled WCSLIB"]
+fn wat_strings_of_an_unknown_polynomial_are_refused() {
+    for kind in [0, 4, 11, 33] {
+        let header = with_wat("TNX.keyrec", |string| {
+            let changed = string.replacen("\"1. ", &format!("\"{kind}. "), 1);
+            assert_ne!(changed, string);
+            // A short last card, which gets blanks at its end.
+            pieces_at_blanks(&changed, 60)
+        });
+        let result = Wcs::from_header_cards(&header);
+        assert!(result.is_err(), "{kind}: {result:?}");
+    }
+}
+
+/// TPV of a pixel list and of an image array in a binary table.
+#[test]
+#[ignore = "needs TPV keywords for tables of 2027-01-01 in the bundled WCSLIB"]
+fn tpv_in_a_table_is_written_with_its_keywords() {
+    let list = "TCTYP11 = 'RA---TPV'\nTCTYP12 = 'DEC--TPV'\nTCRVL11 = 150.0\nTCRVL12 = -30.0\n\
+                TCRPX11 = 50.0\nTCRPX12 = 50.0\nTCDLT11 = -0.01\nTCDLT12 = 0.01\n";
+    let array = "WCAX5   = 2\n1CTYP5  = 'RA---TPV'\n2CTYP5  = 'DEC--TPV'\n1CRVL5  = 150.0\n\
+                 2CRVL5  = -30.0\n1CRPX5  = 50.0\n2CRPX5  = 50.0\n1CDLT5  = -0.01\n2CDLT5  = 0.01\n";
+    for (header, parameters, keyword) in [
+        (list, "", "TV11_1"),
+        (list, "TV11_4  = 0.1\nTV12_10 = 0.2\n", "TV12_10"),
+        (array, "", "1V5_1"),
+        (array, "1V5_4   = 0.1\n2V5_10  = 0.2\n", "2V5_10"),
+    ] {
+        let read = |cards: &[[u8; 80]]| {
+            let header = WcsHeader::parse_table_cards(cards, &ParseOptions::standard()).unwrap();
+            assert_eq!(header.representations().len(), 1, "{keyword}");
+            let (_, params) = header.iter().next().unwrap();
+            params.unwrap().into_wcs().unwrap()
+        };
+        let wcs = read(&cards(&format!("{header}{parameters}")));
+        let written = wcs.to_header().unwrap();
+        assert!(names(&written, keyword), "{keyword}");
+        assert!(!names(&written, "PV"), "{keyword}");
+        let again = read(&written);
+        let world = |wcs: &Wcs| wcs.pixel_to_world(&[10.0, 80.0], FITS).unwrap();
+        assert_near(
+            world(&again).values().try_into().unwrap(),
+            world(&wcs).values().try_into().unwrap(),
+        );
+    }
+}
+
+/// SIP has two axes, also if the header names one only.
+#[test]
+fn sip_provides_the_second_axis() {
+    let one =
+        "CTYPE1  = 'LINEAR'\nCRPIX1  = 5.0\nCDELT1  = 2.0\nA_2_0   = 1.0E-3\nA_0_2   = 1.0E-4\n";
+    let read = |text: String| Wcs::from_header_cards(&cards(&text)).unwrap();
+    let short = read(format!("NAXIS   = 1\n{one}"));
+    let complete = read(format!(
+        "NAXIS   = 2\n{one}CRPIX2  = 0.0\nCRVAL2  = 0.0\nCDELT2  = 1.0\n"
+    ));
+    let pixels = [15.0, 20.0];
+    let world = short.pixel_to_world(&pixels, FITS).unwrap();
+    assert_eq!(world, complete.pixel_to_world(&pixels, FITS).unwrap());
+    // 2 (10 + 0.001 * 10^2 + 0.0001 * 20^2)
+    assert!((world.values()[0] - 20.28).abs() < 1e-12);
+    assert_eq!(world.values()[1], 20.0);
+}
