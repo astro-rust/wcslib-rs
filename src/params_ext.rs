@@ -53,7 +53,7 @@ use std::ptr::NonNull;
 use crate::celestial::LatpoleUse;
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError};
-use crate::params::{WcsParams, axis_texts, check_count, slice};
+use crate::params::{Keyword, WcsParams, axis_texts, check_count, keyword, slice};
 use crate::projection::{self, Projection};
 use crate::spectral::SpectralType;
 use crate::sphere::EulerAngles;
@@ -83,16 +83,17 @@ macro_rules! axis_optional_doubles {
         /// # Errors
         ///
         /// Returns [`Error::InvalidArgument`] unless there is one element per
-        /// axis.
+        /// axis, `None` or finite.
         pub fn $set(&mut self, values: &[Option<f64>]) -> Result<(), Error> {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, values: *const f64);
             }
-            check_count(values.len(), self.naxis())?;
             let values: Vec<f64> = values
                 .iter()
                 .map(|value| value.unwrap_or_else(ffi::undefined))
                 .collect();
+            keyword!($get).check_count(values.len(), self.naxis())?;
+            keyword!($get).check_finite(&values)?;
             // SAFETY: values has the naxis elements that the shim copies.
             unsafe { $c_set(self.as_mut_ptr(), values.as_ptr()) };
             Ok(())
@@ -109,7 +110,7 @@ trait Value: Sized {
     ///
     /// `raw` must come from the getter of a `wcsprm` member of this type.
     unsafe fn from_raw(raw: Self::Raw) -> Self;
-    fn check(&self) -> Result<Self::Checked, Error>;
+    fn check(&self, keyword: Keyword) -> Result<Self::Checked, Error>;
     /// The argument for the setter, valid while `checked` is.
     fn to_raw(checked: &Self::Checked) -> Self::Raw;
 }
@@ -122,8 +123,10 @@ impl Value for Option<f64> {
         ffi::defined(raw)
     }
 
-    fn check(&self) -> Result<f64, Error> {
-        Ok(self.unwrap_or_else(ffi::undefined))
+    fn check(&self, keyword: Keyword) -> Result<f64, Error> {
+        let value = self.unwrap_or_else(ffi::undefined);
+        keyword.check_finite(&[value])?;
+        Ok(value)
     }
 
     fn to_raw(checked: &f64) -> f64 {
@@ -140,8 +143,8 @@ impl Value for String {
         ffi::string_from_field(unsafe { slice(raw, FIELD) })
     }
 
-    fn check(&self) -> Result<[c_char; FIELD], Error> {
-        ffi::field_from_str(self)
+    fn check(&self, keyword: Keyword) -> Result<[c_char; FIELD], Error> {
+        keyword.field(self)
     }
 
     fn to_raw(checked: &[c_char; FIELD]) -> *const c_char {
@@ -183,7 +186,7 @@ macro_rules! keyword_group {
                 unsafe extern "C" {
                     $(fn $c_set(wcs: *mut std::ffi::c_void, value: <$type as Value>::Raw);)*
                 }
-                $(let $field = self.$field.check()?;)*
+                $(let $field = self.$field.check(keyword!($field))?;)*
                 // SAFETY: params owns a valid struct, borrowed exclusively.
                 // Text arguments point to the FIELD characters that the shim
                 // copies.

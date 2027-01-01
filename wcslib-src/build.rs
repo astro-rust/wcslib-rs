@@ -14,6 +14,7 @@ fn main() {
         env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1")
     };
     if bundled {
+        println!("cargo::metadata=bundled=1");
         println!("cargo::rerun-if-changed=wcslib");
     }
     if fixes {
