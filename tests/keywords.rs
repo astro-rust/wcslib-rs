@@ -14,7 +14,7 @@ use wcslib_rust::projection::{ProjectionBuilder, ProjectionCode};
 use wcslib_rust::{Error, PixelOrigin, Wcs, WcsParams};
 
 fn pih(key: char) -> WcsParams {
-    WcsHeader::parse(&pih_cards(), &ParseOptions::default())
+    WcsHeader::parse_cards(&pih_cards(), &ParseOptions::default())
         .unwrap()
         .params(key)
         .unwrap()
@@ -100,8 +100,8 @@ fn reads_the_keywords_of_the_wcslib_test_header() {
         assert_eq!(params.time_keywords(), pih_time(), "{key:?}");
         assert_eq!(params.observer_keywords(), pih_observer(), "{key:?}");
         assert_eq!(params.aux_keywords(), pih_aux(), "{key:?}");
-        assert_eq!(params.colnum(), None);
-        assert_eq!(params.colax(), [None; 4]);
+        assert_eq!(params.image_array_column(), None);
+        assert_eq!(params.pixel_list_columns(), [None; 4]);
     }
 
     let linear = pih('A');
@@ -139,7 +139,7 @@ fn written_keywords_survive_the_setup_and_do_not_change_the_transform() {
     params.set_cdelt(&[-0.1, 0.1, 1e-3, 0.01]).unwrap();
     params.set_crval(&[150.0, -30.0, 0.2, 0.0]).unwrap();
     let pixels = [10.0, 20.0, 3.0, 5.0];
-    let plain = params.clone().set().unwrap();
+    let plain = params.clone().into_wcs().unwrap();
     let expected = plain
         .pixel_to_world(&pixels, PixelOrigin::ZeroBased)
         .unwrap();
@@ -164,9 +164,9 @@ fn written_keywords_survive_the_setup_and_do_not_change_the_transform() {
         .unwrap();
     params.set_czphs(&[None, None, None, Some(3.0)]).unwrap();
     params.set_cperi(&[None, None, None, Some(4.0)]).unwrap();
-    params.set_colnum(Some(999)).unwrap();
+    params.set_image_array_column(Some(999)).unwrap();
     params
-        .set_colax(&[Some(1), Some(2), None, Some(7)])
+        .set_pixel_list_columns(&[Some(1), Some(2), None, Some(7)])
         .unwrap();
     params.set_time_keywords(&pih_time()).unwrap();
     params.set_observer_keywords(&pih_observer()).unwrap();
@@ -175,14 +175,14 @@ fn written_keywords_survive_the_setup_and_do_not_change_the_transform() {
         .unwrap();
     params.set_aux_keywords(&pih_aux()).unwrap();
 
-    let wcs = params.set().unwrap().clone();
+    let wcs = params.into_wcs().unwrap().clone();
     assert_eq!(wcs.cname(), cname);
     assert_eq!(wcs.crder(), ERRORS);
     assert_eq!(wcs.csyer(), [Some(1.0), None, Some(2.0), None]);
     assert_eq!(wcs.czphs(), [None, None, None, Some(3.0)]);
     assert_eq!(wcs.cperi(), [None, None, None, Some(4.0)]);
-    assert_eq!(wcs.colnum(), Some(999));
-    assert_eq!(wcs.colax(), [Some(1), Some(2), None, Some(7)]);
+    assert_eq!(wcs.image_array_column(), Some(999));
+    assert_eq!(wcs.pixel_list_columns(), [Some(1), Some(2), None, Some(7)]);
     assert_eq!(wcs.time_keywords(), pih_time());
     assert_eq!(wcs.observer_keywords(), pih_observer());
     assert_eq!(wcs.spectral_frame_keywords(), pih_spectral_frame());
@@ -225,15 +225,17 @@ fn an_invalid_keyword_changes_nothing() {
         Err(Error::InvalidArgument("`timepixr` needs finite values"))
     );
     assert_eq!(params.time_keywords(), TimeKeywords::default());
-    assert!(is_invalid(params.set_colax(&[Some(1), Some(0)])));
-    assert!(is_invalid(params.set_colnum(Some(1000))));
-    assert_eq!(params.colax(), [None; 2]);
+    assert!(is_invalid(
+        params.set_pixel_list_columns(&[Some(1), Some(0)])
+    ));
+    assert!(is_invalid(params.set_image_array_column(Some(1000))));
+    assert_eq!(params.pixel_list_columns(), [None; 2]);
 }
 
 #[test]
 fn derived_values_describe_the_wcslib_test_header() {
     // SZP with PV1_1 to PV1_4 and a PC matrix.
-    let wcs = pih('A').set().unwrap();
+    let wcs = pih('A').into_wcs().unwrap();
     assert_eq!(wcs.longitude_type(), Some("RA"));
     assert_eq!(wcs.latitude_type(), Some("DEC"));
     let celestial = wcs.to_celestial().unwrap().unwrap();
@@ -260,7 +262,7 @@ fn derived_values_describe_the_wcslib_test_header() {
     );
 
     // ZPN with a CD matrix.
-    let wcs = pih('I').set().unwrap();
+    let wcs = pih('I').into_wcs().unwrap();
     assert_eq!(wcs.matrix_form(), MatrixForm::Cd);
     let projection = wcs.to_projection().unwrap().unwrap();
     assert_eq!(projection.code(), ProjectionCode::Zpn);
@@ -285,7 +287,7 @@ fn derived_values_describe_the_wcslib_test_header() {
 fn a_linear_wcs_has_scales_and_no_celestial_values() {
     let mut params = WcsParams::new(2).unwrap();
     params.set_cdelt(&[0.5, -4.0]).unwrap();
-    let wcs = params.set().unwrap();
+    let wcs = params.into_wcs().unwrap();
     assert_eq!(wcs.longitude_type(), None);
     assert!(wcs.to_celestial().unwrap().is_none());
     assert!(wcs.to_projection().unwrap().is_none());
@@ -335,7 +337,7 @@ fn celestial_part_agrees_with_a_standalone_transformation() {
                 .unwrap();
             builder = builder.phi0(phi0).theta0(theta0).offset(true);
         }
-        let wcs = params.set().unwrap();
+        let wcs = params.into_wcs().unwrap();
         let expected = builder.build().unwrap();
         let actual = wcs.to_celestial().unwrap().unwrap();
         assert_eq!(actual.reference(), crval);
@@ -359,7 +361,7 @@ fn celestial_part_agrees_with_a_standalone_transformation() {
 fn linear_celestial_axes_have_types_but_no_projection() {
     let mut params = WcsParams::new(2).unwrap();
     params.set_ctype(&["DEC", "RA"]).unwrap();
-    let wcs = params.set().unwrap();
+    let wcs = params.into_wcs().unwrap();
     assert_eq!(
         [wcs.longitude_axis(), wcs.latitude_axis()],
         [Some(1), Some(0)]
@@ -392,7 +394,7 @@ PV2_1   = 1.0
         (rotation, [0.0, 2.0, -4.0, 0.0], [0.0, -0.25, 0.5, 0.0]),
     ] {
         let cards = common::cards(&format!("{header}{matrix}"));
-        let wcs = Wcs::from_fits_cards(&cards).unwrap();
+        let wcs = Wcs::from_header_cards(&cards).unwrap();
         let linear = wcs.to_linear().unwrap();
         assert_eq!(linear.matrix(), forward);
         assert_eq!(linear.inverse_matrix(), inverse);
@@ -412,11 +414,11 @@ CRDER1  = 0.25
 CSYER1  = 0.5
 JDREF   = 2435884.125
 ";
-    let params = WcsParams::from_fits_cards(&common::cards(header)).unwrap();
+    let params = WcsParams::from_header_cards(&common::cards(header)).unwrap();
     let time = params.time_keywords();
     assert_eq!([time.mjdrefi, time.mjdreff], [Some(35883.0), Some(0.625)]);
 
-    let wcs = params.set().unwrap();
+    let wcs = params.into_wcs().unwrap();
     assert_eq!(wcs.cunit(), ["Hz"]);
     assert_eq!(wcs.crder(), [Some(2.5e5)]);
     assert_eq!(wcs.csyer(), [Some(5e5)]);

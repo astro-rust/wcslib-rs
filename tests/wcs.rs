@@ -7,7 +7,7 @@ use wcslib_rust::error::{ErrorKind, LibraryError};
 use wcslib_rust::keywords::{MatrixForm, PsCard, PvCard};
 use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
 
-const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+const FITS: PixelOrigin = PixelOrigin::OneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
 
 const SKY: &str = "\
@@ -47,7 +47,7 @@ fn assert_near(actual: &[f64], expected: &[f64], tolerance: f64) {
 
 #[test]
 fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
-    let image = CelestialWcs::from_fits_cards(&cards(SKY)).unwrap();
+    let image = CelestialWcs::from_header_cards(&cards(SKY)).unwrap();
     let sky_pixels: Vec<[f64; 2]> = (0..700)
         .map(|i| [f64::from(i % 29) * 9.0, f64::from(i / 29) * 5.0])
         .collect();
@@ -91,7 +91,7 @@ fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
 
 #[test]
 fn invalid_rows_hold_nan_and_keep_their_place() {
-    let wcs = Wcs::from_fits_cards(&cards(&format!("{SKY}{FREQUENCY}"))).unwrap();
+    let wcs = Wcs::from_header_cards(&cards(&format!("{SKY}{FREQUENCY}"))).unwrap();
     let good = [128.5, 64.0, 3.0];
     // Rows in three chunks of the largest scratch size. Outside the sphere
     // both sky axes are invalid, NaN flags only its own axis.
@@ -176,7 +176,7 @@ fn parameters_and_header_describe_the_same_wcs() {
         .unwrap();
 
     let pixels = [1.0, 1.0, 200.0, 17.0, 64.0, 250.0];
-    let header = Wcs::from_fits_cards(&cards(SKY)).unwrap();
+    let header = Wcs::from_header_cards(&cards(SKY)).unwrap();
     let expected = header.pixel_to_world(&pixels, FITS).unwrap();
     for (params, form) in [
         (pc, MatrixForm::Pc),
@@ -184,7 +184,7 @@ fn parameters_and_header_describe_the_same_wcs() {
         (crota, MatrixForm::Crota),
     ] {
         assert_eq!(params.matrix_form(), form);
-        let wcs = params.set().unwrap();
+        let wcs = params.into_wcs().unwrap();
         // A copy repeats the setup and must not change the result.
         for wcs in [wcs.clone(), wcs] {
             let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
@@ -195,7 +195,11 @@ fn parameters_and_header_describe_the_same_wcs() {
 
     for mut moved in [header.to_params().unwrap(), header.into_params()] {
         moved.set_crval(&[10.0, 22.0]).unwrap();
-        let world = moved.set().unwrap().pixel_to_world(&pixels, FITS).unwrap();
+        let world = moved
+            .into_wcs()
+            .unwrap()
+            .pixel_to_world(&pixels, FITS)
+            .unwrap();
         for (row, original) in world.values().chunks(2).zip(expected.values().chunks(2)) {
             assert_near(row, &[original[0] - 73.0, original[1]], 1e-12);
         }
@@ -207,7 +211,7 @@ fn failed_setup_reports_the_message_of_wcslib() {
     let mut unknown = WcsParams::new(2).unwrap();
     unknown.set_ctype(&["RA---FOO", "DEC--BAR"]).unwrap();
     assert_eq!(
-        unknown.set().unwrap_err(),
+        unknown.into_wcs().unwrap_err(),
         Error::Library(LibraryError {
             function: "wcsset",
             kind: ErrorKind::InconsistentAxisTypes,
@@ -219,7 +223,7 @@ fn failed_setup_reports_the_message_of_wcslib() {
 
     let mut singular = WcsParams::new(2).unwrap();
     singular.set_pc(&[1.0, 1.0, 0.0, 0.0]).unwrap();
-    let Err(Error::Library(error)) = singular.set() else {
+    let Err(Error::Library(error)) = singular.into_wcs() else {
         panic!("a singular matrix must fail");
     };
     assert_eq!(error.kind, ErrorKind::SingularMatrix);
@@ -283,7 +287,7 @@ fn defaults_are_those_of_a_header_without_the_keywords() {
         if let Some(latpole) = latpole {
             params.set_latpole(latpole).unwrap();
         }
-        let wcs = params.set().unwrap();
+        let wcs = params.into_wcs().unwrap();
         let result = wcs.pixel_to_world(&[10.0, 20.0], FITS).unwrap();
         assert_near(result.values(), &world, 1e-12);
         assert_near(&[wcs.latpole()], &[latpole.unwrap_or(90.0)], 1e-12);
@@ -298,7 +302,7 @@ fn aips_velocity_codes_survive_a_copy() {
         params.set_crval(&[1e9]).unwrap();
         params.set_cdelt(&[1e8]).unwrap();
         params.set_velref(velref).unwrap();
-        params.set()
+        params.into_wcs()
     };
     let velocity = spectral("VELO-LSR", 258).unwrap();
     assert_eq!(velocity.ctype(), ["VRAD"]);
@@ -344,7 +348,7 @@ fn rows_agree_with_single_points_in_every_projection() {
             })
             .collect();
         params.set_pv(&pv).unwrap();
-        let wcs = params.set().unwrap();
+        let wcs = params.into_wcs().unwrap();
 
         let mut valid = 0;
         for y in (-17_i32..=17).map(|step| f64::from(step) * 5.0 + 0.2) {
@@ -371,9 +375,9 @@ fn inconsistent_table_parameters_are_an_error() {
     let header =
         cards("NAXIS   = 2\nCTYPE1  = 'WAVE-TAB'\nPS1_0   = 'T'\nPS1_1   = 'C'\nPV1_3   = 2");
     let errors = [
-        WcsParams::from_fits_cards(&header).unwrap_err(),
-        Wcs::from_fits_cards(&header).unwrap_err(),
-        CelestialWcs::from_fits_cards(&header).unwrap_err(),
+        WcsParams::from_header_cards(&header).unwrap_err(),
+        Wcs::from_header_cards(&header).unwrap_err(),
+        CelestialWcs::from_header_cards(&header).unwrap_err(),
     ];
     for error in errors {
         assert!(matches!(
@@ -393,7 +397,7 @@ fn inconsistent_table_parameters_are_an_error() {
 fn distortions_are_an_error_where_they_would_be_lost() {
     for card in ["D2IMDIS1= 'LOOKUP'", "CPDIS2A = 'Lookup'", "AXISCORR= 1"] {
         assert_eq!(
-            Wcs::from_fits_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
+            Wcs::from_header_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
             Error::UnsupportedHeader("lookup-table distortions")
         );
     }
@@ -409,7 +413,7 @@ fn header_validation_names_what_is_not_supported() {
         ("VELREF  = 1024", "VELREF outside the AIPS convention"),
     ] {
         assert_eq!(
-            WcsParams::from_fits_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
+            WcsParams::from_header_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
             Error::UnsupportedHeader(reason),
             "{card}"
         );
@@ -453,7 +457,7 @@ fn twcs_closure() {
             }),
         )
         .unwrap();
-    let wcs = params.set().unwrap();
+    let wcs = params.into_wcs().unwrap();
     let lng = wcs.longitude_axis().unwrap();
     let lat = wcs.latitude_axis().unwrap();
     let spec = wcs.spectral_axis().unwrap();

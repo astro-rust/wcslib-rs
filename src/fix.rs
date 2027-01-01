@@ -3,7 +3,7 @@
 //! Many headers predate the FITS WCS standard or deviate from it.
 //! [`WcsParams::fix`] rewrites the usual deviations in standard form and
 //! reports what it changed. It never runs on its own: parse, fix, then
-//! [`set`](WcsParams::set). Astropy does the same in `WCS(header, fix=True)`.
+//! [`into_wcs`](WcsParams::into_wcs). Astropy does the same in `WCS(header, fix=True)`.
 //!
 //! ```
 //! use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer};
@@ -33,7 +33,7 @@
 //! let mut params = WcsParams::from_header_bytes(header.as_bytes())?;
 //!
 //! // 'DEG' is not a FITS unit.
-//! assert!(params.clone().set().is_err());
+//! assert!(params.clone().into_wcs().is_err());
 //!
 //! let report = params.fix(&FixOptions::default())?;
 //! println!("{report}");
@@ -46,7 +46,7 @@
 //! assert_eq!(report[Fixer::Cylindrical], FixOutcome::Skipped);
 //! assert!(report.errors().next().is_none());
 //!
-//! let wcs = params.set()?;
+//! let wcs = params.into_wcs()?;
 //! assert_eq!(wcs.ctype(), ["RA---SFL", "DEC--SFL", "VOPT-F2W"]);
 //! assert_eq!(wcs.cunit(), ["deg", "deg", "m/s"]);
 //! # Ok(())
@@ -63,7 +63,7 @@
 //! | [`Celestial`](Fixer::Celestial) | `celfix` | AIPS projections `NCP` and `GLS` |
 //! | [`Cylindrical`](Fixer::Cylindrical) | `cylfix` | Cylindrical projections with the reference point too far from the image |
 //!
-//! [`WcsParams::set`] itself understands the AIPS spectral types and
+//! [`WcsParams::into_wcs`] itself understands the AIPS spectral types and
 //! projections. The fixers also put the standard form into the keywords, for
 //! writing the header. They work on the values only: keywords with
 //! non-standard names are the parser's task.
@@ -210,7 +210,7 @@ impl FixReport {
 
     /// The errors of the fixers that failed.
     ///
-    /// A failure is no obstacle to [`WcsParams::set`] if it concerns values
+    /// A failure is no obstacle to [`WcsParams::into_wcs`] if it concerns values
     /// outside the transformation, such as dates.
     pub fn errors(&self) -> impl Iterator<Item = (Fixer, &Error)> {
         self.iter()
@@ -300,9 +300,9 @@ pub struct SplitCdOptions {
 impl WcsParams {
     /// Run all fixers and report what they did. Wraps `wcsfixi`.
     ///
-    /// The value stays unset: call [`Self::set`] next. If
+    /// The value stays unset: call [`Self::into_wcs`] next. If
     /// [`Fixer::Celestial`] or [`Fixer::Cylindrical`] changes something, the
-    /// keywords also have the normalized form that [`Self::set`] gives them.
+    /// keywords also have the normalized form that [`Self::into_wcs`] gives them.
     ///
     /// A fixer that fails does not stop the others. Its error is in the
     /// report.
@@ -380,7 +380,7 @@ impl WcsParams {
     /// Translate common non-standard units, such as `DEG` to `deg`. Wraps
     /// `unitfix`.
     ///
-    /// Units that are not recognized stay as they are. [`Self::set`] rejects
+    /// Units that are not recognized stay as they are. [`Self::into_wcs`] rejects
     /// them if it needs them.
     #[doc(alias = "unitfix")]
     pub fn fix_units(&mut self, ambiguous: AmbiguousUnits) -> FixOutcome {
@@ -403,7 +403,7 @@ impl WcsParams {
     /// Translate the AIPS projections `NCP` to `SIN` and `GLS` to `SFL`, with
     /// the `PVi_m` that they need. Wraps `celfix`.
     ///
-    /// Runs the setup of [`Self::set`] on a copy and fails if that fails.
+    /// Runs the setup of [`Self::into_wcs`] on a copy and fails if that fails.
     #[doc(alias = "celfix")]
     pub fn fix_projection(&mut self) -> FixOutcome {
         self.run_on_copy(Fixer::Celestial, &[])
@@ -421,7 +421,7 @@ impl WcsParams {
     /// sky. It fails for a WCS with distortions or with a fiducial point set
     /// by `PVi_1` or `PVi_2` of the longitude axis.
     ///
-    /// Runs the setup of [`Self::set`] on a copy and fails if that fails.
+    /// Runs the setup of [`Self::into_wcs`] on a copy and fails if that fails.
     ///
     /// # Errors
     ///
@@ -446,7 +446,7 @@ impl WcsParams {
     /// latitude axis, or `None` without celestial axes. The angles are equal
     /// for a pure rotation. Their difference measures the skew.
     ///
-    /// The keywords have the normalized form of [`Self::set`] afterwards. On
+    /// The keywords have the normalized form of [`Self::into_wcs`] afterwards. On
     /// an error they stay as they were.
     ///
     /// ```
@@ -472,7 +472,7 @@ impl WcsParams {
     ///
     /// Returns an error if the matrix is not given as `CDi_j`, for a
     /// distortion that is defined together with `CDi_j`, such as `TPV`, and if
-    /// [`Self::set`] would fail.
+    /// [`Self::into_wcs`] would fail.
     ///
     /// Some valid matrices are also an error, of the kind
     /// [`ErrorKind::SingularMatrix`]. WCSLIB solves linear equations for the

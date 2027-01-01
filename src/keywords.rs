@@ -37,7 +37,7 @@
 //! observer.obsgeo_h = Some(411.793);
 //! params.set_observer_keywords(&observer)?;
 //!
-//! let wcs = params.set()?;
+//! let wcs = params.into_wcs()?;
 //! assert_eq!(wcs.cname(), ["Right ascension", "Declination"]);
 //! assert_eq!(wcs.time_keywords().dateobs, "2026-12-31T23:00:00");
 //! assert_eq!(wcs.time_keywords().mjdend, None);
@@ -464,7 +464,7 @@ impl WcsParams {
         /// Times `CZPHSi` at the zero point of phase axes, relative to the
         /// reference time and in the unit [`TimeKeywords::timeunit`].
         ///
-        /// [`Self::set`] does not convert them.
+        /// [`Self::into_wcs`] does not convert them.
         #[doc(alias = "CZPHS")]
         czphs,
         set_czphs,
@@ -475,7 +475,7 @@ impl WcsParams {
         /// Periods `CPERIi` of phase axes in the unit
         /// [`TimeKeywords::timeunit`].
         ///
-        /// [`Self::set`] does not convert them.
+        /// [`Self::into_wcs`] does not convert them.
         #[doc(alias = "CPERI")]
         cperi,
         set_cperi,
@@ -485,18 +485,19 @@ impl WcsParams {
 
     /// Number of the binary-table column with the image arrays that this WCS
     /// describes, counted from 1.
-    pub fn colnum(&self) -> Option<usize> {
+    #[doc(alias = "colnum")]
+    pub fn image_array_column(&self) -> Option<usize> {
         // SAFETY: self owns a valid struct.
         column(unsafe { native::wcsr_get_colnum(self.as_ptr()) })
     }
 
-    /// Set or remove the column number of [`Self::colnum`].
+    /// Set or remove the column number of [`Self::image_array_column`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] unless the number is between 1 and
     /// 999.
-    pub fn set_colnum(&mut self, number: Option<usize>) -> Result<(), Error> {
+    pub fn set_image_array_column(&mut self, number: Option<usize>) -> Result<(), Error> {
         let number = raw_column(number)?;
         // SAFETY: self owns a valid struct, borrowed exclusively.
         unsafe { native::wcsr_set_colnum(self.as_mut_ptr(), number) };
@@ -505,20 +506,21 @@ impl WcsParams {
 
     /// Numbers of the binary-table columns that form the axes of a pixel
     /// list, counted from 1. One element per axis.
-    pub fn colax(&self) -> Vec<Option<usize>> {
+    #[doc(alias = "colax")]
+    pub fn pixel_list_columns(&self) -> Vec<Option<usize>> {
         // SAFETY: the member is null or holds naxis values, unchanged while
         // self is borrowed.
         let columns = unsafe { slice(native::wcsr_get_colax(self.as_ptr()), self.naxis()) };
         columns.iter().copied().map(column).collect()
     }
 
-    /// Set or remove the column numbers of [`Self::colax`].
+    /// Set or remove the column numbers of [`Self::pixel_list_columns`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] unless there is one element per
     /// axis with a number between 1 and 999.
-    pub fn set_colax(&mut self, numbers: &[Option<usize>]) -> Result<(), Error> {
+    pub fn set_pixel_list_columns(&mut self, numbers: &[Option<usize>]) -> Result<(), Error> {
         check_count(numbers.len(), self.naxis())?;
         let numbers = numbers
             .iter()

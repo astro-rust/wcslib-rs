@@ -189,7 +189,7 @@ fn properties_after_setup() {
         for &(m, value) in case.1 {
             assert_eq!(projection.parameter(m), Some(value), "{code}");
         }
-        assert_eq!(code.as_str().parse(), Ok(code));
+        assert_eq!(code.code().parse(), Ok(code));
     }
 
     // Default parameters are filled in, and Bonne at the equator is SFL.
@@ -267,7 +267,7 @@ fn invalid_points_and_bounds() {
 
     // A copy has its own checks.
     let mut open = tan.clone();
-    open.set_bounds(BoundsChecks::NONE);
+    open.set_bounds_checks(BoundsChecks::NONE);
     assert_eq!(
         common::invalid(open.native_to_plane(&input).unwrap().status()),
         [0, 0, 1, 0]
@@ -282,7 +282,7 @@ fn invalid_points_and_bounds() {
         common::invalid(car.plane_to_native(&[[200.0, 0.0]]).unwrap().status()),
         [1]
     );
-    car.set_bounds(BoundsChecks {
+    car.set_bounds_checks(BoundsChecks {
         native_range: false,
         ..BoundsChecks::ALL
     });

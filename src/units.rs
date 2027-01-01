@@ -393,7 +393,7 @@ impl AmbiguousUnits {
 
 /// Result of [`translate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Translation {
+pub struct TranslatedUnit {
     /// The unit string after translation, without superfluous blanks.
     pub unit: String,
     /// Whether a unit name was replaced. Removed blanks alone do not count.
@@ -432,7 +432,7 @@ pub struct Translation {
 /// [`ErrorKind::InvalidUnit`] if WCSLIB's scanner fails.
 #[doc(alias = "wcsutrne")]
 #[doc(alias = "wcsutrn")]
-pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, Error> {
+pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<TranslatedUnit, Error> {
     let mut field = ffi::field_from_str::<FIELD>(unit)?;
     ffi::init()?;
     let mut error = ShimError::new();
@@ -452,7 +452,7 @@ pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, E
     }
     let translated = ffi::string_from_field(&field);
     let is_ambiguous = status == native::AMBIGUOUS;
-    Ok(Translation {
+    Ok(TranslatedUnit {
         // An ambiguous unit has a status of its own, translated or not.
         changed: if is_ambiguous {
             !unit

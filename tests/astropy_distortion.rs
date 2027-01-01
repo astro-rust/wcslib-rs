@@ -65,13 +65,9 @@ fn sip_matches_astropy() {
                 .collect()
         };
         let [pixels, world, back] = [0, 2, 4].map(column);
-        let ours = wcs
-            .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
-            .unwrap();
+        let ours = wcs.pixel_to_world(&pixels, PixelOrigin::OneBased).unwrap();
         // The same sky position for both, to compare the inverses alone.
-        let inverse = wcs
-            .world_to_pixel(&world, PixelOrigin::FitsOneBased)
-            .unwrap();
+        let inverse = wcs.world_to_pixel(&world, PixelOrigin::OneBased).unwrap();
         assert!(ours.all_valid() && inverse.all_valid(), "{name}");
         let largest = |a: &[f64], b: &[f64]| {
             a.iter()

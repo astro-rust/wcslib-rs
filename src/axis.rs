@@ -1,6 +1,6 @@
 //! The axes of a WCS: what they are, and taking some of them out.
 //!
-//! [`Wcs::axes`] describes each axis. [`Wcs::sub`] extracts, reorders and adds
+//! [`Wcs::axes`] describes each axis. [`Wcs::select_axes`] extracts, reorders and adds
 //! axes, [`Wcs::celestial`] takes the plane of the sky and [`Wcs::spectral`]
 //! the spectral axis.
 //!
@@ -20,9 +20,9 @@
 //! assert_eq!(cube.axes()[0].unit, "Hz");
 //!
 //! // The image plane, and the cube with its spectral axis last.
-//! let [_ra, dec] = cube.celestial()?.pixel_to_world_one([0.0, 0.0], PixelOrigin::FitsOneBased)?;
+//! let [_ra, dec] = cube.celestial()?.pixel_to_world_one([0.0, 0.0], PixelOrigin::OneBased)?;
 //! assert!((dec - 22.0).abs() < 1e-10);
-//! let (reordered, origin) = cube.sub(&[AxisSelector::Celestial, AxisSelector::Spectral])?;
+//! let (reordered, origin) = cube.select_axes(&[AxisSelector::Celestial, AxisSelector::Spectral])?;
 //! assert_eq!(reordered.ctype(), ["RA---TAN", "DEC--TAN", "FREQ"]);
 //! assert_eq!(origin, [Some(1), Some(2), Some(0)]);
 //! # Ok(())
@@ -100,7 +100,7 @@ pub struct Axis {
     pub code: i32,
 }
 
-/// Choice of axes for [`Wcs::sub`].
+/// Choice of axes for [`Wcs::select_axes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum AxisSelector<'a> {
@@ -213,10 +213,10 @@ impl Wcs {
     /// # fn main() -> Result<(), wcslib_rust::Error> {
     /// let mut params = WcsParams::new(4)?;
     /// params.set_ctype(&["GLON-CAR", "GLAT-CAR", "VRAD", "STOKES"])?;
-    /// let wcs = params.set()?;
-    /// let (cube, _) = wcs.sub(&[AxisSelector::Except(&[AxisKind::Stokes])])?;
+    /// let wcs = params.into_wcs()?;
+    /// let (cube, _) = wcs.select_axes(&[AxisSelector::Except(&[AxisKind::Stokes])])?;
     /// assert_eq!(cube.ctype(), ["GLON-CAR", "GLAT-CAR", "VRAD"]);
-    /// let (swapped, _) = wcs.sub(&[AxisSelector::Axis(1), AxisSelector::Axis(0)])?;
+    /// let (swapped, _) = wcs.select_axes(&[AxisSelector::Axis(1), AxisSelector::Axis(0)])?;
     /// assert_eq!(swapped.ctype(), ["GLAT-CAR", "GLON-CAR"]);
     /// # Ok(())
     /// # }
@@ -232,7 +232,11 @@ impl Wcs {
     /// a distortion, and with another kind if they form no valid WCS, such as
     /// a projected longitude without its latitude.
     #[doc(alias = "wcssub")]
-    pub fn sub(&self, axes: &[AxisSelector<'_>]) -> Result<(Self, Vec<Option<usize>>), Error> {
+    #[doc(alias = "sub")]
+    pub fn select_axes(
+        &self,
+        axes: &[AxisSelector<'_>],
+    ) -> Result<(Self, Vec<Option<usize>>), Error> {
         let kinds: Vec<AxisKind> = self
             .axis_types()
             .iter()
@@ -295,7 +299,7 @@ impl Wcs {
         check_status("wcssub", status, error)?;
         let output = NonNull::new(output).ok_or(Error::Allocation)?;
         // SAFETY: the shim returned a new struct that is not set up.
-        let mut wcs = unsafe { WcsParams::from_ptr(output) }.set()?;
+        let mut wcs = unsafe { WcsParams::from_ptr(output) }.into_wcs()?;
         wcs.set_bounds_checks(self.bounds_checks());
         Ok(wcs)
     }
@@ -308,13 +312,13 @@ impl Wcs {
     /// Returns [`Error::UnsupportedHeader`] if the WCS has no celestial axes
     /// or [`CelestialWcs`] does not support them, for example with a `-TAB`
     /// lookup table or a `CUBEFACE` axis. Returns [`Error::Library`] if the
-    /// sky plane is not separable from the other axes, see [`Wcs::sub`].
+    /// sky plane is not separable from the other axes, see [`Wcs::select_axes`].
     #[doc(alias = "WCSSUB_CELESTIAL")]
     pub fn celestial(&self) -> Result<CelestialWcs, Error> {
         if self.longitude_axis().is_none() && self.latitude_axis().is_none() {
             return Err(Error::UnsupportedHeader("no celestial axes"));
         }
-        self.sub(&[AxisSelector::Celestial])?.0.try_into()
+        self.select_axes(&[AxisSelector::Celestial])?.0.try_into()
     }
 
     /// Extract the spectral axis, for example from a cube. Wraps `wcssub` with
@@ -324,13 +328,13 @@ impl Wcs {
     ///
     /// Returns [`Error::UnsupportedHeader`] if the WCS has no spectral axis,
     /// and [`Error::Library`] if it is not separable from the other axes, see
-    /// [`Wcs::sub`].
+    /// [`Wcs::select_axes`].
     #[doc(alias = "WCSSUB_SPECTRAL")]
     pub fn spectral(&self) -> Result<Self, Error> {
         if self.spectral_axis().is_none() {
             return Err(Error::UnsupportedHeader("no spectral axis"));
         }
-        Ok(self.sub(&[AxisSelector::Spectral])?.0)
+        Ok(self.select_axes(&[AxisSelector::Spectral])?.0)
     }
 
     /// Longitude and latitude axis of a celestial projection.

@@ -1,6 +1,7 @@
 //! The key of a coordinate representation.
 
 use std::convert::Infallible;
+use std::ffi::c_int;
 use std::fmt;
 
 use crate::error::Error;
@@ -25,6 +26,14 @@ pub struct Alternate(u8);
 impl Alternate {
     /// The primary representation, whose keywords have no letter.
     pub const PRIMARY: Self = Self(b' ');
+
+    /// The key in a struct of WCSLIB. Anything but a letter is the primary.
+    pub(crate) fn from_native(key: c_int) -> Self {
+        match u8::try_from(key) {
+            Ok(key @ b'A'..=b'Z') => Self(key),
+            _ => Self::PRIMARY,
+        }
+    }
 }
 
 impl Default for Alternate {
@@ -38,12 +47,12 @@ impl TryFrom<char> for Alternate {
 
     /// # Errors
     ///
-    /// Returns [`Error::InvalidWcsKey`] unless `key` is a space or an
+    /// Returns [`Error::InvalidAlternate`] unless `key` is a space or an
     /// uppercase ASCII letter.
     fn try_from(key: char) -> Result<Self, Error> {
         match key {
             ' ' | 'A'..='Z' => Ok(Self(key as u8)),
-            _ => Err(Error::InvalidWcsKey(key)),
+            _ => Err(Error::InvalidAlternate(key)),
         }
     }
 }

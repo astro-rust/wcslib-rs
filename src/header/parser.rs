@@ -23,10 +23,10 @@ macro_rules! header_constructors {
         /// # Errors
         ///
         /// Returns [`Error::TruncatedCard`] for an incomplete final card, or
-        /// an error of [`Self::from_fits_cards`].
+        /// an error of [`Self::from_header_cards`].
         #[doc(alias = "wcspih")]
         pub fn from_header_bytes(bytes: &[u8]) -> Result<Self, Error> {
-            Self::from_fits_cards($crate::header::parser::split_cards(bytes)?)
+            Self::from_header_cards($crate::header::parser::split_cards(bytes)?)
         }
 
         /// Read the primary WCS from FITS header cards. Wraps `wcspih`.
@@ -48,7 +48,7 @@ macro_rules! header_constructors {
         /// without a primary WCS, features that this crate does not support,
         /// or a failure in WCSLIB.
         #[doc(alias = "wcspih")]
-        pub fn from_fits_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
+        pub fn from_header_cards(cards: &[[u8; 80]]) -> Result<Self, Error> {
             $read(cards)
         }
     };
@@ -107,7 +107,7 @@ fn read_params(cards: &[[u8; CARD]]) -> Result<WcsParams, Error> {
 }
 
 fn read_wcs(cards: &[[u8; CARD]]) -> Result<Wcs, Error> {
-    read_params(cards)?.set()
+    read_params(cards)?.into_wcs()
 }
 
 pub(crate) fn split_cards(bytes: &[u8]) -> Result<&[[u8; CARD]], Error> {
@@ -164,11 +164,7 @@ impl ParsedHeader {
 
     pub(crate) fn alternate(&self, index: usize) -> Alternate {
         // SAFETY: the element is initialized and lives in the list.
-        let key = unsafe { native::wcsr_get_alt(self.as_ptr(index)) };
-        u8::try_from(key)
-            .ok()
-            .and_then(|key| Alternate::try_from(char::from(key)).ok())
-            .unwrap_or_default()
+        Alternate::from_native(unsafe { native::wcsr_get_alt(self.as_ptr(index)) })
     }
 
     /// Column number of an image array in a table, otherwise 0.
@@ -239,7 +235,7 @@ pub(crate) fn parse(
 ///
 /// `relax`, `ctrl`, `types` and `columns` are the arguments of `wcsbth`,
 /// where `columns` starts with the count.
-pub(crate) fn parse_table(
+pub(crate) fn parse_table_cards(
     cards: &[[u8; CARD]],
     relax: c_int,
     ctrl: c_int,
@@ -341,7 +337,7 @@ pub(crate) fn check_characters(cards: &[[u8; CARD]]) -> Result<(), Error> {
         return Err(Error::EmptyHeader);
     }
     if cards.len() > (c_int::MAX as usize) / CARD {
-        return Err(Error::HeaderTooLarge);
+        return Err(Error::OversizedHeader);
     }
     match cards
         .iter()

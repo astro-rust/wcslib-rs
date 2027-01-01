@@ -142,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let header = cards.collect::<Vec<_>>();
     let wcs = CelestialWcs::from_header_bytes(&header)?;
-    let [ra, dec] = wcs.pixel_to_world_one([128.5, 128.5], PixelOrigin::FitsOneBased)?;
+    let [ra, dec] = wcs.pixel_to_world_one([128.5, 128.5], PixelOrigin::OneBased)?;
     assert!((ra - 83.0).abs() < 1e-10 && (dec - 22.0).abs() < 1e-10);
     Ok(())
 }

@@ -4,7 +4,7 @@ use wcslib_rust::{CelestialWcs, PixelOrigin};
 
 pub const TAN: &str = include_str!("../tan.hdr");
 pub const ALTERNATE: &str = include_str!("../alternate.hdr");
-pub const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+pub const FITS: PixelOrigin = PixelOrigin::OneBased;
 pub const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
 
 fn card(text: &str) -> [u8; 80] {
@@ -40,7 +40,7 @@ pub fn check_tan_rotation() -> [f64; 2] {
         "END",
     );
     let header = TAN.replace("END", rotation);
-    let wcs = CelestialWcs::from_fits_cards(&cards(&header)).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(&header)).unwrap();
     assert_eq!(
         [wcs.longitude_ctype(), wcs.latitude_ctype()],
         ["RA---TAN", "DEC--TAN"]
@@ -87,7 +87,7 @@ pub fn check_tan_rotation() -> [f64; 2] {
 pub fn check_tan_horizon() {
     let header = "NAXIS   = 2\nCTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n\
                   CRPIX1  = 1.0\nCRPIX2  = 1.0\nCRVAL1  = 0.0\nCRVAL2  = 0.0\nEND";
-    let wcs = CelestialWcs::from_fits_cards(&cards(header)).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(header)).unwrap();
 
     // At 90° from the tangent point, the line of sight is parallel to the
     // plane. The equivalent longitudes -90° and 270° must both fail.
@@ -104,7 +104,7 @@ pub fn check_tan_horizon() {
 
 pub fn check_sin_invalid_rows() {
     let header = TAN.replace("TAN", "SIN");
-    let wcs = CelestialWcs::from_fits_cards(&cards(&header)).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(&header)).unwrap();
     let mut input = vec![[128.5, 128.5]; 2051];
     input[1023] = [f64::NAN, 1.0];
     input[1024] = [12_000.0, 128.5];
@@ -150,7 +150,7 @@ pub fn check_sin_invalid_rows() {
 
 pub fn check_alternate() {
     let header = cards(ALTERNATE);
-    let header = WcsHeader::parse(&header, &ParseOptions::default()).unwrap();
+    let header = WcsHeader::parse_cards(&header, &ParseOptions::default()).unwrap();
     let wcs = CelestialWcs::try_from(header.wcs('A').unwrap()).unwrap();
     assert_eq!(
         [wcs.longitude_ctype(), wcs.latitude_ctype()],

@@ -65,7 +65,7 @@ Running examples and doctests builds or links WCSLIB normally.
 
 ## Transform pixels
 
-Give `CelestialWcs::from_fits_cards` the space-padded, 80-byte ASCII cards of a FITS image
+Give `CelestialWcs::from_header_cards` the space-padded, 80-byte ASCII cards of a FITS image
 header. For contiguous header bytes, use `CelestialWcs::from_header_bytes`. It accepts
 complete cards, including standard space padding after END. CFITSIO's
 `fits_hdr2str` can supply the logical cards. Pass only the header bytes and omit
@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         card
     });
 
-    let wcs = CelestialWcs::from_fits_cards(&cards)?;
+    let wcs = CelestialWcs::from_header_cards(&cards)?;
     let origin = PixelOrigin::ZeroBased;
     let pixels = [[0.0, 0.0], [0.0, 10.0], [f64::NAN, 0.0]];
     let world = wcs.pixel_to_world(&pixels, origin)?;

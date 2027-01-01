@@ -1084,6 +1084,41 @@ impl FromStr for SpectralType {
     }
 }
 
+/// The type to translate a spectral axis to.
+///
+/// Convert a [`SpectralVariable`] to leave the algorithm to WCSLIB, which
+/// chooses the one that keeps the pixels where they are. Convert a
+/// [`SpectralType`] to ask for a certain algorithm. It is an error if that does
+/// not fit the axis.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SpectralTarget(String);
+
+impl SpectralTarget {
+    /// The type for WCSLIB, which fills in an open algorithm.
+    fn field(&self) -> Result<[c_char; 9], Error> {
+        ffi::field_from_str(&self.0)
+    }
+}
+
+impl From<SpectralVariable> for SpectralTarget {
+    fn from(variable: SpectralVariable) -> Self {
+        Self(format!("{}-???", variable.code()))
+    }
+}
+
+impl From<SpectralType> for SpectralTarget {
+    fn from(spectral_type: SpectralType) -> Self {
+        Self::from(&spectral_type)
+    }
+}
+
+impl From<&SpectralType> for SpectralTarget {
+    fn from(spectral_type: &SpectralType) -> Self {
+        // Blanks stand for a linear axis.
+        Self(format!("{spectral_type:<8}"))
+    }
+}
+
 /// Type, reference value and pixel width of a spectral axis.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpectralAxis {
@@ -1098,8 +1133,8 @@ pub struct SpectralAxis {
 impl SpectralAxis {
     /// Describe the same axis in another variable. Wraps `spctrne`.
     ///
-    /// The result has the same pixels. The algorithm of the new type follows
-    /// from the old type and the new variable. A rest value is needed between
+    /// The result has the same pixels. For a [`SpectralVariable`], the algorithm
+    /// of the new type follows from the old type. A rest value is needed between
     /// a wave variable and a velocity variable.
     ///
     /// ```
@@ -1126,7 +1161,12 @@ impl SpectralAxis {
     /// finite counterpart, and for a `CDELT` of zero.
     #[doc(alias = "spctrne")]
     #[doc(alias = "spctrn")]
-    pub fn translate(&self, variable: SpectralVariable, rest: RestValue) -> Result<Self, Error> {
+    pub fn translate(
+        &self,
+        target: impl Into<SpectralTarget>,
+        rest: RestValue,
+    ) -> Result<Self, Error> {
+        let mut target = target.into().field()?;
         ffi::init()?;
         let (restfrq, restwav) = rest.keywords()?;
         if !self.crval.is_finite() || !self.cdelt.is_finite() {
@@ -1136,7 +1176,6 @@ impl SpectralAxis {
             return Err(Error::InvalidArgument("CDELT is zero"));
         }
         let source = self.spectral_type.field()?;
-        let mut target = ffi::field_from_str::<9>(&format!("{variable}-???"))?;
         let (mut crval, mut cdelt) = (0.0, 0.0);
         let mut error = ShimError::new();
         // SAFETY: both types are NUL-terminated arrays of nine characters,
@@ -1450,10 +1489,10 @@ impl Spectral {
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
     /// elements are reported in the status.
     #[doc(alias = "spcx2s")]
-    pub fn intermediate_to_world(&self, x: &[f64]) -> Result<Coordinates, Error> {
-        let mut output = Coordinates::new(x.len(), 1);
+    pub fn intermediate_to_world(&self, intermediate: &[f64]) -> Result<Coordinates, Error> {
+        let mut output = Coordinates::new(intermediate.len(), 1);
         let (values, status) = output.slices();
-        self.intermediate_to_world_into(x, values, status)?;
+        self.intermediate_to_world_into(intermediate, values, status)?;
         Ok(output)
     }
 
@@ -1467,11 +1506,11 @@ impl Spectral {
     /// error the output holds NaN and every status is invalid.
     pub fn intermediate_to_world_into(
         &self,
-        x: &[f64],
+        intermediate: &[f64],
         world: &mut [f64],
         status: &mut [Status],
     ) -> Result<(), Error> {
-        self.run("spcx2s", native::wcsr_spcx2s, x, world, status)
+        self.run("spcx2s", native::wcsr_spcx2s, intermediate, world, status)
     }
 
     /// Convert spectral coordinates to intermediate world coordinates.
@@ -1498,10 +1537,10 @@ impl Spectral {
     pub fn world_to_intermediate_into(
         &self,
         world: &[f64],
-        x: &mut [f64],
+        intermediate: &mut [f64],
         status: &mut [Status],
     ) -> Result<(), Error> {
-        self.run("spcs2x", native::wcsr_spcs2x, world, x, status)
+        self.run("spcs2x", native::wcsr_spcs2x, world, intermediate, status)
     }
 
     fn run(
@@ -1597,6 +1636,8 @@ impl Wcs {
 
     /// Express the spectral axis in another variable. Wraps `wcssptr`.
     ///
+    /// Give a [`SpectralVariable`], or a [`SpectralType`] such as `VOPT-F2W`.
+    ///
     /// Pixels keep their physical meaning: an axis that is linear in
     /// frequency stays so, and WCSLIB chooses the algorithm code of the new
     /// [`ctype`](crate::WcsParams::ctype) to match, such as `VOPT-F2W`. The unit
@@ -1614,10 +1655,10 @@ impl Wcs {
     /// let mut params = WcsParams::new(1)?;
     /// params.set_ctype(&["FREQ"])?;
     /// params.set_crval(&[1.42e9])?;
-    /// let mut wcs = params.set()?;
+    /// let mut wcs = params.into_wcs()?;
     /// wcs.translate_spectral(SpectralVariable::VacuumWavelength)?;
     /// assert_eq!(wcs.ctype(), ["WAVE-F2W"]);
-    /// let wave = wcs.pixel_to_world(&[0.0], PixelOrigin::FitsOneBased)?;
+    /// let wave = wcs.pixel_to_world(&[0.0], PixelOrigin::OneBased)?;
     /// assert!((wave.values()[0] - 299_792_458.0 / 1.42e9).abs() < 1e-12);
     /// # Ok(())
     /// # }
@@ -1629,9 +1670,9 @@ impl Wcs {
     /// or tabular one, or if the translation needs a rest frequency or
     /// wavelength that is not given. The WCS is unchanged after an error.
     #[doc(alias = "wcssptr")]
-    pub fn translate_spectral(&mut self, variable: SpectralVariable) -> Result<(), Error> {
+    pub fn translate_spectral(&mut self, target: impl Into<SpectralTarget>) -> Result<(), Error> {
         // WCSLIB fills in the code that fits the axis.
-        let mut ctype: [c_char; 9] = ffi::field_from_str(&format!("{}-???", variable.code()))?;
+        let mut ctype = target.into().field()?;
         *self = self.changed("wcssptr", |wcs, error| {
             // SAFETY: wcs is set up and exclusive. ctype has nine characters
             // with its terminator.

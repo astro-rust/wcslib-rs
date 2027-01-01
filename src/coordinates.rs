@@ -18,7 +18,7 @@
 //!
 //! # fn main() -> Result<(), wcslib_rust::Error> {
 //! let wcs = Wcs::builder(2).cdelt([0.5, 2.0]).build()?;
-//! let world = wcs.pixel_to_world(&[10.0, 20.0, f64::NAN, 20.0], PixelOrigin::FitsOneBased)?;
+//! let world = wcs.pixel_to_world(&[10.0, 20.0, f64::NAN, 20.0], PixelOrigin::OneBased)?;
 //! assert!(!world.all_valid());
 //! for (row, result) in world.rows().enumerate() {
 //!     match result {
@@ -43,7 +43,7 @@ pub enum PixelOrigin {
     /// The first pixel center is `[0.0, 0.0]`.
     ZeroBased,
     /// The first pixel center is `[1.0, 1.0]`.
-    FitsOneBased,
+    OneBased,
 }
 
 impl PixelOrigin {
@@ -51,7 +51,7 @@ impl PixelOrigin {
     pub(crate) fn offset(self) -> f64 {
         match self {
             Self::ZeroBased => 1.0,
-            Self::FitsOneBased => 0.0,
+            Self::OneBased => 0.0,
         }
     }
 }

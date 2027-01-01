@@ -32,7 +32,7 @@ const CHUNK: usize = 1024;
 /// distortion with [`set_ctype`](WcsParams::set_ctype)`(&["RA---TPV",
 /// "DEC--TPV"])`, or drop the cards with [`set_pv`](WcsParams::set_pv)`(&[])`
 /// if the header has SIP coefficients as well. Then call
-/// [`set`](WcsParams::set) and convert the result.
+/// [`into_wcs`](WcsParams::into_wcs) and convert the result.
 ///
 /// Read the primary representation of a header directly, or convert a [`Wcs`]
 /// with [`TryFrom`], for example an alternate representation of a
@@ -51,7 +51,7 @@ const CHUNK: usize = 1024;
 ///         .cdelt([0.01, -0.01])
 ///         .build()?,
 /// )?;
-/// let [ra, dec] = wcs.pixel_to_world_one([0.0, 0.0], PixelOrigin::FitsOneBased)?;
+/// let [ra, dec] = wcs.pixel_to_world_one([0.0, 0.0], PixelOrigin::OneBased)?;
 /// assert!((ra - 83.0).abs() < 1e-12 && (dec - 22.0).abs() < 1e-12);
 /// assert_eq!(wcs.as_wcs().crval(), [22.0, 83.0]);
 /// # Ok(())
@@ -100,7 +100,7 @@ impl CelestialWcs {
     }
 
     /// Give up the restriction to sky images.
-    pub fn into_inner(self) -> Wcs {
+    pub fn into_wcs(self) -> Wcs {
         self.wcs
     }
 
@@ -366,6 +366,12 @@ impl fmt::Display for CelestialWcs {
     }
 }
 
+impl From<CelestialWcs> for Wcs {
+    fn from(sky: CelestialWcs) -> Self {
+        sky.wcs
+    }
+}
+
 impl TryFrom<Wcs> for CelestialWcs {
     type Error = Error;
 
@@ -399,10 +405,10 @@ impl TryFrom<Wcs> for CelestialWcs {
 }
 
 fn read(cards: &[[u8; 80]]) -> Result<CelestialWcs, Error> {
-    let params = WcsParams::from_fits_cards(cards)?;
+    let params = WcsParams::from_header_cards(cards)?;
     // Name the reason before the setup asks for tables.
     check_axes(&params)?;
-    params.set()?.try_into()
+    params.into_wcs()?.try_into()
 }
 
 fn check_axes(params: &WcsParams) -> Result<(), Error> {

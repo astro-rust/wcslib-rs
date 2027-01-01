@@ -53,7 +53,7 @@ impl Wcs {
     /// let map = WcsParams::new(2)?;
     /// let mut tile = map.clone();
     /// tile.set_crpix(&[-512.0, 0.0])?;
-    /// let (map, tile) = (map.set()?, tile.set()?);
+    /// let (map, tile) = (map.into_wcs()?, tile.into_wcs()?);
     /// assert!(!map.compare(&tile, CompareOptions::default(), 0.0)?);
     /// let same_grid = CompareOptions { crpix: CrpixComparison::Tiling, ..Default::default() };
     /// assert!(map.compare(&tile, same_grid, 0.0)?);

@@ -7,7 +7,7 @@ use wcslib_rust::error::CoordinateError;
 use wcslib_rust::keywords::{PsCard, PvCard};
 use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams, library};
 
-const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+const FITS: PixelOrigin = PixelOrigin::OneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
 
 fn assert_near(actual: &[f64], expected: &[f64], tolerance: f64) {
@@ -110,8 +110,8 @@ fn distorted_images_agree_with_the_general_wcs() {
         let header = keyrec_cards(name);
         for swap in [false, true] {
             let header = image(&header, swap);
-            let wcs = Wcs::from_fits_cards(&header).unwrap();
-            let sky = CelestialWcs::from_fits_cards(&header).unwrap();
+            let wcs = Wcs::from_header_cards(&header).unwrap();
+            let sky = CelestialWcs::from_header_cards(&header).unwrap();
             let axes = sky.celestial_axis_indices();
             assert_eq!(axes, if swap { [1, 0] } else { [0, 1] }, "{name}");
             assert!(sky.longitude_ctype().starts_with("RA---TAN"), "{name}");
@@ -238,14 +238,14 @@ fn distortion_parameters_of_a_tan_projection() {
     };
     let pv = "PV1_1   = 1.0\nPV1_5   = 0.01\nPV2_1   = 1.0\nPV2_5   = 0.02\n";
     let sky = |params: WcsParams| {
-        let wcs = CelestialWcs::try_from(params.set().unwrap()).unwrap();
+        let wcs = CelestialWcs::try_from(params.into_wcs().unwrap()).unwrap();
         wcs.pixel_to_world_one([50.0, 80.0], FITS).unwrap()
     };
-    let read = |cards: &[[u8; 80]]| WcsParams::from_fits_cards(cards).unwrap();
+    let read = |cards: &[[u8; 80]]| WcsParams::from_header_cards(cards).unwrap();
 
     let scamp = header("TAN", pv);
     assert!(matches!(
-        CelestialWcs::from_fits_cards(&scamp),
+        CelestialWcs::from_header_cards(&scamp),
         Err(Error::Library(_))
     ));
     let mut params = read(&scamp);
@@ -253,7 +253,7 @@ fn distortion_parameters_of_a_tan_projection() {
     assert_eq!(sky(params), sky(read(&header("TPV", pv))));
 
     let both = header("TAN-SIP", &format!("{sip}{pv}"));
-    assert!(CelestialWcs::from_fits_cards(&both).is_err());
+    assert!(CelestialWcs::from_header_cards(&both).is_err());
     let mut params = read(&both);
     params.set_pv(&[]).unwrap();
     assert_eq!(sky(params), sky(read(&header("TAN-SIP", sip))));
@@ -285,7 +285,7 @@ fn builder_sets_every_keyword_and_keeps_the_first_error() {
         .restwav(0.21)
         .specsys("LSRK")
         .alternate('B')
-        .name("sky");
+        .wcsname("sky");
     let set: WcsParams = params.clone().into_params().unwrap();
     assert_eq!(set.ctype(), ["RA---COP", "DEC--COP"]);
     assert_eq!(set.cunit(), ["deg", "deg"]);
@@ -298,7 +298,7 @@ fn builder_sets_every_keyword_and_keeps_the_first_error() {
         [set.radesys(), set.specsys(), set.wcsname()],
         ["FK5", "LSRK", "sky"]
     );
-    assert_eq!(set.alternate_key(), 'B');
+    assert_eq!(char::from(set.alternate()), 'B');
 
     let set = params.clone().cd([1.0, 0.0, 0.0, 1.0]).into_params();
     assert_eq!(set.unwrap().cd(), Some(&[1.0, 0.0, 0.0, 1.0][..]));
@@ -344,7 +344,7 @@ fn builder_errors_name_the_keyword() {
         ("cunit", new().cunit(["deg", "\u{b0}"])),
         ("radesys", new().radesys("\n")),
         ("specsys", new().specsys(&long)),
-        ("wcsname", new().name(&long)),
+        ("wcsname", new().wcsname(&long)),
         ("pv", new().pv([pv(3, 1, 0.0)])),
         ("pv", new().pv([pv(2, 100, 0.0)])),
         ("pv", new().pv([pv(2, 1, f64::NAN)])),
@@ -408,7 +408,7 @@ fn display_shows_the_matrix_and_a_distortion() {
                   CD1_1   = -0.01\nCD1_2   = 0.002\nCD2_2   = 0.01\n\
                   A_ORDER = 2\nB_ORDER = 2\nB_0_2   = 1.0E-4";
     assert_eq!(
-        CelestialWcs::from_fits_cards(&cards(header))
+        CelestialWcs::from_header_cards(&cards(header))
             .unwrap()
             .to_string(),
         "\

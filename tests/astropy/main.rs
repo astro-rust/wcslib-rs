@@ -83,7 +83,7 @@ fn matches_astropy_wcs() {
         projections.insert(projection);
         for (origin, pixel_tag, sky_tag) in [
             (PixelOrigin::ZeroBased, "p0", "w0"),
-            (PixelOrigin::FitsOneBased, "p1", "w1"),
+            (PixelOrigin::OneBased, "p1", "w1"),
         ] {
             for (to_sky, tag) in [(true, pixel_tag), (false, sky_tag)] {
                 let (actual_tag, count) =
@@ -119,7 +119,7 @@ fn matches_astropy_wcs() {
                     assert_eq!(expected[count - 2].1, 3, "{name} {tag}: hole");
                     assert_eq!(expected[count - 1].1, 0, "{name} {tag}: valid point");
                 }
-                if is_map && origin == PixelOrigin::FitsOneBased {
+                if is_map && origin == PixelOrigin::OneBased {
                     assert_eq!(expected[0].1, 0, "{name} {tag}: TestMaps reference point");
                 }
                 if projection == "XPH" {
@@ -162,7 +162,7 @@ fn matches_astropy_wcs() {
                         error <= tolerance,
                         "{name} {tag} row {i}: {actual:?} vs {want:?}"
                     );
-                    if is_map && i == 0 && origin == PixelOrigin::FitsOneBased {
+                    if is_map && i == 0 && origin == PixelOrigin::OneBased {
                         let (point, tolerance) = if to_sky {
                             ([285., -66.25], 0.15)
                         } else {

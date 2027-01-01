@@ -373,7 +373,7 @@ impl Celestial {
     }
 
     /// Change the bounds checks of later transformations.
-    pub fn set_bounds(&mut self, bounds: BoundsChecks) {
+    pub fn set_bounds_checks(&mut self, bounds: BoundsChecks) {
         // SAFETY: the transformation is valid and borrowed exclusively.
         // WCSLIB allows this change without a new celset.
         unsafe { native::wcsr_cel_set_bounds(self.native.as_ptr(), bounds.bits()) };
@@ -616,10 +616,10 @@ impl Wcs {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
     /// params.set_crval(&[266.405, -28.936])?; // Center of the Galaxy, J2000
-    /// let mut wcs = params.set()?;
+    /// let mut wcs = params.into_wcs()?;
     /// wcs.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC)?;
     /// assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
-    /// let world = wcs.pixel_to_world(&[0.0, 0.0], PixelOrigin::FitsOneBased)?;
+    /// let world = wcs.pixel_to_world(&[0.0, 0.0], PixelOrigin::OneBased)?;
     /// assert!(world.values()[1].abs() < 0.001);
     /// # Ok(())
     /// # }

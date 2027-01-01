@@ -131,8 +131,8 @@ impl Wcs {
     /// unless `options` ask for fewer than 17 digits. The cards describe an
     /// image, an image array in a table column or a pixel list, as the header
     /// did that the WCS was read from. To change that, set the column numbers
-    /// with [`WcsParams::set_colnum`](crate::WcsParams::set_colnum) or
-    /// [`WcsParams::set_colax`](crate::WcsParams::set_colax).
+    /// with [`WcsParams::set_image_array_column`](crate::WcsParams::set_image_array_column) or
+    /// [`WcsParams::set_pixel_list_columns`](crate::WcsParams::set_pixel_list_columns).
     ///
     /// The cards contain only WCS keywords and a comment, without `NAXIS` and
     /// `END`. They differ from the original ones:
@@ -159,10 +159,10 @@ impl Wcs {
     /// params.set_crpix(&[128.5, 128.5])?;
     /// params.set_crval(&[83.633, 22.014])?;
     /// params.set_cdelt(&[-0.02, 0.02])?;
-    /// let wcs = params.set()?;
+    /// let wcs = params.into_wcs()?;
     ///
     /// let cards = wcs.to_header(&WriteOptions::new())?;
-    /// let copy = Wcs::from_fits_cards(&cards)?;
+    /// let copy = Wcs::from_header_cards(&cards)?;
     /// assert_eq!(copy.crval(), wcs.crval());
     ///
     /// let text = wcs.to_header_string(&WriteOptions::new().readable())?;
@@ -209,8 +209,8 @@ impl Wcs {
                 format => Ok(format),
             }
         })?;
-        let columns = self.colax();
-        if self.colnum().is_none()
+        let columns = self.pixel_list_columns();
+        if self.image_array_column().is_none()
             && columns.iter().any(Option::is_some)
             && columns.iter().any(Option::is_none)
         {

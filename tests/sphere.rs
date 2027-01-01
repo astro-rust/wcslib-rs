@@ -30,7 +30,7 @@ fn rotations_close() {
         .collect();
     for colatitude in [0.0, 180.0, 30.0] {
         let euler = EulerAngles::new(90.0, colatitude, -90.0).unwrap();
-        let native = euler.celestial_to_native(&grid);
+        let native = euler.sky_to_native(&grid);
         // Exact results are expected for the special cases.
         if colatitude == 0.0 {
             assert_eq!(native, grid);
@@ -42,7 +42,7 @@ fn rotations_close() {
                     .all(|(native, grid)| *native == [-grid[0], -grid[1]])
             );
         }
-        let once = euler.native_to_celestial(&native);
+        let once = euler.native_to_sky(&native);
         let mut twice = once.clone();
         euler.celestial_to_native_in_place(&mut twice);
         euler.native_to_celestial_in_place(&mut twice);
@@ -60,10 +60,7 @@ fn rotations_close() {
             })
         })
         .collect();
-    assert_closed(
-        &polar,
-        &euler.native_to_celestial(&euler.celestial_to_native(&polar)),
-    );
+    assert_closed(&polar, &euler.native_to_sky(&euler.sky_to_native(&polar)));
 }
 
 /// The cases a user of `tsphdpa.c` can check by hand.
@@ -123,7 +120,7 @@ fn non_finite_values_give_nan() {
     assert!(rows[1].iter().all(|value| value.is_finite()));
     let native = EulerAngles::new(0.0, 0.0, 180.0)
         .unwrap()
-        .celestial_to_native(&points);
+        .sky_to_native(&points);
     assert!(native[0].iter().all(|value| value.is_nan()));
     assert_eq!(native[1], [20.0, 10.0]);
     assert!(offset_by([f64::INFINITY, 0.0], &points)[1][0].is_nan());

@@ -3,7 +3,7 @@
 //!
 //! | Task | Item |
 //! | --- | --- |
-//! | Read the primary representation, and accept no mistakes | [`Wcs::from_fits_cards`], [`Wcs::from_header_bytes`] |
+//! | Read the primary representation, and accept no mistakes | [`Wcs::from_header_cards`], [`Wcs::from_header_bytes`] |
 //! | Read all representations, or a header that departs from the standard | [`WcsHeader`] |
 //! | Write a header | [`Wcs::to_header`] |
 //! | Read keywords that are not about coordinates | [`fits_records`] |
@@ -39,7 +39,7 @@
 //! assert_eq!(keys, [' ', 'V']);
 //!
 //! let velocity = header.wcs('V')?;
-//! let world = velocity.pixel_to_world(&[2.0], PixelOrigin::FitsOneBased)?;
+//! let world = velocity.pixel_to_world(&[2.0], PixelOrigin::OneBased)?;
 //! assert_eq!(world.values(), [-422.122]);
 //!
 //! // The standard does not allow leading zeros in keywords.
@@ -66,7 +66,7 @@
 //! | `CDi_j` together with `PCi_j` (not allowed by the standard) | accepted | accepted | accepted |
 //!
 //! With [`ParseOptions::report_ignored`], the cards marked as ignored are
-//! rejected instead. The short forms [`Wcs::from_fits_cards`] and
+//! rejected instead. The short forms [`Wcs::from_header_cards`] and
 //! [`Wcs::from_header_bytes`] use the standard level in this way, and return
 //! an error if any card is rejected. For a header with both `CDi_j` and
 //! `PCi_j`, see [`MatrixForm`](crate::keywords::MatrixForm).
@@ -118,7 +118,7 @@ macro_rules! flags {
                 Self(self.0 & !other.0)
             }
 
-            /// The bits of the linked WCSLIB.
+            /// The bits of WCSLIB.
             pub(crate) fn native(self) -> std::ffi::c_int {
                 unsafe extern "C" {
                     fn $native(bits: std::ffi::c_uint) -> std::ffi::c_int;
@@ -236,7 +236,7 @@ flags! {
     INHERIT_AUXILIARY = 17,
     /// In tables, use all keywords of image headers as defaults for image
     /// arrays. Needed also to read an image header with
-    /// [`WcsHeader::parse_table`].
+    /// [`WcsHeader::parse_table_cards`].
     #[doc(alias = "WCSHDR_ALLIMG")]
     INHERIT_ALL = 18,
     /// Reject cards that are not standard instead of ignoring them.
@@ -389,14 +389,14 @@ impl ParseOptions {
         self
     }
 
-    /// Restrict the types of keywords that [`WcsHeader::parse_table`] reads.
+    /// Restrict the types of keywords that [`WcsHeader::parse_table_cards`] reads.
     #[must_use]
     pub fn keyword_types(mut self, types: KeywordTypes) -> Self {
         self.keyword_types = types;
         self
     }
 
-    /// Restrict the table columns that [`WcsHeader::parse_table`] reads.
+    /// Restrict the table columns that [`WcsHeader::parse_table_cards`] reads.
     #[must_use]
     pub fn columns(mut self, columns: Columns) -> Self {
         self.columns = columns;
@@ -480,19 +480,19 @@ impl WcsHeader {
     /// not support, or a failure in WCSLIB. A header without a WCS is no
     /// error.
     #[doc(alias = "wcspih")]
-    pub fn parse(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
+    pub fn parse_cards(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
         parser::parse(cards, options.flags.native(), parser::REPORT_AND_REMOVE).map(Self::new)
     }
 
-    /// Parse contiguous 80-byte cards of an image header. See [`Self::parse`].
+    /// Parse contiguous 80-byte cards of an image header. See [`Self::parse_cards`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::TruncatedCard`] for an incomplete final card, or an
-    /// error of [`Self::parse`].
+    /// error of [`Self::parse_cards`].
     #[doc(alias = "wcspih")]
     pub fn parse_bytes(bytes: &[u8], options: &ParseOptions) -> Result<Self, Error> {
-        Self::parse(parser::split_cards(bytes)?, options)
+        Self::parse_cards(parser::split_cards(bytes)?, options)
     }
 
     /// Parse the cards of a binary table header. Wraps `wcsbth`.
@@ -511,15 +511,15 @@ impl WcsHeader {
     ///
     /// Returns [`Error::InvalidArgument`] for an invalid column selection,
     /// [`Error::UnsupportedHeader`] if the linked WCSLIB does not support this
-    /// function, or an error as described for [`Self::parse`]. It is a failure
+    /// function, or an error as described for [`Self::parse_cards`]. It is a failure
     /// in WCSLIB if a matrix element such as `TPn_ka` connects a selected
     /// column with one that is not selected.
     #[doc(alias = "wcsbth")]
-    pub fn parse_table(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
+    pub fn parse_table_cards(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
         if options.keyword_types.native() == 0 {
             return Err(Error::InvalidArgument("no keyword type is selected"));
         }
-        parser::parse_table(
+        parser::parse_table_cards(
             cards,
             options.flags.native(),
             parser::REPORT_AND_REMOVE,
@@ -530,15 +530,15 @@ impl WcsHeader {
     }
 
     /// Parse contiguous 80-byte cards of a binary table header. See
-    /// [`Self::parse_table`].
+    /// [`Self::parse_table_cards`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::TruncatedCard`] for an incomplete final card, or an
-    /// error of [`Self::parse_table`].
+    /// error of [`Self::parse_table_cards`].
     #[doc(alias = "wcsbth")]
     pub fn parse_table_bytes(bytes: &[u8], options: &ParseOptions) -> Result<Self, Error> {
-        Self::parse_table(parser::split_cards(bytes)?, options)
+        Self::parse_table_cards(parser::split_cards(bytes)?, options)
     }
 
     fn new(parsed: ParsedHeader) -> Self {
@@ -586,7 +586,7 @@ impl WcsHeader {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidWcsKey`] for an invalid key,
+    /// Returns [`Error::InvalidAlternate`] for an invalid key,
     /// [`Error::NoPrimaryWcs`] or [`Error::NoAlternateWcs`] if the header has
     /// no such representation, or an error if WCSLIB cannot allocate.
     #[doc(alias = "wcsidx")]
@@ -599,7 +599,7 @@ impl WcsHeader {
 
     /// One representation of the image, ready to transform coordinates.
     ///
-    /// The same as [`Self::params`] followed by [`WcsParams::set`].
+    /// The same as [`Self::params`] followed by [`WcsParams::into_wcs`].
     ///
     /// # Errors
     ///
@@ -609,7 +609,7 @@ impl WcsHeader {
     where
         A: TryInto<Alternate, Error: Into<Error>>,
     {
-        self.params(alternate)?.set()
+        self.params(alternate)?.into_wcs()
     }
 
     /// The keyword values for the image arrays in a table column, counted from
@@ -658,7 +658,7 @@ impl WcsHeader {
             .position(|found| found.alternate == alternate && at(&found.location))
             .ok_or(match alternate {
                 Alternate::PRIMARY => Error::NoPrimaryWcs,
-                _ => Error::NoAlternateWcs(alternate.into()),
+                _ => Error::NoAlternateWcs(alternate),
             })?;
         self.parsed.params(index)
     }

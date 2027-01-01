@@ -11,7 +11,7 @@ use wcslib_rust::units::AmbiguousUnits;
 use wcslib_rust::{Error, PixelOrigin, WcsParams};
 
 fn parse(text: &str) -> WcsParams {
-    WcsParams::from_fits_cards(&cards(text)).unwrap()
+    WcsParams::from_header_cards(&cards(text)).unwrap()
 }
 
 fn message(outcome: &FixOutcome) -> &str {
@@ -64,7 +64,7 @@ SPECSYS = 'BARYCENT'";
 fn wcslib_twcsfix() {
     let mut params = parse(TWCSFIX);
     params.set_velref(2).unwrap();
-    assert!(params.clone().set().is_err());
+    assert!(params.clone().into_wcs().is_err());
     let report = params
         .fix(&FixOptions {
             ambiguous_units: AmbiguousUnits::AS_TIME,
@@ -92,7 +92,7 @@ fn wcslib_twcsfix() {
         assert_eq!(message(&report[fixer]), text, "{fixer}");
     }
 
-    let wcs = params.set().unwrap();
+    let wcs = params.into_wcs().unwrap();
     assert_eq!(wcs.ctype(), ["RA---SIN", "DEC--SIN", "VOPT-F2W"]);
     assert_eq!(wcs.cunit(), ["deg", "deg", "m/s"]);
     assert_eq!(wcs.specsys(), "BARYCENT");
@@ -102,7 +102,7 @@ fn wcslib_twcsfix() {
     close(&[pv[0].value, pv[1].value], &[0.0, 1.9292], 5e-5);
     // The last lines of twcsfix.out, with their number of digits.
     let world = wcs
-        .pixel_to_world(&[1000.0, 1000.0, 1.0], PixelOrigin::FitsOneBased)
+        .pixel_to_world(&[1000.0, 1000.0, 1.0], PixelOrigin::OneBased)
         .unwrap();
     close(&world.values()[..2], &[191.964631, 27.650355], 5e-7);
     close(&world.values()[2..], &[5_569_271.04], 5e-3);
@@ -248,10 +248,10 @@ fn units_and_cd_matrix() {
         assert_eq!(time.cunit(), [unit]);
     }
 
-    assert!(params.clone().set().is_err());
+    assert!(params.clone().into_wcs().is_err());
     assert!(params.fix_cd().is_changed());
     assert_eq!(params.cd().unwrap(), [2.0, 0.0, 0.0, 1.0]);
-    params.set().unwrap();
+    params.into_wcs().unwrap();
 }
 
 #[test]
@@ -341,18 +341,18 @@ fn split_cd_keeps_the_transformation() {
     let pixels = [1.0, 50.0, 60.0, 3.0, 10.0, 90.0];
     let expected = params
         .clone()
-        .set()
+        .into_wcs()
         .unwrap()
-        .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
+        .pixel_to_world(&pixels, PixelOrigin::OneBased)
         .unwrap();
 
     let mut split = params.clone();
     assert!(split.split_cd(SplitCdOptions::default()).unwrap().is_some());
     assert_eq!(split.cd(), None);
     let world = split
-        .set()
+        .into_wcs()
         .unwrap()
-        .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
+        .pixel_to_world(&pixels, PixelOrigin::OneBased)
         .unwrap();
     close(world.values(), expected.values(), 1e-5);
 
@@ -364,9 +364,9 @@ fn split_cd_keeps_the_transformation() {
     permuted.split_cd(options).unwrap();
     assert_eq!(permuted.ctype(), ["FREQ", "RA---TAN", "DEC--TAN"]);
     let world = permuted
-        .set()
+        .into_wcs()
         .unwrap()
-        .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
+        .pixel_to_world(&pixels, PixelOrigin::OneBased)
         .unwrap();
     for (row, expected) in world.values().chunks(3).zip(expected.values().chunks(3)) {
         close(&row[1..], &expected[..2], 1e-10);
@@ -438,7 +438,7 @@ fn malformed_values() {
             recompose_pc: true,
             permute_axes: true,
         });
-        let _ = params.set();
+        let _ = params.into_wcs();
         report
     };
 
@@ -483,18 +483,18 @@ fn malformed_values() {
 fn whole_sky_with_the_reference_point_at_the_edge() {
     let mut params = parse(WHOLE_SKY);
     let pixels: Vec<_> = (0..52).flat_map(|i| [f64::from(1 + 7 * i), 40.0]).collect();
-    let before = params.clone().set().unwrap();
+    let before = params.clone().into_wcs().unwrap();
     let before = before
-        .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
+        .pixel_to_world(&pixels, PixelOrigin::OneBased)
         .unwrap();
     assert!(before.rows().any(|row| row.is_err()));
 
     assert!(params.fix_cylindrical(&[360, 180]).unwrap().is_changed());
     close(params.crpix(), &[180.5, 90.5], 1e-10);
     let world = params
-        .set()
+        .into_wcs()
         .unwrap()
-        .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
+        .pixel_to_world(&pixels, PixelOrigin::OneBased)
         .unwrap();
     for (row, pixel) in world.rows().zip(pixels.chunks(2)) {
         let row = row.unwrap();
@@ -531,9 +531,8 @@ fn repair_keeps_positions(params: &WcsParams, size: &[usize]) {
         pixels.extend(size.iter().enumerate().map(position));
     }
     let transform = |params: WcsParams| {
-        let wcs = params.set().unwrap();
-        wcs.pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
-            .unwrap()
+        let wcs = params.into_wcs().unwrap();
+        wcs.pixel_to_world(&pixels, PixelOrigin::OneBased).unwrap()
     };
     let before = transform(params.clone());
     let mut repaired = params.clone();

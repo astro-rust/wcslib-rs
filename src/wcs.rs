@@ -37,7 +37,7 @@ pub(crate) enum Direction {
 ///   filled in where they apply.
 ///
 /// To change a value, go back with [`Wcs::into_params`] or
-/// [`Wcs::to_params`] and call [`WcsParams::set`] again.
+/// [`Wcs::to_params`] and call [`WcsParams::into_wcs`] again.
 ///
 /// A value can move to another thread, but not be shared by threads, because
 /// WCSLIB writes to its internals when it transforms. Give each thread a
@@ -60,12 +60,12 @@ pub(crate) enum Direction {
 ///     card[..text.len()].copy_from_slice(text.as_bytes());
 ///     card
 /// });
-/// let wcs = Wcs::from_fits_cards(&cards)?;
+/// let wcs = Wcs::from_header_cards(&cards)?;
 /// assert_eq!(wcs.naxis(), 3);
 /// assert_eq!(wcs.spectral_axis(), Some(2));
 /// assert_eq!(wcs.cunit(), ["deg", "deg", "Hz"]);
 ///
-/// let world = wcs.pixel_to_world(&[0.0, 0.0, 2.0], PixelOrigin::FitsOneBased)?;
+/// let world = wcs.pixel_to_world(&[0.0, 0.0, 2.0], PixelOrigin::OneBased)?;
 /// assert!(world.all_valid());
 /// assert!((world.values()[2] - 1.402e9).abs() < 1e-3);
 /// # Ok(())
@@ -151,7 +151,7 @@ impl Wcs {
     /// Returns an error if WCSLIB cannot allocate the copy.
     #[doc(alias = "wcscopy")]
     pub fn try_clone(&self) -> Result<Self, Error> {
-        let mut copy = self.to_params()?.set()?;
+        let mut copy = self.to_params()?.into_wcs()?;
         copy.set_bounds_checks(self.bounds_checks());
         Ok(copy)
     }
@@ -226,7 +226,7 @@ impl Wcs {
     /// Choose which points the projection rejects. Wraps `wcsbchk`.
     ///
     /// A clone and the operations that derive another WCS keep the choice.
-    /// [`WcsParams::set`] starts with all checks on.
+    /// [`WcsParams::into_wcs`] starts with all checks on.
     #[doc(alias = "wcsbchk")]
     pub fn set_bounds_checks(&mut self, checks: BoundsChecks) {
         // SAFETY: self owns a struct that is set up, borrowed exclusively.
@@ -316,7 +316,7 @@ impl Wcs {
     ///     .cdelt([-0.01, 0.01, 1e6])
     ///     .build()?;
     /// let [_ra, _dec, freq] =
-    ///     cube.pixel_to_world_one([9.0, 9.0, 2.0], PixelOrigin::FitsOneBased)?;
+    ///     cube.pixel_to_world_one([9.0, 9.0, 2.0], PixelOrigin::OneBased)?;
     /// assert_eq!(freq, 1.402e9);
     /// # Ok(())
     /// # }

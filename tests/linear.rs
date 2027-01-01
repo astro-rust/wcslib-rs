@@ -7,7 +7,7 @@ use wcslib_rust::error::{ErrorKind, LibraryError};
 use wcslib_rust::linear::Linear;
 use wcslib_rust::{Error, PixelOrigin};
 
-const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// `tol` in `tlin.c`, in pixels.
 const CLOSURE: f64 = 1e-13;
 

@@ -11,6 +11,15 @@ use crate::error::Error;
 use crate::ffi::ShimError;
 use crate::wcs::{Wcs, check_status};
 
+/// The element of the pixel coordinate that is given to [`Wcs::solve_mixed`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KnownPixel {
+    /// Zero-based index of the pixel axis.
+    pub axis: usize,
+    /// Pixel coordinate on this axis.
+    pub value: f64,
+}
+
 /// The celestial coordinate that is given to [`Wcs::solve_mixed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KnownCelestial {
@@ -102,10 +111,8 @@ pub struct MixedSolution {
     pub pixel: Vec<f64>,
     /// Intermediate world coordinate, `naxis` values.
     pub intermediate: Vec<f64>,
-    /// Native longitude in degrees.
-    pub phi: f64,
-    /// Native latitude in degrees.
-    pub theta: f64,
+    /// Native `[longitude, latitude]` in degrees.
+    pub native: [f64; 2],
 }
 
 impl Wcs {
@@ -113,8 +120,7 @@ impl Wcs {
     /// celestial longitude or latitude. Wraps `wcsmix`.
     ///
     /// Typical use: where does the parallel at 30° cross the left edge of an
-    /// image? `pixel_axis` is the zero-based index of the given element of
-    /// the pixel coordinate and `pixel` its value. `world` holds `naxis`
+    /// image? `pixel` is the given element of the pixel coordinate. `world` holds `naxis`
     /// values in FITS axis order and the units of
     /// [`cunit`](crate::WcsParams::cunit). Its element of the unknown celestial
     /// coordinate is ignored.
@@ -124,7 +130,7 @@ impl Wcs {
     /// of the transformation.
     ///
     /// ```
-    /// use wcslib_rust::mixed::{KnownCelestial, MixedSearch};
+    /// use wcslib_rust::mixed::{KnownCelestial, KnownPixel, MixedSearch};
     /// use wcslib_rust::{PixelOrigin, WcsParams};
     ///
     /// # fn main() -> Result<(), wcslib_rust::Error> {
@@ -133,13 +139,13 @@ impl Wcs {
     /// params.set_crpix(&[100.5, 100.5])?;
     /// params.set_crval(&[45.0, 30.0])?;
     /// params.set_cdelt(&[-0.1, 0.1])?;
-    /// let wcs = params.set()?;
+    /// let wcs = params.into_wcs()?;
     /// let edge = wcs.solve_mixed(
-    ///     (0, 0.5),
+    ///     KnownPixel { axis: 0, value: 0.5 },
     ///     KnownCelestial::Latitude,
     ///     &[0.0, 30.0],
     ///     MixedSearch::new([45.0, 65.0]),
-    ///     PixelOrigin::FitsOneBased,
+    ///     PixelOrigin::OneBased,
     /// )?;
     /// assert!((edge.pixel[0] - 0.5).abs() < 1e-9);
     /// assert!((edge.world[0] - 56.45).abs() < 0.05);
@@ -158,13 +164,17 @@ impl Wcs {
     #[doc(alias = "wcsmix")]
     pub fn solve_mixed(
         &self,
-        (pixel_axis, pixel): (usize, f64),
+        pixel: KnownPixel,
         known: KnownCelestial,
         world: &[f64],
         search: MixedSearch,
         origin: PixelOrigin,
     ) -> Result<MixedSolution, Error> {
         let [longitude, latitude] = self.projected_axes()?;
+        let KnownPixel {
+            axis: pixel_axis,
+            value: pixel,
+        } = pixel;
         let naxis = self.naxis();
         let mut world = world.to_vec();
         if world.len() != naxis || pixel_axis >= naxis {
@@ -189,10 +199,10 @@ impl Wcs {
             world,
             pixel: vec![0.0; naxis],
             intermediate: vec![0.0; naxis],
-            phi: 0.0,
-            theta: 0.0,
+            native: [0.0; 2],
         };
         solution.pixel[pixel_axis] = pixel + offset;
+        let [phi, theta] = &mut solution.native;
         let mut error = ShimError::new();
         // SAFETY: the struct is set up and used by this thread alone, and
         // the call changes nothing in it but its error records. The vectors
@@ -206,8 +216,8 @@ impl Wcs {
                 search.step.unwrap_or(0.0),
                 c_int::from(search.halvings),
                 solution.world.as_mut_ptr(),
-                &mut solution.phi,
-                &mut solution.theta,
+                phi,
+                theta,
                 solution.intermediate.as_mut_ptr(),
                 solution.pixel.as_mut_ptr(),
                 &mut error,

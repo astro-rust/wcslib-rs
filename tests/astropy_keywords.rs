@@ -42,12 +42,12 @@ fn all_attributes_agree_with_astropy() {
 
     let mut compared = 0;
     for (name, key) in [("-", ' '), ("A", 'A'), ("I", 'I')] {
-        let params = WcsHeader::parse(&cards, &ParseOptions::default())
+        let params = WcsHeader::parse_cards(&cards, &ParseOptions::default())
             .unwrap()
             .params(key)
             .unwrap();
         let given = keyword_values(&params);
-        let wcs = params.set().unwrap();
+        let wcs = params.into_wcs().unwrap();
         let mut set = keyword_values(&wcs);
         add_derived_values(&mut set, &wcs);
         for (stage, actual) in [("given", given), ("set", set)] {
@@ -142,7 +142,7 @@ fn keyword_values(params: &WcsParams) -> Values {
         values.insert(name.into(), value);
     };
     add("naxis", (params.naxis() as i32).text());
-    add("alt", params.alternate_key().to_string());
+    add("alt", char::from(params.alternate()).to_string());
     add("crpix", params.crpix().text());
     add("cdelt", params.cdelt().text());
     add("crval", params.crval().text());
@@ -168,8 +168,12 @@ fn keyword_values(params: &WcsParams) -> Values {
     add("specsys", params.specsys().text());
 
     let number = |column: Option<usize>| column.unwrap_or(0) as i32;
-    let columns: Vec<_> = params.colax().into_iter().map(number).collect();
-    add("colnum", number(params.colnum()).text());
+    let columns: Vec<_> = params
+        .pixel_list_columns()
+        .into_iter()
+        .map(number)
+        .collect();
+    add("colnum", number(params.image_array_column()).text());
     add("colax", columns.text());
     add("cname", params.cname().text());
     add("crder", params.crder().text());

@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(card)
         })
         .collect::<Result<Vec<_>, &str>>()?;
-    let wcs = CelestialWcs::from_fits_cards(&cards)?;
+    let wcs = CelestialWcs::from_header_cards(&cards)?;
 
     let pixels = [
         [127.5, 127.5], // Reference point at FITS CRPIX = (128.5, 128.5).

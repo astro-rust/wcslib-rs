@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::alternate::Alternate;
 use crate::coordinates::Status;
 use crate::header::RejectedCard;
 
@@ -16,7 +17,7 @@ pub enum Error {
     /// No FITS cards were supplied.
     EmptyHeader,
     /// The header exceeds the byte count supported by WCSLIB.
-    HeaderTooLarge,
+    OversizedHeader,
     /// Byte count of the partial final card in a contiguous header.
     TruncatedCard(usize),
     /// Zero-based index of a malformed input card.
@@ -32,10 +33,11 @@ pub enum Error {
     },
     /// The header contains no WCS without an alternate-letter suffix.
     NoPrimaryWcs,
-    /// The key is neither a space nor an uppercase ASCII letter.
-    InvalidWcsKey(char),
+    /// The key of a representation is neither a space nor an uppercase ASCII
+    /// letter.
+    InvalidAlternate(char),
     /// The header contains no WCS for the requested alternate key.
-    NoAlternateWcs(char),
+    NoAlternateWcs(Alternate),
     /// The header uses an unsupported feature, with a description of the feature.
     UnsupportedHeader(&'static str),
     /// The loaded WCSLIB is older than 8.10.
@@ -61,7 +63,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyHeader => f.write_str("FITS header has no cards"),
-            Self::HeaderTooLarge => f.write_str("FITS header exceeds the WCSLIB size limit"),
+            Self::OversizedHeader => f.write_str("FITS header exceeds the WCSLIB size limit"),
             Self::TruncatedCard(bytes) => {
                 write!(f, "FITS header ends with {bytes} bytes of an 80-byte card")
             }
@@ -73,10 +75,10 @@ impl fmt::Display for Error {
                 write!(f, "WCSLIB rejected {count} FITS WCS cards, first {first}")
             }
             Self::NoPrimaryWcs => f.write_str("FITS header has no primary WCS"),
-            Self::InvalidWcsKey(key) => {
+            Self::InvalidAlternate(key) => {
                 write!(f, "invalid FITS WCS key {key:?}. Use a space or A–Z")
             }
-            Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key {key:?}"),
+            Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key '{key}'"),
             Self::UnsupportedHeader(reason) => write!(f, "unsupported FITS WCS: {reason}"),
             Self::UnsupportedLibraryVersion {
                 major,

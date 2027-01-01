@@ -180,27 +180,24 @@ impl WcsBuilder {
     where
         A: TryInto<Alternate, Error: Into<Error>>,
     {
-        self.with(|params| {
-            let key = key.try_into().map_err(Into::into)?;
-            params.set_alternate_key(key.into())
-        })
+        self.with(|params| params.set_alternate(key))
     }
 
     /// Name of this coordinate representation, `WCSNAME`.
     #[doc(alias = "WCSNAME")]
-    pub fn name(self, name: &str) -> Self {
+    pub fn wcsname(self, name: &str) -> Self {
         self.with(|params| params.set_wcsname(name))
     }
 
-    /// Set up the WCS, see [`WcsParams::set`].
+    /// Set up the WCS, see [`WcsParams::into_wcs`].
     ///
     /// # Errors
     ///
     /// Returns the first error of an earlier call, which is
     /// [`Error::InvalidArgument`] for a wrong number of axes or values, for
-    /// values that are not finite and for invalid text, or an error of [`WcsParams::set`].
+    /// values that are not finite and for invalid text, or an error of [`WcsParams::into_wcs`].
     pub fn build(self) -> Result<Wcs, Error> {
-        self.into_params()?.set()
+        self.into_params()?.into_wcs()
     }
 
     /// The keyword values before the setup, to set further ones.

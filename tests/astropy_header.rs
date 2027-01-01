@@ -109,7 +109,7 @@ fn matches_astropy_headers() {
                 assert_eq!(representation.location, expected.location, "{name}");
                 assert_eq!(params.naxis(), expected.naxis, "{name}");
                 found += 1;
-                let wcs = match params.set() {
+                let wcs = match params.into_wcs() {
                     Ok(wcs) => wcs,
                     Err(error) => {
                         assert_eq!(expected.header, "-", "{name}: {error}");

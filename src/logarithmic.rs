@@ -40,10 +40,10 @@ use crate::spectral::{invalidate_on_error, transform};
 /// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] unless
 /// `crval` is positive, and [`Error::InvalidArgument`] if it is not finite.
 #[doc(alias = "logx2s")]
-pub fn intermediate_to_world(crval: f64, x: &[f64]) -> Result<Coordinates, Error> {
-    let mut output = Coordinates::new(x.len(), 1);
+pub fn intermediate_to_world(crval: f64, intermediate: &[f64]) -> Result<Coordinates, Error> {
+    let mut output = Coordinates::new(intermediate.len(), 1);
     let (values, status) = output.slices();
-    intermediate_to_world_into(crval, x, values, status)?;
+    intermediate_to_world_into(crval, intermediate, values, status)?;
     Ok(output)
 }
 
@@ -55,11 +55,18 @@ pub fn intermediate_to_world(crval: f64, x: &[f64]) -> Result<Coordinates, Error
 /// differ in length. After an error the output holds NaN and every status is invalid.
 pub fn intermediate_to_world_into(
     crval: f64,
-    x: &[f64],
+    intermediate: &[f64],
     world: &mut [f64],
     status: &mut [Status],
 ) -> Result<(), Error> {
-    run("logx2s", native::wcsr_logx2s, crval, x, world, status)
+    run(
+        "logx2s",
+        native::wcsr_logx2s,
+        crval,
+        intermediate,
+        world,
+        status,
+    )
 }
 
 /// Convert coordinates on a logarithmic axis to intermediate world coordinates.
@@ -86,10 +93,17 @@ pub fn world_to_intermediate(crval: f64, world: &[f64]) -> Result<Coordinates, E
 pub fn world_to_intermediate_into(
     crval: f64,
     world: &[f64],
-    x: &mut [f64],
+    intermediate: &mut [f64],
     status: &mut [Status],
 ) -> Result<(), Error> {
-    run("logs2x", native::wcsr_logs2x, crval, world, x, status)
+    run(
+        "logs2x",
+        native::wcsr_logs2x,
+        crval,
+        world,
+        intermediate,
+        status,
+    )
 }
 
 fn run(

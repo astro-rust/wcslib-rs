@@ -14,10 +14,10 @@
 //! // Two axes, rotated by 90 degrees, with 0.5 units per pixel.
 //! let linear = Linear::new(&[10.0, 20.0], &[0.0, -1.0, 1.0, 0.0], &[0.5, 0.5])?;
 //!
-//! let world = linear.pixel_to_intermediate(&[11.0, 22.0], PixelOrigin::FitsOneBased)?;
+//! let world = linear.pixel_to_intermediate(&[11.0, 22.0], PixelOrigin::OneBased)?;
 //! assert_eq!(world.values(), [-1.0, 0.5]);
 //!
-//! let pixel = linear.intermediate_to_pixel(world.values(), PixelOrigin::FitsOneBased)?;
+//! let pixel = linear.intermediate_to_pixel(world.values(), PixelOrigin::OneBased)?;
 //! assert_eq!(pixel.values(), [11.0, 22.0]);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
@@ -122,7 +122,7 @@ impl Linear {
     /// );
     /// let linear = Linear::new(&[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0], &[2.0, 2.0])?
     ///     .with_distortion(Distortion::new(&params)?)?;
-    /// let world = linear.pixel_to_intermediate(&[5.0, 10.0], PixelOrigin::FitsOneBased)?;
+    /// let world = linear.pixel_to_intermediate(&[5.0, 10.0], PixelOrigin::OneBased)?;
     /// assert_eq!(world.values(), [10.0, 20.2]);
     /// # Ok::<(), wcslib_rust::Error>(())
     /// ```
@@ -285,17 +285,17 @@ impl Linear {
     #[doc(alias = "linx2p")]
     pub fn intermediate_to_pixel(
         &self,
-        world: &[f64],
+        intermediate: &[f64],
         origin: PixelOrigin,
     ) -> Result<Coordinates, Error> {
-        allocate(world, self.naxis(), |output, status| {
-            self.intermediate_to_pixel_into(world, origin, output, status)
+        allocate(intermediate, self.naxis(), |output, status| {
+            self.intermediate_to_pixel_into(intermediate, origin, output, status)
         })
     }
 
     /// As [`Self::pixel_to_intermediate`], writing into slices of the caller.
     ///
-    /// `world` has the length of `pixels`, `status` one element per row.
+    /// `intermediate` has the length of `pixels`, `status` one element per row.
     ///
     /// # Errors
     ///
@@ -306,10 +306,10 @@ impl Linear {
         &self,
         pixels: &[f64],
         origin: PixelOrigin,
-        world: &mut [f64],
+        intermediate: &mut [f64],
         status: &mut [Status],
     ) -> Result<(), Error> {
-        self.transform(pixels, origin, world, status, false)
+        self.transform(pixels, origin, intermediate, status, false)
     }
 
     /// As [`Self::intermediate_to_pixel`], writing into slices of the caller.
@@ -320,12 +320,12 @@ impl Linear {
     #[doc(alias = "linx2p")]
     pub fn intermediate_to_pixel_into(
         &self,
-        world: &[f64],
+        intermediate: &[f64],
         origin: PixelOrigin,
         pixels: &mut [f64],
         status: &mut [Status],
     ) -> Result<(), Error> {
-        self.transform(world, origin, pixels, status, true)
+        self.transform(intermediate, origin, pixels, status, true)
     }
 
     fn transform(

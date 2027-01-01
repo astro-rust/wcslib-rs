@@ -42,13 +42,13 @@
 //!     card[..text.len()].copy_from_slice(text.as_bytes());
 //!     card
 //! });
-//! let wcs = Wcs::from_fits_cards(&cards)?;
+//! let wcs = Wcs::from_header_cards(&cards)?;
 //! let sip = wcs.prior_distortion().expect("the header has SIP");
 //! assert_eq!(sip.axes[0].as_ref().unwrap().kind, DistortionKind::Sip);
 //!
 //! // The transforms of `Wcs` apply it, in both directions.
-//! let world = wcs.pixel_to_world(&[1.0, 1.0], PixelOrigin::FitsOneBased)?;
-//! let pixel = wcs.world_to_pixel(world.values(), PixelOrigin::FitsOneBased)?;
+//! let world = wcs.pixel_to_world(&[1.0, 1.0], PixelOrigin::OneBased)?;
+//! let pixel = wcs.world_to_pixel(world.values(), PixelOrigin::OneBased)?;
 //! assert!((pixel.values()[0] - 1.0).abs() < 1e-9);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
@@ -163,7 +163,7 @@ pub enum DistortionKind {
 impl DistortionKind {
     /// WCSLIB's name of the function.
     #[must_use]
-    pub fn as_str(&self) -> &str {
+    pub fn code(&self) -> &str {
         match self {
             Self::Tpv => "TPV",
             Self::Tpd => "TPD",
@@ -624,7 +624,7 @@ impl Distortion {
         for (axis, function) in params.axes.iter().enumerate() {
             let Some(function) = function else { continue };
             let axis = linear::count(axis)?;
-            let name = ffi::field_from_str::<FIELD>(function.kind.as_str())?;
+            let name = ffi::field_from_str::<FIELD>(function.kind.code())?;
             names.push((axis, name, function.max_correction));
             for record in &function.records {
                 let field = ffi::field_from_str::<FIELD>(&record.field)?;

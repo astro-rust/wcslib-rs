@@ -83,7 +83,7 @@ macro_rules! projection_codes {
             pub const ALL: [Self; 28] = [$(Self::$variant,)*];
 
             /// The three-letter code as used in `CTYPE`.
-            pub const fn as_str(self) -> &'static str {
+            pub const fn code(self) -> &'static str {
                 match self { $(Self::$variant => $code,)* }
             }
 
@@ -170,7 +170,7 @@ projection_codes! {
 
 impl fmt::Display for ProjectionCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(self.as_str())
+        f.pad(self.code())
     }
 }
 
@@ -181,7 +181,7 @@ impl FromStr for ProjectionCode {
     fn from_str(code: &str) -> Result<Self, Error> {
         Self::ALL
             .into_iter()
-            .find(|candidate| candidate.as_str() == code)
+            .find(|candidate| candidate.code() == code)
             .ok_or(Error::InvalidArgument("unknown projection code"))
     }
 }
@@ -322,7 +322,7 @@ impl ProjectionBuilder {
     }
 
     /// Choose the bounds checks.
-    pub fn bounds(mut self, bounds: BoundsChecks) -> Self {
+    pub fn bounds_checks(mut self, bounds: BoundsChecks) -> Self {
         self.bounds = bounds;
         self
     }
@@ -365,7 +365,7 @@ impl ProjectionBuilder {
             pv_given: 0,
             fiducial_given: 0,
             bounds: self.bounds.bits(),
-            code: ffi::field_from_str(self.code.as_str())?,
+            code: ffi::field_from_str(self.code.code())?,
         };
         for &(m, value) in &self.parameters {
             if !self.code.parameter_range().contains(&m) {
@@ -567,12 +567,12 @@ impl Projection {
     }
 
     /// The active bounds checks.
-    pub fn bounds(&self) -> BoundsChecks {
+    pub fn bounds_checks(&self) -> BoundsChecks {
         BoundsChecks::from_bits(self.info.bounds)
     }
 
     /// Change the bounds checks of later transformations.
-    pub fn set_bounds(&mut self, bounds: BoundsChecks) {
+    pub fn set_bounds_checks(&mut self, bounds: BoundsChecks) {
         self.info.bounds = bounds.bits();
         // SAFETY: the projection is valid and borrowed exclusively. WCSLIB
         // allows this change without a new prjset.
@@ -744,7 +744,7 @@ impl fmt::Debug for Projection {
             .field("r0", &self.r0())
             .field("fiducial_point", &self.fiducial_point())
             .field("offset", &self.offset())
-            .field("bounds", &self.bounds())
+            .field("bounds", &self.bounds_checks())
             .finish_non_exhaustive()
     }
 }

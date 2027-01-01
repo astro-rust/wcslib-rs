@@ -53,9 +53,7 @@ fn agrees_with_projection_and_rotation() {
         let projection = celestial.to_projection().unwrap();
         let native = projection.plane_to_native(&plane).unwrap();
         let status = native.status();
-        let sky = celestial
-            .euler_angles()
-            .native_to_celestial(native.values());
+        let sky = celestial.euler_angles().native_to_sky(native.values());
         assert_eq!(points.status(), status, "{case:?}");
         let valid = |rows: &[[f64; 2]]| -> Vec<[f64; 2]> {
             rows.iter()
@@ -222,11 +220,14 @@ fn bounds_checks_can_change() {
     let mut tan = Celestial::new(ProjectionCode::Tan, [0.0, 90.0]).unwrap();
     let far = [[30.0, -10.0]];
     assert!(!tan.sky_to_plane(&far).unwrap().all_valid());
-    tan.set_bounds(BoundsChecks::NONE);
+    tan.set_bounds_checks(BoundsChecks::NONE);
     let points = tan.sky_to_plane(&far).unwrap();
     assert_eq!(common::invalid(points.status()), [0]);
     assert!(points.values()[0].iter().all(|value| value.is_finite()));
-    assert_eq!(tan.to_projection().unwrap().bounds(), BoundsChecks::NONE);
-    tan.set_bounds(BoundsChecks::ALL);
+    assert_eq!(
+        tan.to_projection().unwrap().bounds_checks(),
+        BoundsChecks::NONE
+    );
+    tan.set_bounds_checks(BoundsChecks::ALL);
     assert!(!tan.sky_to_plane(&far).unwrap().all_valid());
 }

@@ -87,7 +87,7 @@ fn matches_astropy_fix() {
         compared += 1;
 
         let line = lines.next();
-        let wcs = match params.set() {
+        let wcs = match params.into_wcs() {
             Ok(wcs) => wcs,
             Err(error) => {
                 assert_eq!(line, Some("unset"), "{name}: {error}");

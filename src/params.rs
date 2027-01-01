@@ -22,6 +22,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
+use crate::alternate::Alternate;
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError};
 use crate::keywords::{MatrixForm, PsCard, PvCard};
@@ -314,7 +315,7 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// The keyword values of a WCS, before setup. Wraps `struct wcsprm`.
 ///
 /// Parse a header or start from [`WcsParams::new`], change the values, then
-/// call [`WcsParams::set`] to get a [`Wcs`] that transforms coordinates.
+/// call [`WcsParams::into_wcs`] to get a [`Wcs`] that transforms coordinates.
 /// [`Wcs::builder`] is shorter for a new WCS with the common keywords.
 ///
 /// ```
@@ -326,7 +327,7 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// params.set_crpix(&[1.0, 1.0])?;
 /// params.set_crval(&[83.0, 22.0])?;
 /// params.set_cdelt(&[-0.025, 0.025])?;
-/// let wcs = params.set()?;
+/// let wcs = params.into_wcs()?;
 /// let world = wcs.pixel_to_world(&[0.0, 0.0], PixelOrigin::ZeroBased)?;
 /// assert!(world.all_valid());
 /// assert!((world.values()[0] - 83.0).abs() < 1e-10);
@@ -446,7 +447,7 @@ impl WcsParams {
     /// without lookup tables and other conventions that this crate does not
     /// support.
     #[doc(alias = "wcsset")]
-    pub fn set(mut self) -> Result<Wcs, Error> {
+    pub fn into_wcs(mut self) -> Result<Wcs, Error> {
         self.check_conventions()?;
         crate::tabular::check_tables(&self)?;
         let mut error = ShimError::new();
@@ -632,31 +633,30 @@ impl WcsParams {
         wcsr_set_specsys
     );
 
-    /// Key of an alternate representation, `'A'` to `'Z'`, or a space for the
-    /// primary one.
+    /// Key of the representation that the values belong to.
     #[doc(alias = "alt")]
-    pub fn alternate_key(&self) -> char {
+    pub fn alternate(&self) -> Alternate {
         // SAFETY: self owns an initialized struct.
-        match u8::try_from(unsafe { native::wcsr_get_alt(self.as_ptr()) }) {
-            Ok(key @ b'A'..=b'Z') => char::from(key),
-            _ => ' ',
-        }
+        Alternate::from_native(unsafe { native::wcsr_get_alt(self.as_ptr()) })
     }
 
     /// Set the key of the representation.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidWcsKey`] unless `key` is a space or an
+    /// Returns [`Error::InvalidAlternate`] unless `key` is a space or an
     /// uppercase ASCII letter.
-    pub fn set_alternate_key(&mut self, key: char) -> Result<(), Error> {
-        crate::Alternate::try_from(key)?;
+    pub fn set_alternate<A>(&mut self, key: A) -> Result<(), Error>
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
+    {
+        let key = char::from(key.try_into().map_err(Into::into)?);
         // SAFETY: self owns an initialized struct and key is ASCII.
         unsafe { native::wcsr_set_alt(self.as_mut_ptr(), key as c_int) };
         Ok(())
     }
 
-    /// The form that [`Self::set`] uses for the linear transformation.
+    /// The form that [`Self::into_wcs`] uses for the linear transformation.
     #[doc(alias = "altlin")]
     pub fn matrix_form(&self) -> MatrixForm {
         let altlin = self.altlin();
@@ -678,7 +678,7 @@ impl WcsParams {
 
     /// The matrix `PCi_j` in row-major order, `naxis * naxis` values.
     ///
-    /// Before [`Self::set`] it is the unit matrix if the header uses another
+    /// Before [`Self::into_wcs`] it is the unit matrix if the header uses another
     /// form. Afterwards it is the matrix in use.
     #[doc(alias = "PC")]
     pub fn pc(&self) -> &[f64] {
@@ -886,6 +886,15 @@ fn is_unique(numbers: impl Iterator<Item = (usize, usize)>) -> bool {
 
 fn card_count(count: usize) -> Result<c_int, Error> {
     c_int::try_from(count).map_err(|_| Error::InvalidArgument("too many parameters"))
+}
+
+impl TryFrom<WcsParams> for Wcs {
+    type Error = Error;
+
+    /// The same as [`WcsParams::into_wcs`].
+    fn try_from(params: WcsParams) -> Result<Self, Error> {
+        params.into_wcs()
+    }
 }
 
 impl Clone for WcsParams {
