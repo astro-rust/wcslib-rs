@@ -9,7 +9,7 @@
 //! 83.0 22.0
 //! ```
 //!
-//! `validation/compare.py` uses this program.
+//! The comparison with the FITS WCS papers in the repository uses this program.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -32,6 +32,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             headers.insert(path.to_owned(), wcs);
         }
         let wcs = &headers[path];
+        if input.len() != wcs.naxis() {
+            return Err(format!("expected {} coordinates: {line}", wcs.naxis()).into());
+        }
         let output = match direction {
             "pixel_to_world" => wcs.pixel_to_world(&input, PixelOrigin::OneBased)?,
             "world_to_pixel" => wcs.world_to_pixel(&input, PixelOrigin::OneBased)?,

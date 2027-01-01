@@ -35,7 +35,6 @@ LOWEST = {
     "SIN": 30,
     "ZPN": -30,
     "AIR": 10,
-    "COP": -20,
 }
 # The distorted images have a field of one degree around the reference point.
 FIELD = (0.1, 0.3, 0.5, 0.7, 0.9)
@@ -48,6 +47,8 @@ def natives(reference: Reference) -> list[tuple[float, float]]:
         return [(0.0, 0.0)] * len(STEPS)
     if reference.distorted:
         latitudes = [90 - radius for radius in FIELD]
+    elif reference.code == "COP":  # shows less than 90 degrees around theta_a
+        latitudes = [t for t in LATITUDES if abs(t - reference.pv[1]) < 65]
     else:
         lowest = LOWEST.get(reference.code, -90)
         latitudes = [theta for theta in LATITUDES if theta >= lowest]
@@ -125,6 +126,8 @@ def main() -> int:
             f"| {name} | {title} | {len(pixels)} | {sky:.1e} | {pixel:.1e} "
             f"| {'pass' if passed else 'FAIL'} |"
         )
+    if next(results, "end") != "end":
+        raise SystemExit("the crate printed more results than there are points")
     print(f"\n{len(cases)} cases, {failures} above {TOLERANCE:.0e}")
     return 1 if failures else 0
 

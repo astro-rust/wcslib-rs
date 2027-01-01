@@ -11,4 +11,5 @@ PC2_1   =                 0.25
 PC2_2   =                  1.1
 CRVAL1  =                  0.0
 CRVAL2  =                  0.0
+LONPOLE =                 30.0
 END

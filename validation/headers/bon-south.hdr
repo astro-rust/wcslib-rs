@@ -1,0 +1,15 @@
+COMMENT Paper II, 5.5.1, southern parallel
+CTYPE1  = 'RA---BON'
+CTYPE2  = 'DEC--BON'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+PC1_1   =                  0.9
+PC1_2   =                 -0.3
+PC2_1   =                 0.25
+PC2_2   =                  1.1
+CRVAL1  =                310.0
+CRVAL2  =                 25.0
+PV2_1   =                -50.0
+END

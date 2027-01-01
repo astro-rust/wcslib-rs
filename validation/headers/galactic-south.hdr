@@ -12,4 +12,5 @@ PC2_2   =                  1.1
 CRVAL1  =                  0.0
 CRVAL2  =                  0.0
 LATPOLE =                -90.0
+LONPOLE =                 30.0
 END

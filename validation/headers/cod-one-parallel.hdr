@@ -1,4 +1,4 @@
-COMMENT Paper II, 5.4.3, with PV2_2 = 0
+COMMENT Paper II, 5.4.3, without PV2_2
 CTYPE1  = 'RA---COD'
 CTYPE2  = 'DEC--COD'
 CRPIX1  =                120.5
@@ -11,6 +11,5 @@ PC2_1   =                 0.25
 PC2_2   =                  1.1
 CRVAL1  =               150.25
 CRVAL2  =                -35.5
-PV2_1   =                 45.0
-PV2_2   =                  0.0
+PV2_1   =                 50.0
 END
