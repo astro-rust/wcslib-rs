@@ -350,9 +350,8 @@ impl WcsParams {
     /// Works on `DATEREF`, `DATE-OBS`, `DATE-BEG`, `DATE-AVG`, `DATE-END` and
     /// their `MJD` counterparts. `DATE-OBS` can also have the old form
     /// `DD/MM/YY`, and `MJD-OBS` can come from `JEPOCH` or `BEPOCH`. A date
-    /// and an MJD that differ by more than 0.001 days are an error.
-    ///
-    /// WCSLIB does not check the ranges of month and day.
+    /// and an MJD that differ by more than 0.001 days are an error,
+    /// and so is a date or time that does not exist.
     #[doc(alias = "datfix")]
     pub fn fix_dates(&mut self) -> FixOutcome {
         self.run(Fixer::Date, 0, &[])
@@ -364,6 +363,9 @@ impl WcsParams {
     ///
     /// Uses the IAU (1976) ellipsoid. Positions that differ by more than 1 m
     /// are an error.
+    ///
+    /// Without a geodetic equivalent, as for `OBSGEO-X/Y/Z = 0`, nothing
+    /// changes.
     #[doc(alias = "obsfix")]
     #[doc(alias = "OBSGEO")]
     pub fn fix_observatory(&mut self, incomplete: IncompleteTriplet) -> FixOutcome {
