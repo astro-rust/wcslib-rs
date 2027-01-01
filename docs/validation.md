@@ -4,11 +4,11 @@ What the numbers of this crate were compared with, and how to repeat it.
 
 | Source | Independent of WCSLIB | Command | Result |
 | --- | --- | --- | --- |
-| [The papers](#the-papers) | yes | `uv run --locked python validation/compare.py` | 57 cases pass |
+| [The papers](#the-papers) | yes | `uv run --locked python validation/compare.py` | 72 cases pass |
 | [Astropy](#astropy) | only its SIP code | `uv run --locked cargo test --locked --test 'astropy*' -- --ignored` | 10 tests pass |
-| [WCSLIB's test programs](#wcslibs-test-programs) | no | `cargo test --locked --workspace` | 332 tests pass |
+| [The crate's tests, some from WCSLIB's test programs](#wcslibs-test-programs) | no | `cargo test --locked --workspace` | 332 tests pass |
 
-Results of 1 January 2027 at commit `bbff1e9` with WCSLIB `264d898bf`, on macOS
+Results of 1 January 2027 at commit `d3fe447` with WCSLIB `264d898bf`, on macOS
 (ARM) and Linux (x86-64). The differences below are the larger of the two.
 
 ## The papers
@@ -22,14 +22,14 @@ equation numbers in its comments. `compare.py` gives it each header in
 | Defined in | Cases | Largest difference |
 | --- | --- | ---: |
 | Paper I | Linear axes, `PCi_j`, `CDi_j`, a cube with the latitude first | 1.3e-11 |
-| Paper II, 5.1 | AZP, SZP, TAN, STG, SIN (also slant), ARC, ZPN, ZEA, AIR | 1.4e-11 |
+| Paper II, 5.1 | AZP, SZP, TAN, STG, SIN (also slant), ARC, ZPN, ZEA, AIR | 4.6e-11 |
 | Paper II, 5.2 and 5.3 | CYP, CEA, CAR, MER, SFL, PAR, MOL, AIT | 1.4e-11 |
-| Paper II, 5.4 and 5.5 | COP, COE, COD, COO, BON, PCO | 3.7e-12 |
+| Paper II, 5.4 and 5.5 | COP, COE, COD, COO, BON, PCO, cones north and south | 6.1e-12 |
 | Paper II, 5.6 | TSC, QSC | 1.3e-13 |
-| HEALPix and XPH papers | HPX with 4 and 6 facets around the pole, XPH | 1.2e-13 |
-| Paper II, 2 and 6.1 | `LONPOLE`, `LATPOLE`, `PVi_0` to `PVi_4`, a reference point at a pole, `CROTAi` | 9.6e-13 |
+| HEALPix and XPH papers | HPX with 4 and 6 facets around the pole, XPH | 1.0e-13 |
+| Paper II, 2 and 6.1 | `LONPOLE`, `LATPOLE`, `PVi_0` to `PVi_4`, a reference point at either pole, `CROTAi` | 9.6e-13 |
 | Paper III | `-LOG`, WAVE-F2W, VOPT-F2W, VELO-F2V, FREQ-W2F, VRAD-V2F | 2.9e-14 |
-| SIP, TPV | Cubic SIP, all 40 terms of TPV | 9.7e-14 |
+| SIP, TPV | Cubic SIP, all 40 terms of TPV | 1.1e-13 |
 | TNX, ZPX | Chebyshev, Legendre and simple polynomials | 4.0e-12 |
 | Draft distortion paper | Polynomial before and after the matrix, DSS plates north and south | 1.2e-13 |
 
@@ -48,10 +48,8 @@ projections, distortions, repairs, operations and header output. See
 
 ## WCSLIB's test programs
 
-The tests in `tests/` repeat WCSLIB's own test programs through the Rust interface,
-with their numbers and tolerances. How the fixes in the bundled WCSLIB were checked
-is described in
-[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/fixes/FIXES.md#how-the-fixes-were-checked).
+Some tests in `tests/` repeat WCSLIB's own test programs through the Rust interface,
+with their numbers and tolerances.
 
 ## Not validated against the papers
 
@@ -60,6 +58,7 @@ is described in
 | CSC | Its two directions are separate approximations, which differ by more than the tolerance |
 | HPX with `PVi_2` other than 3 | Not in the version of the paper that was used |
 | `-TAB` axes, grisms, wavelengths in air, energies, redshift | Not in the reference |
+| The inverse coefficients of SIP (`AP_p_q`, `BP_p_q`) | Not in the reference |
 | Time axes | Paper IV adds keywords, not formulas. The axes are linear |
 | `CUBEFACE`, auxiliary variables of Polynomial | Not in the reference |
 | Poles, edges and limits of a projection, points outside it | Not sampled: rounding dominates there |
