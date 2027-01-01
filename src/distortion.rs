@@ -474,7 +474,8 @@ impl Wcs {
 pub enum Sampling {
     /// Distance between samples.
     Step(f64),
-    /// Number of samples from the start to the end.
+    /// Number of samples from the start to the end. A single sample is
+    /// taken at the start. A range of zero length is sampled once.
     Points(u32),
 }
 
@@ -511,9 +512,8 @@ impl Domain {
     fn step(&self) -> Result<(f64, f64), Error> {
         let span = self.end - self.start;
         let (step, samples) = match self.sampling {
-            // A step beyond the end gives one sample.
+            Sampling::Points(1) => (1.0, 1.0),
             _ if span == 0.0 => (1.0, 1.0),
-            Sampling::Points(1) => (2.0 * span, 1.0),
             Sampling::Points(points) => (span / (f64::from(points) - 1.0), f64::from(points)),
             Sampling::Step(step) => (step, span / step + 2.0),
         };
@@ -582,9 +582,13 @@ pub(crate) fn sample(
         end: axis.end + offset,
         ..*axis
     };
-    let domain: Vec<Domain> = domain.iter().map(shifted).collect();
-    for axis in &domain {
+    let mut domain: Vec<Domain> = domain.iter().map(shifted).collect();
+    for axis in &mut domain {
         let (step, count) = axis.step()?;
+        // After validating the range, pass the exact extent of one sample.
+        if axis.sampling == Sampling::Points(1) {
+            axis.end = axis.start;
+        }
         steps.push(step);
         samples *= count;
     }

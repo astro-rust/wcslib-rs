@@ -520,6 +520,31 @@ fn inversions_without_a_solution_are_flagged() {
 }
 
 #[test]
+fn one_sample_uses_only_the_start_of_the_axis() -> Result<(), Error> {
+    // A sequent correction of x^2 / 1024 pixels, with an identity matrix.
+    let mut params = DistortionParams::new(Stage::Sequent, 2);
+    params.axes[0] = Some(
+        AxisDistortion::new(DistortionKind::Tpd)
+            .with("NAXES", 2)
+            .with("TPD.FWD.4", 1.0 / 1024.0),
+    );
+    let linear = Linear::new(&[0.0; 2], &[1.0, 0.0, 0.0, 1.0], &[1.0; 2])?
+        .with_distortion(Distortion::new(&params)?)?;
+    let range = Domain::new(3.0, 8.0);
+    let one = range.sampled(Sampling::Points(1));
+    for (domain, samples, last_x) in [
+        ([one, one], 1, 3.0),
+        ([one, range], 6, 3.0),
+        ([range, one], 6, 8.0),
+    ] {
+        let stats = linear.distortion_statistics(&domain, FITS)?;
+        assert_eq!(stats.samples, samples);
+        assert_eq!(stats.total.max, last_x * last_x / 1024.0);
+    }
+    Ok(())
+}
+
+#[test]
 fn statistics_use_the_pixel_origin() {
     let wcs = tangent("TAN", "A_2_0   = 1.0E-3\nB_0_2   = 1.0E-9\n").unwrap();
     let largest = |start: f64, origin| {
