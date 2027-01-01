@@ -12,7 +12,6 @@
 //! [`Status`]: Status
 //! [`AxisSelector`]: AxisSelector
 //! [`Error`]: enum@Error
-//! [`header::cards`]: header::cards
 //! [`Distortion`]: distortion::Distortion
 //! [`Linear`]: linear::Linear
 //! [`Projection`]: projection::Projection
@@ -22,6 +21,7 @@
 //! [`Wcs::pixel_to_world_steps`]: Wcs::pixel_to_world_steps
 //! [`cunit`]: WcsParams::cunit
 //! [`library()`]: library()
+//! [`image`]: mod@image
 //! [`logarithmic`]: mod@logarithmic
 //! [guide]: mod@guide
 //! [`from_header_bytes_lenient`]: CelestialWcs::from_header_bytes_lenient

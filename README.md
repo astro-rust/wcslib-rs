@@ -57,7 +57,7 @@ for Rust](https://astro-rust.org/wcs/).
 | [`Coordinates`], [`Points`] | Results of many rows, with a [`Status`] for each |
 | [`AxisSelector`] | Sub-images and a new order of axes |
 | [`Error`] | Failure of a call, with WCSLIB's message |
-| [`header::cards`] | Header cards from text |
+| [`image`] | Pixel size, footprint, cut-outs |
 
 ## From pixel to world
 
@@ -137,7 +137,9 @@ cargo build
 ```
 
 The program must find the shared library when it runs, for example through
-`LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. Do not build the
+`LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On macOS, start the
+built program itself, because `cargo run` may not pass this variable on. An rpath works
+after `install_name_tool -id @rpath/libwcs.8.dylib` on the library. Do not build the
 library with `WCSTRIG_MACRO`, which loses exact values at multiples of 90°.
 
 ### Browser
@@ -178,7 +180,6 @@ license text decides.
 [`Status`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Status.html
 [`AxisSelector`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.AxisSelector.html
 [`Error`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.Error.html
-[`header::cards`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/header/fn.cards.html
 [`Distortion`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/distortion/struct.Distortion.html
 [`Linear`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/linear/struct.Linear.html
 [`Projection`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/projection/struct.Projection.html
@@ -188,6 +189,7 @@ license text decides.
 [`Wcs::pixel_to_world_steps`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Wcs.html#method.pixel_to_world_steps
 [`cunit`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.WcsParams.html#method.cunit
 [`library()`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/fn.library.html
+[`image`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/image/index.html
 [`logarithmic`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/logarithmic/index.html
 [guide]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html
 [`from_header_bytes_lenient`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.CelestialWcs.html#method.from_header_bytes_lenient

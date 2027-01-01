@@ -16,13 +16,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `_lenient` forms also read and repair others, and return the `Repairs`.
 - `to_header` writes a header that keeps the transformation.
 - `Wcs::builder` and `WcsParams` for a WCS from keyword values. Rest values,
-  dates in MJD and other numbers without a default are an `Option`.
+  `VELREF`, dates in MJD and other numbers without a default are an `Option`.
 - Sub-images, comparison, mixed solutions, spectral translation and a change of
   the celestial system.
 - Parts of WCSLIB on their own: units, projections, spherical geometry, spectral
   conversions, linear transformations, distortions and lookup tables.
+- The `image` module: pixel scales, area and derivatives, footprint, WCS of cut-outs
+  and binned images, pixels of another image, and which axes depend on each other.
 - Errors that can be matched, with WCSLIB's message. `describe` prints everything
   that WCSLIB knows about a value.
 - A guide with an example for each common task. The C name of each wrapped function
-  is a search term of the documentation.
+  and the names of Astropy's methods, such as `all_pix2world`, are search terms.
 - `wcslib-src` builds WCSLIB 8.10 with fixes on Linux, macOS, Windows and Emscripten.
