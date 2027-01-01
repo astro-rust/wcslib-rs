@@ -369,10 +369,11 @@ impl Wcs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidArgument`] if the two differ in the number of
-    /// axes, the kind of an axis (the first four characters of `CTYPEi`), a
-    /// unit, or for equatorial and ecliptic axes in `RADESYS` or `EQUINOX`. The
-    /// reason says which. Also returns the errors of the two steps.
+    /// Returns [`Error::InvalidArgument`] if the number of axes, their kinds
+    /// (the first four characters of `CTYPEi`) or their units differ. For
+    /// equatorial, ecliptic and helioecliptic axes, `RADESYS` and `EQUINOX`
+    /// must also agree. The error says which differs. Also returns the
+    /// errors of the two steps.
     pub fn pixel_to_pixel(
         &self,
         other: &Self,
@@ -416,7 +417,7 @@ impl Wcs {
             return differs("has another celestial system (CTYPE)");
         }
         // Other systems, such as GLON, need no more keywords.
-        if matches!(self.longitude_name(), Some("RA" | "ELON")) {
+        if matches!(self.longitude_name(), Some("RA" | "ELON" | "HLON")) {
             if self.radesys() != other.radesys() {
                 return differs("has another reference system (RADESYS)");
             }

@@ -58,6 +58,7 @@ const SIP_SKY: &str = "\
 NAXIS   = 3
 CTYPE1  = 'RA---TAN-SIP'
 CTYPE2  = 'DEC--TAN-SIP'
+RADESYS = 'FK5'
 CRPIX1  = 100.0
 CRPIX2  = 120.0
 CRVAL1  = 83.6
@@ -306,6 +307,7 @@ fn celestial_system_with_a_fiducial_point() {
         let original = wcs(&format!(
             "CTYPE1  = 'RA---{code}'
 CTYPE2  = 'DEC--{code}'
+RADESYS = 'FK5'
 CRVAL1  = 50.0
 CRVAL2  = {latitude:.1}
 CDELT1  = -1.0
@@ -345,6 +347,7 @@ fn celestial_system_of_aips_projections_with_sip() {
         let original = wcs(&format!(
             "CTYPE1  = 'RA---{code}-SIP'
 CTYPE2  = 'DEC--{code}-SIP'
+RADESYS = 'FK5'
 CRVAL1  = 64.0
 CRVAL2  = 45.0
 CDELT1  = -0.1

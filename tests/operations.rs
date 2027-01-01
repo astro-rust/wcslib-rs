@@ -530,7 +530,7 @@ fn change_of_celestial_system_keeps_the_sky() {
     for (projection, extra) in cases {
         let header = format!(
             "CTYPE1  = 'RA---{projection}'\nCTYPE2  = 'DEC--{projection}'\nCRVAL1  = 83.0\n\
-             CRVAL2  = 22.0\nCDELT1  = -0.1\nCDELT2  = 0.1\n{extra}"
+             CRVAL2  = 22.0\nCDELT1  = -0.1\nCDELT2  = 0.1\nRADESYS = 'FK5'\n{extra}"
         );
         let mut wcs = Wcs::from_header_cards(&cards(&header)).unwrap();
         let original = world(&wcs, &pixels);
@@ -587,7 +587,7 @@ fn change_of_celestial_system_keeps_the_sky() {
 }
 
 /// Pixel (-20, 5) of a map with its reference point at the north (1) or south
-/// (-1) galactic pole. Astropy's `SkyCoord` gave the galactic coordinates.
+/// (-1) galactic pole. Astropy's `SkyCoord` converted FK5 J2000 to galactic.
 #[test]
 fn reference_point_at_a_pole_of_the_new_system() {
     let rotation = CelestialRotation::FK5_TO_GALACTIC;
@@ -607,6 +607,7 @@ fn reference_point_at_a_pole_of_the_new_system() {
         let mut params = WcsParams::new(2).unwrap();
         let ctype = [format!("RA---{projection}"), format!("DEC--{projection}")];
         params.set_ctype(&ctype).unwrap();
+        params.set_radesys("FK5").unwrap();
         let longitude = rotation.new_pole_longitude - if pole > 0.0 { 0.0 } else { 180.0 };
         params
             .set_crval(&[longitude, pole * rotation.pole_latitude])

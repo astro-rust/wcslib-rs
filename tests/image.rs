@@ -400,13 +400,15 @@ fn pixels_of_another_image() {
     let galactic = sky(Wcs::builder(2).ctype(["GLON-TAN", "GLAT-TAN"]));
     assert!(refusal(&galactic, &first).contains("CTYPE"));
     assert!(refusal(&first, &galactic).contains("CTYPE"));
-    let ecliptic = |radesys, equinox| {
-        let wcs = Wcs::builder(2).ctype(["ELON-TAN", "ELAT-TAN"]);
-        sky(wcs.radesys(radesys).equinox(equinox))
-    };
-    let fk5 = ecliptic("FK5", 2000.0);
-    assert!(refusal(&fk5, &ecliptic("FK4", 2000.0)).contains("RADESYS"));
-    assert!(refusal(&fk5, &ecliptic("FK5", 1975.0)).contains("EQUINOX"));
+    for axes in [["ELON-TAN", "ELAT-TAN"], ["HLON-TAN", "HLAT-TAN"]] {
+        let ecliptic = |radesys, equinox| {
+            let wcs = Wcs::builder(2).ctype(axes);
+            sky(wcs.radesys(radesys).equinox(equinox))
+        };
+        let fk5 = ecliptic("FK5", 2000.0);
+        assert!(refusal(&fk5, &ecliptic("FK4", 2000.0)).contains("RADESYS"));
+        assert!(refusal(&fk5, &ecliptic("FK5", 1975.0)).contains("EQUINOX"));
+    }
     // ICRS has no equinox, also if a header gives one.
     let icrs = sky(image().radesys("ICRS").equinox(1975.0));
     assert!(first.pixel_to_pixel(&icrs, &[], FITS).is_ok());
