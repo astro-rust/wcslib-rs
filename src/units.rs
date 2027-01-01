@@ -201,7 +201,8 @@ impl ParsedUnit {
 
 /// Parse a standard FITS unit string.
 ///
-/// Wraps `wcsulexe`.
+/// Wraps `wcsulexe`. WCSLIB accepts text after a function and applies it to the
+/// unit inside: `log(m)^2` is read as `log(m2)`.
 ///
 /// ```
 /// use wcslib_rust::units::{self, Dimension};
@@ -256,7 +257,7 @@ pub fn parse(unit: &str) -> Result<ParsedUnit, Error> {
     })
 }
 
-/// A function around a unit, as in `log(MHz)`.
+/// A function around a unit, as in `log(MHz)`. `Display` writes the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum UnitFunction {
@@ -266,6 +267,24 @@ pub enum UnitFunction {
     Ln,
     /// `exp()`, the exponential function.
     Exp,
+}
+
+impl UnitFunction {
+    /// The name in a unit string: `log`, `ln` or `exp`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Log10 => "log",
+            Self::Ln => "ln",
+            Self::Exp => "exp",
+        }
+    }
+}
+
+impl fmt::Display for UnitFunction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// A base dimension of WCSLIB's unit system.
@@ -426,6 +445,10 @@ pub struct Translation {
 /// result is not checked: pass it to [`parse`] or [`conversion`].
 /// The spellings `Ohm` and `ohm` are unified to one of them, depending on the
 /// WCSLIB version. WCSLIB accepts both.
+///
+/// A blank after a number or a closing parenthesis means multiplication. An
+/// unmodified WCSLIB 8.10, for example a system library, removes it: `10 s`
+/// becomes `10s`, which [`parse`] refuses. Write `10.s` or `10*s` instead.
 ///
 /// ```
 /// use wcslib_rust::units::{self, AmbiguousUnits};
