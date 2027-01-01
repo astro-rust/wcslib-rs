@@ -1,0 +1,23 @@
+COMMENT Paper I, 2.1, three axes
+CTYPE1  = 'X       '
+CTYPE2  = 'Y       '
+CTYPE3  = 'Z       '
+CRPIX1  =                 10.0
+CRPIX2  =                 -3.5
+CRPIX3  =                  2.0
+CDELT1  =                  0.1
+CDELT2  =                  2.0
+CDELT3  =                -30.0
+PC1_1   =                  0.9
+PC1_2   =                  0.2
+PC1_3   =                 -0.1
+PC2_1   =                 -0.3
+PC2_2   =                  1.1
+PC2_3   =                 0.05
+PC3_1   =                 0.15
+PC3_2   =                -0.25
+PC3_3   =                  1.0
+CRVAL1  =                  5.0
+CRVAL2  =                -20.0
+CRVAL3  =               1000.0
+END

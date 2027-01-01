@@ -1,0 +1,16 @@
+COMMENT Paper II, 5.4.2
+CTYPE1  = 'RA---COE'
+CTYPE2  = 'DEC--COE'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+PC1_1   =                  0.9
+PC1_2   =                 -0.3
+PC2_1   =                 0.25
+PC2_2   =                  1.1
+CRVAL1  =                 75.0
+CRVAL2  =                 10.0
+PV2_1   =                -45.0
+PV2_2   =                 25.0
+END
