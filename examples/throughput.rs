@@ -2,7 +2,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use wcslib_rust::{CelestialWcs, PixelOrigin};
+use wcslib_rust::{CelestialWcs, PixelOrigin, header};
 
 fn measure(repeats: usize, mut run: impl FnMut()) -> Duration {
     let start = Instant::now();
@@ -19,17 +19,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !(1..=i32::MAX as usize).contains(&target_rows) {
         return Err("supply a positive target row count that fits in int".into());
     }
-    let header: Vec<[u8; 80]> = include_str!("tan.hdr")
-        .lines()
-        .map(|line| {
-            let mut card = [b' '; 80];
-            card[..line.len()].copy_from_slice(line.as_bytes());
-            card
-        })
-        .collect();
+    let header = header::cards(include_str!("tan.hdr").lines())?;
     let parse_repeats = (target_rows / 250).max(1);
     let parse = measure(parse_repeats, || {
-        black_box(CelestialWcs::from_fits_cards(black_box(&header)).unwrap());
+        black_box(CelestialWcs::from_header_cards(black_box(&header)).unwrap());
     });
     println!(
         "parse_ns_per_header={:.1}",
@@ -38,8 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "size repetitions forward_ns_per_row inverse_ns_per_row check_lon check_lat check_x check_y"
     );
-    let wcs = CelestialWcs::from_fits_cards(&header)?;
-    let origin = PixelOrigin::FitsOneBased;
+    let wcs = CelestialWcs::from_header_cards(&header)?;
+    let origin = PixelOrigin::OneBased;
     for size in [1, 16, 17, 32, 64, 128, 129, 1024, 1025, 100_000] {
         let repeats = (target_rows / size).max(1);
         let pixels: Vec<_> = (0..size)
@@ -52,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect();
         let world: Vec<_> = wcs
             .pixel_to_world(&pixels, origin)?
-            .into_iter()
+            .rows()
             .collect::<Result<_, _>>()?;
         let back = wcs.world_to_pixel(&world, origin)?;
         let forward = measure(repeats, || {
@@ -63,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         let rows = (size * repeats) as f64;
         let [lon, lat] = world[size - 1];
-        let [x, y] = back[size - 1]?;
+        let [x, y] = back.values()[size - 1];
         println!(
             "{size} {repeats} {:.1} {:.1} {lon:.9} {lat:.9} {x:.9} {y:.9}",
             forward.as_secs_f64() * 1e9 / rows,

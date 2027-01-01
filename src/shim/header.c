@@ -26,7 +26,7 @@ static int flags(const int *values, size_t count, unsigned bits)
 
 // Each array has the order of the constants in Rust.
 
-// ParseFlags in src/header_parse.rs.
+// ParseFlags in src/header.rs.
 int wcsr_header_parse_flags(unsigned bits)
 {
     static const int values[] = {
@@ -40,14 +40,14 @@ int wcsr_header_parse_flags(unsigned bits)
     return WCSR_FLAGS(values, bits);
 }
 
-// KeywordTypes in src/header_parse.rs.
+// KeywordTypes in src/header.rs.
 int wcsr_header_keyword_types(unsigned bits)
 {
     static const int values[] = {WCSHDR_IMGHEAD, WCSHDR_BIMGARR, WCSHDR_PIXLIST};
     return WCSR_FLAGS(values, bits);
 }
 
-// WriteFlags in src/header_write.rs.
+// WriteFlags in src/header/write.rs.
 int wcsr_header_write_flags(unsigned bits)
 {
     static const int values[] = {
@@ -66,11 +66,6 @@ int wcsr_header_write_format(int digits, int exponent)
         return 0;
     }
     return values[digits - 12] | (exponent ? WCSHDO_EFMT : 0);
-}
-
-int wcsr_relax_accepts_projp(int relax)
-{
-    return (relax & WCSHDR_PROJPn) != 0;
 }
 
 // Parsing --------------------------------------------------------------------
@@ -200,7 +195,7 @@ void wcsr_header_free(char *cards)
 
 // Keyword records, fitshdr.h -------------------------------------------------
 
-// src/header_parse/records.rs mirrors this layout as NativeRecord.
+// src/header/records.rs mirrors this layout as NativeRecord.
 struct wcsr_record {
     int kind;
     unsigned defects;

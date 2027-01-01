@@ -3,9 +3,9 @@
 mod common;
 
 use common::cards;
-#[cfg(wcslib_fixes)]
-use wcslib_rust::ErrorKind;
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
+use wcslib_rust::error::{ErrorKind, Unsupported};
+use wcslib_rust::fix::{FixOptions, Fixer};
+use wcslib_rust::header::{ParseOptions, WcsHeader};
 use wcslib_rust::tabular::{TableAxis, Tabular};
 use wcslib_rust::{CelestialWcs, Error, Wcs, WcsParams};
 
@@ -14,12 +14,12 @@ const TOLERANCE: f64 = 1e-8;
 
 fn assert_closes(table: &Tabular, x: &[f64]) -> Vec<f64> {
     let world = table.intermediate_to_world(x).unwrap();
-    let back = table.world_to_intermediate(&world.coords).unwrap();
-    assert!(world.status.iter().chain(&back.status).all(|&s| s == 0));
-    for (x, back) in x.iter().zip(&back.coords) {
+    let back = table.world_to_intermediate(world.values()).unwrap();
+    assert!(world.all_valid() && back.all_valid());
+    for (x, back) in x.iter().zip(back.values()) {
         assert!((x - back).abs() <= TOLERANCE, "{x} became {back}");
     }
-    world.coords
+    world.into_values()
 }
 
 // First part of ttab1.c.
@@ -40,12 +40,12 @@ fn one_axis_without_index_closes() {
     }
 
     let world = table.intermediate_to_world(&[0.0, 11.0, 1.0]).unwrap();
-    assert_eq!(world.status, [1, 1, 0]);
-    assert!(world.coords[0].is_nan() && world.coords[1].is_nan());
+    assert_eq!(common::bits(world.status()), [1, 1, 0]);
+    assert!(world.values()[0].is_nan() && world.values()[1].is_nan());
     let x = table
         .world_to_intermediate(&[0.0, 200.0, f64::NAN])
         .unwrap();
-    assert_eq!(x.status, [1, 1, 1]);
+    assert_eq!(common::bits(x.status()), [1, 1, 1]);
 }
 
 // Second part of ttab1.c: the table of WCS Paper III, section 6.2.3.
@@ -74,21 +74,14 @@ fn one_axis_with_index() {
     ];
     let x = pixels.map(|pixel| pixel - 0.5);
     let world = table.intermediate_to_world(&x).unwrap();
-    for (x, world) in x.iter().zip(&world.coords) {
+    for (x, world) in x.iter().zip(world.values()) {
         let bin = 2 * *x as usize;
         let expected = TIME_COORDS[bin] + x.fract() * (TIME_COORDS[bin + 1] - TIME_COORDS[bin]);
         assert!((world - expected).abs() < 1e-9);
     }
-    #[cfg(wcslib_fixes)]
     assert_closes(&table, &x);
-    #[cfg(not(wcslib_fixes))]
-    assert!(matches!(
-        table.world_to_intermediate(&world.coords),
-        Err(Error::InvalidArgument(_))
-    ));
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn indexed_tables_extrapolate_and_handle_constant_intervals() {
     let axis = TableAxis::with_index([1.0, 2.0, 3.0]);
@@ -98,7 +91,29 @@ fn indexed_tables_extrapolate_and_handle_constant_intervals() {
     let bins = [TableAxis::with_index([1.0, 2.0, 2.0, 3.0])];
     let table = Tabular::new(&bins, &[5.0, 6.0, 7.0, 7.0]).unwrap();
     let x = table.world_to_intermediate(&[7.0]).unwrap();
-    assert_eq!((x.coords, x.status), (vec![2.0], vec![0]));
+    assert_eq!(x.get(0), Some(Ok(&[2.0][..])));
+}
+
+/// What the forward transform extrapolates, the inverse accepts.
+#[test]
+fn index_vectors_of_any_direction_and_spacing_close() {
+    for index in [
+        [1.0, 2.0, 3.0],
+        [3.0, 2.0, 1.0],
+        [10.0, 30.0, 70.0],
+        [70.0, 30.0, 10.0],
+    ] {
+        for coords in [[5.0, 6.0, 8.0], [8.0, 6.0, 5.0]] {
+            let table = Tabular::new(&[TableAxis::with_index(index)], &coords).unwrap();
+            // Nearly half an interval beyond both ends, and a point inside.
+            let first = index[0] - 0.49 * (index[1] - index[0]);
+            let last = index[2] + 0.49 * (index[2] - index[1]);
+            assert_closes(
+                &table,
+                &[first, index[0], 0.5 * (index[0] + index[1]), index[2], last],
+            );
+        }
+    }
 }
 
 // Third part of ttab1.c.
@@ -127,12 +142,12 @@ fn two_axes_with_index_close() {
 
     let outside = [-5.0, 1.0, 0.0, 0.0, 31.0, 1.0, 0.0, 17.0];
     let world = table.intermediate_to_world(&outside).unwrap();
-    assert_eq!(world.status, [3; 4]);
+    assert_eq!(common::bits(world.status()), [3; 4]);
     let outside = [-1.0, 0.0, 0.0, -2.0, 4.0, 0.0, 0.0, 1.0];
     let x = table.world_to_intermediate(&outside).unwrap();
-    assert_eq!(x.status, [3; 4]);
+    assert_eq!(common::bits(x.status()), [3; 4]);
     let x = table.world_to_intermediate(&[f64::NAN, 0.0]).unwrap();
-    assert_eq!(x.status, [1]);
+    assert_eq!(common::bits(x.status()), [1]);
 }
 
 // More rows than one call into WCSLIB takes.
@@ -143,11 +158,11 @@ fn large_batches_keep_their_order() {
     x[4500] = 9.0;
     x[4600] = f64::NAN;
     let world = table.intermediate_to_world(&x).unwrap();
-    for (row, (x, world_x)) in x.iter().zip(&world.coords).enumerate() {
+    for (row, (x, world_x)) in x.iter().zip(world.values()).enumerate() {
         if row == 4500 || row == 4600 {
-            assert!(world.status[row] == 1 && world_x.is_nan());
+            assert!(world.status()[row].bits() == 1 && world_x.is_nan());
         } else {
-            assert_eq!(world.status[row], 0);
+            assert!(world.status()[row].is_valid());
             assert!((world_x - 10.0 * x).abs() < 1e-12);
         }
     }
@@ -164,24 +179,27 @@ fn tables_copy_and_compare() {
     let copy = table.clone();
     assert_eq!(copy, table);
     assert_eq!(copy.axes(), axes);
-    assert_eq!(copy.coords()[..7], coords[..7]);
+    assert_eq!(copy.coordinates()[..7], coords[..7]);
     drop(table);
 
     let mut shifted = coords;
     shifted[2] = 1.01;
     let shifted = Tabular::new(&axes, &shifted).unwrap();
     assert!(shifted.approx_eq(&copy, 0.011) && !shifted.approx_eq(&copy, 0.009));
-    assert!(copy.to_text().unwrap().contains("K: "));
+    assert!(copy.describe().unwrap().contains("K: "));
 
     // Moves in x at element 1 change world element 0 along the first axis.
     let world = copy.intermediate_to_world(&[1.0, 0.5]).unwrap();
-    assert_eq!((world.coords, world.status), (vec![0.0, 0.5], vec![0]));
+    assert_eq!(world.get(0), Some(Ok(&[0.0, 0.5][..])));
 }
 
 #[test]
 fn invalid_tables_are_refused() {
     let refused = |axes: &[TableAxis], coords: &[f64]| {
-        matches!(Tabular::new(axes, coords), Err(Error::InvalidArgument(_)))
+        matches!(
+            Tabular::new(axes, coords),
+            Err(Error::InvalidArgument { .. })
+        )
     };
     assert!(refused(&[], &[]));
     assert!(refused(&[TableAxis::new(0)], &[]));
@@ -222,31 +240,28 @@ fn inconsistent_table_parameters_are_errors() {
         let cards = cards(&format!("NAXIS   = 2\n{text}"));
         let bytes = cards.concat();
         for error in [
-            WcsParams::from_fits_cards(&cards).unwrap_err(),
+            WcsParams::from_header_cards(&cards).unwrap_err(),
             WcsParams::from_header_bytes(&bytes).unwrap_err(),
-            Wcs::from_fits_cards(&cards).unwrap_err(),
+            Wcs::from_header_cards(&cards).unwrap_err(),
             Wcs::from_header_bytes(&bytes).unwrap_err(),
-            CelestialWcs::from_fits_cards(&cards).err().unwrap(),
+            CelestialWcs::from_header_cards(&cards).err().unwrap(),
             CelestialWcs::from_header_bytes(&bytes).err().unwrap(),
         ] {
-            #[cfg(wcslib_fixes)]
             assert!(
                 matches!(&error, Error::Library(error) if error.kind == ErrorKind::InvalidTable)
                     || matches!(error, Error::RejectedWcsCards { count: 1, .. }),
                 "{error}"
             );
-            #[cfg(not(wcslib_fixes))]
-            assert_eq!(error, Error::UnsupportedHeader("tabular coordinates"));
         }
     }
 }
 
-#[cfg(wcslib_fixes)]
 mod header {
     use super::*;
     use common::{keyrec_cards, wcslib_test_text};
+    use wcslib_rust::PixelOrigin;
+    use wcslib_rust::keywords::{PsCard, PvCard};
     use wcslib_rust::tabular::{TableArray, TableData, TableRequest};
-    use wcslib_rust::{PixelOrigin, PsCard, PvCard};
 
     /// The arrays that WCSLIB's `twcstab.c` writes to its FITS file.
     fn twcstab_array(request: &TableRequest) -> Result<TableData, Error> {
@@ -296,41 +311,39 @@ mod header {
             (TableArray::Coordinates, 3) => vec![2, K1, K2],
             other => panic!("unexpected dimensions {other:?}"),
         };
-        Ok(TableData { values, shape })
+        Ok(TableData::new(values, shape))
     }
 
     // twcstab.c, compared with the last lines of twcstab.out.
     #[test]
     fn matches_the_wcslib_table_test() {
-        let params = WcsParams::from_fits_cards(&keyrec_cards("wcstab.keyrec")).unwrap();
+        let params = WcsParams::from_header_cards(&keyrec_cards("wcstab.keyrec")).unwrap();
         let requests = params.table_requests();
         let summary: Vec<_> = requests
             .iter()
-            .map(|r| (r.axis, r.table_axis, r.column.as_str()))
+            .map(|r| (r.fits_axis, r.table_axis, r.column.as_str()))
             .collect();
         assert_eq!(
             summary,
             [
-                (1, 1, "CelCoords"),
-                (1, 1, "RAIndex"),
-                (2, 2, "DecIndex"),
-                (3, 1, "WaveCoord"),
-                (3, 1, "WaveIndex"),
-                (4, 1, "TimeCoord"),
-                (4, 1, "TimeIndex"),
+                (1, 0, "CelCoords"),
+                (1, 0, "RAIndex"),
+                (2, 1, "DecIndex"),
+                (3, 0, "WaveCoord"),
+                (3, 0, "WaveIndex"),
+                (4, 0, "TimeCoord"),
+                (4, 0, "TimeIndex"),
             ]
         );
         // Copy a WCS that has a part of its arrays.
         let mut params = params.clone();
         for request in &requests[..2] {
             let data = twcstab_array(request).unwrap();
-            params
-                .supply_table(request, &data.values, &data.shape)
-                .unwrap();
+            params.supply_table(request, &data).unwrap();
         }
         let params = params.clone();
         assert_eq!(params.table_requests(), requests[2..]);
-        let wcs = params.set_with_tables(twcstab_array).unwrap().clone();
+        let wcs = params.into_wcs_with_tables(twcstab_array).unwrap().clone();
 
         let output = wcslib_test_text("twcstab.out");
         let (_, corners) = output.split_once("Corner world coordinates:").unwrap();
@@ -341,13 +354,12 @@ mod header {
                 .filter_map(|word| word.parse().ok())
                 .collect();
             let (pixel, expected) = numbers.split_at(4);
-            let world = wcs
-                .pixel_to_world(pixel, PixelOrigin::FitsOneBased)
-                .unwrap();
-            assert_eq!(world.status, [0]);
+            let world = wcs.pixel_to_world(pixel, PixelOrigin::OneBased).unwrap();
+            assert_eq!(common::bits(world.status()), [0]);
             // Half a unit of the last printed digit.
             let tolerance = [5e-4, 5e-4, 5e-6 * expected[2], 5e-6];
-            for ((value, expected), tolerance) in world.coords.iter().zip(expected).zip(tolerance) {
+            for ((value, expected), tolerance) in world.values().iter().zip(expected).zip(tolerance)
+            {
                 assert!(
                     (value - expected).abs() <= 1.001 * tolerance,
                     "{line}: {value}"
@@ -359,24 +371,22 @@ mod header {
 
         // The noise makes the celestial table ambiguous, so close in world.
         let pixel = [100.0, 60.0, 2.25, 1.0];
-        let world = wcs
-            .pixel_to_world(&pixel, PixelOrigin::FitsOneBased)
-            .unwrap();
+        let world = wcs.pixel_to_world(&pixel, PixelOrigin::OneBased).unwrap();
         let back = wcs
-            .world_to_pixel(&world.coords, PixelOrigin::FitsOneBased)
+            .world_to_pixel(world.values(), PixelOrigin::OneBased)
             .unwrap();
-        assert_eq!(back.status, [0]);
+        assert_eq!(common::bits(back.status()), [0]);
         let again = wcs
-            .pixel_to_world(&back.coords, PixelOrigin::FitsOneBased)
+            .pixel_to_world(back.values(), PixelOrigin::OneBased)
             .unwrap();
-        for (first, second) in world.coords.iter().zip(&again.coords) {
+        for (first, second) in world.values().iter().zip(again.values()) {
             assert!((first - second).abs() < 1e-8);
         }
 
-        let tables = wcs.tables().unwrap();
+        let tables = wcs.to_tables().unwrap();
         let widths: Vec<_> = tables.iter().map(Tabular::row_width).collect();
         assert_eq!(widths, [2, 3, 4]);
-        assert_eq!(tables[2].coords(), TIME_COORDS);
+        assert_eq!(tables[2].coordinates(), TIME_COORDS);
         assert_eq!(
             tables[2].axes()[0],
             TableAxis::with_index(TIME_INDEX).element(3)
@@ -405,20 +415,20 @@ PS1_1A  = 'WAVELENGTH'";
 
     #[test]
     fn supplying_arrays_is_checked() {
-        let mut params = WcsParams::from_fits_cards(&cards(TWO_TABLES)).unwrap();
+        let mut params = WcsParams::from_header_cards(&cards(TWO_TABLES)).unwrap();
         let requests = params.table_requests();
         let [sky, sky_index, spectrum, channel] = &requests[..] else {
             panic!("{requests:?}");
         };
-        assert_eq!((sky.axis, sky.table_axis, sky.dimensions), (1, 2, 3));
-        assert_eq!((sky_index.axis, sky_index.table_axis), (2, 1));
+        assert_eq!((sky.fits_axis, sky.table_axis, sky.dimensions), (1, 1, 3));
+        assert_eq!((sky_index.fits_axis, sky_index.table_axis), (2, 0));
         assert_eq!(
             (spectrum.extver, spectrum.extlevel, spectrum.table),
             (4, 7, 1)
         );
         assert_eq!((sky.extver, sky.extlevel), (1, 1));
 
-        let error = params.clone().set().unwrap_err().to_string();
+        let error = params.clone().into_wcs().unwrap_err().to_string();
         assert!(
             error.contains("COORDS of SKY") && error.contains("CHANNEL"),
             "{error}"
@@ -426,8 +436,8 @@ PS1_1A  = 'WAVELENGTH'";
 
         let mut refused = |request, values: &[f64], shape: &[usize]| {
             matches!(
-                params.supply_table(request, values, shape),
-                Err(Error::InvalidArgument(_))
+                params.supply_table(request, &TableData::new(values, shape)),
+                Err(Error::InvalidArgument { .. })
             )
         };
         assert!(refused(channel, &[1.0, 2.0], &[2]));
@@ -443,26 +453,28 @@ PS1_1A  = 'WAVELENGTH'";
         // Declination varies along the first table axis.
         let coords = [-10.0, 40.0, 10.0, 40.0, -10.0, 50.0, 10.0, 50.0];
         // Table axis 1 holds the second world coordinate.
-        params.supply_table(sky, &coords, &[2, 2, 2]).unwrap();
-        params.supply_table(sky_index, &[5.0, 7.0], &[2]).unwrap();
-        let wcs = params.set().unwrap();
+        params
+            .supply_table(sky, &TableData::new(coords, [2, 2, 2]))
+            .unwrap();
+        params
+            .supply_table(sky_index, &TableData::new([5.0, 7.0], [2]))
+            .unwrap();
+        let wcs = params.into_wcs().unwrap();
         let pixel = [1.25, 5.5, 25.0];
-        let world = wcs
-            .pixel_to_world(&pixel, PixelOrigin::FitsOneBased)
-            .unwrap();
-        assert_eq!(world.coords, [42.5, -5.0, 3.0e9]);
+        let world = wcs.pixel_to_world(&pixel, PixelOrigin::OneBased).unwrap();
+        assert_eq!(world.values(), [42.5, -5.0, 3.0e9]);
         let back = wcs
-            .world_to_pixel(&world.coords, PixelOrigin::FitsOneBased)
+            .world_to_pixel(world.values(), PixelOrigin::OneBased)
             .unwrap();
-        for (pixel, back) in pixel.iter().zip(back.coords) {
+        for (pixel, back) in pixel.iter().zip(back.values()) {
             assert!((pixel - back).abs() < 1e-8);
         }
         let outside = wcs
-            .pixel_to_world(&[3.0, 5.5, 25.0, 1.0, 5.5, 45.0], PixelOrigin::FitsOneBased)
+            .pixel_to_world(&[3.0, 5.5, 25.0, 1.0, 5.5, 45.0], PixelOrigin::OneBased)
             .unwrap();
-        assert_eq!(outside.status, [0b011, 0b100]);
+        assert_eq!(common::bits(outside.status()), [0b011, 0b100]);
 
-        let alternate = WcsHeader::parse(&cards(TWO_TABLES), &ParseOptions::default())
+        let alternate = WcsHeader::parse_cards(&cards(TWO_TABLES), &ParseOptions::default())
             .unwrap()
             .params('A')
             .unwrap();
@@ -471,10 +483,10 @@ PS1_1A  = 'WAVELENGTH'";
 
     fn wave_table() -> WcsParams {
         let text = "CTYPE1  = 'WAVE-TAB'\nCRPIX1  = 1\nCRVAL1  = 1\nPS1_0   = 'T'\nPS1_1   = 'C'";
-        let mut params = WcsParams::from_fits_cards(&cards(text)).unwrap();
+        let mut params = WcsParams::from_header_cards(&cards(text)).unwrap();
         let request = params.table_requests().remove(0);
         params
-            .supply_table(&request, &[10.0, 20.0, 40.0], &[3])
+            .supply_table(&request, &TableData::new([10.0, 20.0, 40.0], [3]))
             .unwrap();
         params
     }
@@ -482,11 +494,9 @@ PS1_1A  = 'WAVELENGTH'";
     #[test]
     fn keywords_can_change_after_supplying() {
         let world = |params: WcsParams| {
-            let wcs = params.set().unwrap();
-            let world = wcs
-                .pixel_to_world(&[1.0], PixelOrigin::FitsOneBased)
-                .unwrap();
-            (world.coords[0], wcs)
+            let wcs = params.into_wcs().unwrap();
+            let world = wcs.pixel_to_world(&[1.0], PixelOrigin::OneBased).unwrap();
+            (world.values()[0], wcs)
         };
         let (value, wcs) = world(wave_table());
         assert_eq!(value, 10.0);
@@ -503,18 +513,20 @@ PS1_1A  = 'WAVELENGTH'";
         // The table still belongs to the axis.
         let mut params = wave_table();
         params.set_ctype(&["WAVE"]).unwrap();
-        assert!(params.set().is_err());
+        assert!(params.into_wcs().is_err());
     }
 
     #[test]
     fn incomplete_or_large_tables_are_refused() {
         let text = "CTYPE1  = 'WAVE-TAB'\nCTYPE2  = 'LINEAR'\nPS1_0   = 'T'\nPS1_1   = 'C'";
-        let mut params = WcsParams::from_fits_cards(&cards(text)).unwrap();
+        let mut params = WcsParams::from_header_cards(&cards(text)).unwrap();
         let request = params.table_requests().remove(0);
-        params.supply_table(&request, &[1.0, 2.0], &[2]).unwrap();
-        assert!(params.clone().set().is_ok());
+        params
+            .supply_table(&request, &TableData::new([1.0, 2.0], [2]))
+            .unwrap();
+        assert!(params.clone().into_wcs().is_ok());
         params.set_ctype(&["WAVE-TAB", "TIME-TAB"]).unwrap();
-        let error = params.set().unwrap_err().to_string();
+        let error = params.into_wcs().unwrap_err().to_string();
         assert!(error.contains("no lookup table"), "{error}");
 
         let set = |axes: usize| {
@@ -525,18 +537,15 @@ PS1_1A  = 'WAVELENGTH'";
                     )
                 })
                 .collect();
-            let params = WcsParams::from_fits_cards(&cards(&text.join("\n"))).unwrap();
-            params.set_with_tables(|request| {
+            let params = WcsParams::from_header_cards(&cards(&text.join("\n"))).unwrap();
+            params.into_wcs_with_tables(|request| {
                 let mut shape = vec![1; request.dimensions];
                 shape[0] = axes;
-                Ok::<_, Error>(TableData {
-                    values: vec![0.0; axes],
-                    shape,
-                })
+                Ok::<_, Error>(TableData::new(vec![0.0; axes], shape))
             })
         };
         assert!(set(8).is_ok());
-        assert!(matches!(set(9), Err(Error::UnsupportedHeader(_))));
+        assert!(matches!(set(9), Err(Error::Unsupported(_))));
     }
 
     #[test]
@@ -545,16 +554,16 @@ PS1_1A  = 'WAVELENGTH'";
         params.set_ctype(&["WAVE-TAB"]).unwrap();
         params.set_crval(&[1.0]).unwrap();
         params.set_crpix(&[1.0]).unwrap();
-        assert!(params.clone().set().is_err());
+        assert!(params.clone().into_wcs().is_err());
         assert!(params.find_tables().is_err());
         let card = |index, value: &str| PsCard {
-            axis: 1,
+            fits_axis: 1,
             index,
             value: value.to_owned(),
         };
         params.set_ps(&[card(0, "TABLE"), card(1, "WAVE")]).unwrap();
         let table_axis = |value| PvCard {
-            axis: 1,
+            fits_axis: 1,
             index: 3,
             value,
         };
@@ -564,17 +573,142 @@ PS1_1A  = 'WAVELENGTH'";
         params.find_tables().unwrap();
         params.find_tables().unwrap();
         let wcs = params
-            .set_with_tables(|_| {
-                Ok::<_, Error>(TableData {
-                    values: vec![1.0, 3.0],
-                    shape: vec![2],
-                })
-            })
+            .into_wcs_with_tables(|_| Ok::<_, Error>(TableData::new(vec![1.0, 3.0], vec![2])))
+            .unwrap();
+        let world = wcs.pixel_to_world(&[1.5], PixelOrigin::OneBased).unwrap();
+        assert_eq!(world.values(), [2.0]);
+    }
+
+    fn one_table() -> WcsParams {
+        let text = "CTYPE1  = 'WAVE-TAB'\nCRVAL1  = 1.0\nPS1_0   = 'T'\nPS1_1   = 'C'";
+        WcsParams::from_header_cards(&cards(text)).unwrap()
+    }
+
+    fn parameter(index: usize, value: &str) -> PsCard {
+        PsCard {
+            fits_axis: 1,
+            index,
+            value: value.to_owned(),
+        }
+    }
+
+    /// A table follows its parameters, whether these change before or after
+    /// the arrays are supplied.
+    #[test]
+    fn changed_parameters_discard_the_arrays() {
+        let version = PvCard {
+            fits_axis: 1,
+            index: 1,
+            value: 2.0,
+        };
+        let load = |request: &TableRequest| {
+            let scale = if request.extname == "OTHER" {
+                10.0
+            } else {
+                1.0
+            };
+            Ok::<_, Error>(TableData::new([scale, 2.0 * scale, 2.4 * scale], [3]))
+        };
+        let value = |wcs: &Wcs| wcs.pixel_to_world(&[1.0], PixelOrigin::OneBased).unwrap();
+        let names = [parameter(0, "OTHER"), parameter(1, "COLUMN")];
+
+        let wcs = one_table().into_wcs_with_tables(load).unwrap();
+        assert_eq!(value(&wcs).values(), [2.0]);
+        // The same parameters keep the arrays.
+        let mut params = wcs.into_params();
+        params.set_ps(&params.ps()).unwrap();
+        params.set_pv(&params.pv()).unwrap();
+        let wcs = params.into_wcs().unwrap();
+        assert_eq!(value(&wcs).values(), [2.0]);
+
+        for change in [0, 1] {
+            let mut params = wcs.to_params().unwrap();
+            match change {
+                0 => params.set_ps(&names).unwrap(),
+                _ => params.set_pv(&[version]).unwrap(),
+            }
+            assert!(matches!(
+                params.clone().into_wcs(),
+                Err(Error::MissingTables { .. })
+            ));
+            let again = params.into_wcs_with_tables(load).unwrap();
+            let expected = if change == 0 { 20.0 } else { 2.0 };
+            assert_eq!(value(&again).values(), [expected]);
+        }
+
+        let mut params = one_table();
+        params.set_ps(&names).unwrap();
+        params.set_pv(&[version]).unwrap();
+        params.find_tables().unwrap();
+        let request = &params.table_requests()[0];
+        assert_eq!((&*request.extname, request.extver), ("OTHER", 2));
+        assert_eq!(
+            value(&params.into_wcs_with_tables(load).unwrap()).values(),
+            [20.0]
+        );
+    }
+
+    #[test]
+    fn a_table_with_nan_flags_the_same_rows_as_the_wcs() {
+        let wcs = one_table()
+            .into_wcs_with_tables(|_| Ok::<_, Error>(TableData::new([1.0, f64::NAN, 2.4], [3])))
             .unwrap();
         let world = wcs
-            .pixel_to_world(&[1.5], PixelOrigin::FitsOneBased)
+            .pixel_to_world(&[0.0, 1.0, 2.0], PixelOrigin::OneBased)
             .unwrap();
-        assert_eq!(world.coords, [2.0]);
+        assert_eq!(common::bits(world.status()), [0, 1, 0]);
+        let table = &wcs.to_tables().unwrap()[0];
+        let world = table.intermediate_to_world(&[0.0, 1.0, 2.0]).unwrap();
+        assert_eq!(common::bits(world.status()), [0, 1, 0]);
+    }
+
+    #[test]
+    fn eleven_tables_are_refused() {
+        for (count, accepted) in [(10, true), (11, false)] {
+            let mut params = WcsParams::new(count).unwrap();
+            params.set_ctype(&vec!["WAVE-TAB"; count]).unwrap();
+            params.set_crval(&vec![1.0; count]).unwrap();
+            params.set_crpix(&vec![1.0; count]).unwrap();
+            let names: Vec<PsCard> = (1..=count)
+                .flat_map(|axis| {
+                    [(0, format!("T{axis}")), (1, "C".to_owned())].map(|(index, value)| PsCard {
+                        fits_axis: axis,
+                        index,
+                        value,
+                    })
+                })
+                .collect();
+            params.set_ps(&names).unwrap();
+            let result = params
+                .into_wcs_with_tables(|_| Ok::<_, Error>(TableData::new([4.0, 5.0, 7.0], [3])));
+            match result {
+                Ok(wcs) => {
+                    assert!(accepted);
+                    let world = wcs
+                        .pixel_to_world(&vec![2.0; count], PixelOrigin::OneBased)
+                        .unwrap();
+                    assert_eq!(world.values(), vec![5.0; count]);
+                }
+                Err(error) => {
+                    assert!(!accepted);
+                    assert_eq!(error, Error::Unsupported(Unsupported::TooManyTables));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fixers_name_the_missing_tables() {
+        let text = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\nCTYPE3  = 'WAVE-TAB'\n\
+                    CRVAL3  = 1.0\nPS3_0   = 'T'\nPS3_1   = 'C'";
+        let mut params = WcsParams::from_header_cards(&cards(text)).unwrap();
+        let report = params.fix(&FixOptions::new()).unwrap();
+        let errors: Vec<_> = report.errors().collect();
+        assert!(
+            matches!(errors[..], [(Fixer::Celestial, Error::MissingTables { requests })]
+                if requests[0].column == "C"),
+            "{report}"
+        );
     }
 
     /// Deterministic random numbers below `limit`.
@@ -638,16 +772,16 @@ PS1_1A  = 'WAVELENGTH'";
             for _ in 0..=random.below(4) {
                 perturb(&mut cards, &mut random);
             }
-            let _ = CelestialWcs::from_fits_cards(&cards);
+            let _ = CelestialWcs::from_header_cards(&cards);
             let _ = Wcs::from_header_bytes(&cards.concat());
             let key = [' ', 'A'][random.below(2)];
-            let Ok(params) = WcsHeader::parse(&cards, &ParseOptions::default())
+            let Ok(params) = WcsHeader::parse_cards(&cards, &ParseOptions::default())
                 .and_then(|header| header.params(key))
             else {
                 continue;
             };
             let mut length = 0;
-            let wcs = params.clone().set_with_tables(|request| {
+            let wcs = params.clone().into_wcs_with_tables(|request| {
                 let shape = match request.kind {
                     TableArray::Index => vec![length],
                     TableArray::Coordinates => {
@@ -658,10 +792,12 @@ PS1_1A  = 'WAVELENGTH'";
                     }
                 };
                 let count = shape.iter().product();
-                Ok::<_, Error>(TableData {
-                    values: (0..count).map(|k| (k / shape[0].min(2)) as f64).collect(),
+                Ok::<_, Error>(TableData::new(
+                    (0..count)
+                        .map(|k| (k / shape[0].min(2)) as f64)
+                        .collect::<Vec<f64>>(),
                     shape,
-                })
+                ))
             });
             let Ok(wcs) = wcs else { continue };
             usable += 1;
@@ -669,10 +805,10 @@ PS1_1A  = 'WAVELENGTH'";
             let wcs = wcs.clone();
             for value in [-1.0, 0.3, 0.9, 1.5, 2.0, 4.4, 1e300, f64::NAN] {
                 let pixel = vec![value; naxis];
-                if let Ok(world) = wcs.pixel_to_world(&pixel, PixelOrigin::FitsOneBased) {
-                    let _ = wcs.world_to_pixel(&world.coords, PixelOrigin::FitsOneBased);
+                if let Ok(world) = wcs.pixel_to_world(&pixel, PixelOrigin::OneBased) {
+                    let _ = wcs.world_to_pixel(world.values(), PixelOrigin::OneBased);
                 }
-                let _ = wcs.world_to_pixel(&pixel, PixelOrigin::FitsOneBased);
+                let _ = wcs.world_to_pixel(&pixel, PixelOrigin::OneBased);
             }
         }
         assert!(usable > 1000, "{usable} usable headers");

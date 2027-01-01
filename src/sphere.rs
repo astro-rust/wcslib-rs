@@ -44,7 +44,7 @@ use crate::projection::{CHUNK, is_finite};
 /// // Galactic coordinates as the "native" system of ICRS: the galactic pole
 /// // in ICRS, and the galactic longitude of the celestial pole.
 /// let galactic = EulerAngles::new(192.85948, 90.0 - 27.12825, 122.93192)?;
-/// let centre = galactic.native_to_celestial(&[[0.0, 0.0]]);
+/// let centre = galactic.native_to_sky(&[[0.0, 0.0]]);
 /// assert!((centre[0][0] - 266.40499).abs() < 1e-4);
 /// assert!((centre[0][1] - -28.93617).abs() < 1e-4);
 /// # Ok::<(), wcslib_rust::Error>(())
@@ -77,7 +77,7 @@ impl EulerAngles {
             0.0,
         ];
         if euler.iter().any(|angle| !angle.is_finite()) {
-            return Err(Error::InvalidArgument("Euler angles must be finite"));
+            return Err(Error::invalid("angles", "must be finite"));
         }
         // SAFETY: the array has the five elements that the shim expects.
         unsafe { native::wcsr_sph_complete(euler.as_mut_ptr()) };
@@ -111,14 +111,14 @@ impl EulerAngles {
     /// Longitudes are in 0 to 360 degrees, or in −360 to 0 degrees if the
     /// celestial longitude of the native pole is negative.
     #[doc(alias = "sphx2s")]
-    pub fn native_to_celestial(&self, native: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    pub fn native_to_sky(&self, native: &[[f64; 2]]) -> Vec<[f64; 2]> {
         let mut celestial = native.to_vec();
         self.rotate(true, &mut celestial);
         celestial
     }
 
-    /// [`Self::native_to_celestial`] in place.
-    pub fn native_to_celestial_in_place(&self, points: &mut [[f64; 2]]) {
+    /// [`Self::native_to_sky`] in place.
+    pub fn native_to_sky_in_place(&self, points: &mut [[f64; 2]]) {
         self.rotate(true, points);
     }
 
@@ -127,14 +127,14 @@ impl EulerAngles {
     ///
     /// Longitudes are in −180 to 180 degrees.
     #[doc(alias = "sphs2x")]
-    pub fn celestial_to_native(&self, celestial: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    pub fn sky_to_native(&self, celestial: &[[f64; 2]]) -> Vec<[f64; 2]> {
         let mut native = celestial.to_vec();
         self.rotate(false, &mut native);
         native
     }
 
-    /// [`Self::celestial_to_native`] in place.
-    pub fn celestial_to_native_in_place(&self, points: &mut [[f64; 2]]) {
+    /// [`Self::sky_to_native`] in place.
+    pub fn sky_to_native_in_place(&self, points: &mut [[f64; 2]]) {
         self.rotate(false, points);
     }
 

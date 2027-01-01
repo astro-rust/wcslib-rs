@@ -3,11 +3,11 @@
 //! Many headers predate the FITS WCS standard or deviate from it.
 //! [`WcsParams::fix`] rewrites the usual deviations in standard form and
 //! reports what it changed. It never runs on its own: parse, fix, then
-//! [`set`](WcsParams::set). Astropy does the same in `WCS(header, fix=True)`.
+//! [`into_wcs`](WcsParams::into_wcs). Astropy does the same in `WCS(header, fix=True)`.
 //!
 //! ```
-//! use wcslib_rust::WcsParams;
 //! use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer};
+//! use wcslib_rust::WcsParams;
 //!
 //! # fn main() -> Result<(), wcslib_rust::Error> {
 //! let mut header = String::new();
@@ -33,9 +33,9 @@
 //! let mut params = WcsParams::from_header_bytes(header.as_bytes())?;
 //!
 //! // 'DEG' is not a FITS unit.
-//! assert!(params.clone().set().is_err());
+//! assert!(params.clone().into_wcs().is_err());
 //!
-//! let report = params.fix(&FixOptions::default())?;
+//! let report = params.fix(&FixOptions::new())?;
 //! println!("{report}");
 //! // datfix: Set MJD-OBS to 51543.000000 from DATE-OBS.
 //! // Changed DATE-OBS from '31/12/99' to '1999-12-31'
@@ -46,7 +46,7 @@
 //! assert_eq!(report[Fixer::Cylindrical], FixOutcome::Skipped);
 //! assert!(report.errors().next().is_none());
 //!
-//! let wcs = params.set()?;
+//! let wcs = params.into_wcs()?;
 //! assert_eq!(wcs.ctype(), ["RA---SFL", "DEC--SFL", "VOPT-F2W"]);
 //! assert_eq!(wcs.cunit(), ["deg", "deg", "m/s"]);
 //! # Ok(())
@@ -63,17 +63,21 @@
 //! | [`Celestial`](Fixer::Celestial) | `celfix` | AIPS projections `NCP` and `GLS` |
 //! | [`Cylindrical`](Fixer::Cylindrical) | `cylfix` | Cylindrical projections with the reference point too far from the image |
 //!
-//! [`WcsParams::set`] itself understands the AIPS spectral types and
+//! [`WcsParams::into_wcs`] itself understands the AIPS spectral types and
 //! projections. The fixers also put the standard form into the keywords, for
 //! writing the header. They work on the values only: keywords with
 //! non-standard names are the parser's task.
 //!
-//! With a system WCSLIB that lacks the fixes of the bundled source, some
-//! values are not passed on, for example many long dates in one header. The
-//! report then has [`Error::UnsupportedHeader`] for that fixer.
+//! Supply the lookup tables of `-TAB` axes first. Until then, the last two fixers
+//! fail with [`Error::MissingTables`], because they set up a copy of the WCS.
 //!
 //! [`WcsParams::split_cd`] is a separate operation. It replaces a `CDi_j`
 //! matrix by `PCi_j` and meaningful `CDELTi`.
+//!
+//! # Not included
+//!
+//! `wcsfix` and `wcsfixi` run all fixers. [`WcsParams::fix`] calls the same
+//! functions in the same order, to keep the message of each.
 
 use std::ffi::c_int;
 use std::fmt;
@@ -88,6 +92,7 @@ use crate::units::AmbiguousUnits;
 ///
 /// The order is the one in which [`WcsParams::fix`] runs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Fixer {
     /// `cdfix`, see [`WcsParams::fix_cd`].
     Cd,
@@ -107,7 +112,7 @@ pub enum Fixer {
 
 impl Fixer {
     /// All fixers in the order in which they run.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: &'static [Self] = &[
         Self::Cd,
         Self::Date,
         Self::Observatory,
@@ -204,7 +209,7 @@ pub struct FixReport {
 impl FixReport {
     /// All outcomes in the order in which the fixers ran.
     pub fn iter(&self) -> impl Iterator<Item = (Fixer, &FixOutcome)> {
-        Fixer::ALL.into_iter().zip(&self.outcomes)
+        Fixer::ALL.iter().copied().zip(&self.outcomes)
     }
 
     /// Whether any fixer succeeded and changed values.
@@ -214,11 +219,20 @@ impl FixReport {
 
     /// The errors of the fixers that failed.
     ///
-    /// A failure is no obstacle to [`WcsParams::set`] if it concerns values
+    /// A failure is no obstacle to [`WcsParams::into_wcs`] if it concerns values
     /// outside the transformation, such as dates.
     pub fn errors(&self) -> impl Iterator<Item = (Fixer, &Error)> {
         self.iter()
             .filter_map(|(fixer, outcome)| Some((fixer, outcome.error()?)))
+    }
+}
+
+impl<'a> IntoIterator for &'a FixReport {
+    type Item = (Fixer, &'a FixOutcome);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter().collect::<Vec<_>>().into_iter()
     }
 }
 
@@ -258,21 +272,40 @@ impl fmt::Display for FixReport {
 /// use wcslib_rust::fix::FixOptions;
 /// use wcslib_rust::units::AmbiguousUnits;
 ///
-/// let options = FixOptions {
-///     ambiguous_units: AmbiguousUnits::AS_TIME,
-///     image_size: Some(vec![1024, 512]),
-/// };
+/// let options = FixOptions::new()
+///     .ambiguous_units(AmbiguousUnits::AS_TIME)
+///     .image_size([1024, 512]);
 /// # let _ = options;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FixOptions {
-    /// How to read the units `S`, `H` and `D`.
-    pub ambiguous_units: AmbiguousUnits,
-    /// Number of pixels along each axis, `NAXISj`, for
-    /// [`Fixer::Cylindrical`], which is skipped without it. One value per
-    /// WCS axis: add 1 for axes that the image does not have.
+    ambiguous_units: AmbiguousUnits,
+    image_size: Option<Vec<usize>>,
+}
+
+impl FixOptions {
+    /// Keep ambiguous units and skip [`Fixer::Cylindrical`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set how to read the units `S`, `H` and `D`.
+    #[must_use]
+    pub fn ambiguous_units(mut self, units: AmbiguousUnits) -> Self {
+        self.ambiguous_units = units;
+        self
+    }
+
+    /// Set the number of pixels along each axis, `NAXISj`, for
+    /// [`Fixer::Cylindrical`], which is skipped without it. One value per WCS
+    /// axis: add 1 for axes that the image does not have.
     #[doc(alias = "NAXIS")]
-    pub image_size: Option<Vec<usize>>,
+    #[must_use]
+    pub fn image_size(mut self, size: impl Into<Vec<usize>>) -> Self {
+        self.image_size = Some(size.into());
+        self
+    }
 }
 
 /// What [`WcsParams::fix_observatory`] does if one of the triplets
@@ -291,22 +324,42 @@ pub enum IncompleteTriplet {
 /// Options of [`WcsParams::split_cd`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct SplitCdOptions {
+    recompose_pc: bool,
+    permute_axes: bool,
+}
+
+impl SplitCdOptions {
+    /// Accept only a `CDi_j` matrix, and keep the order of the axes.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Also normalize a given `PCi_j` with `CDELTi`, instead of an error.
-    pub recompose_pc: bool,
+    #[must_use]
+    pub fn recompose_pc(mut self) -> Self {
+        self.recompose_pc = true;
+        self
+    }
+
     /// Reorder the world axes to make `PCi_j` as diagonal as possible.
     ///
     /// All keywords of the world axes, such as `CTYPEi`, move along. The
     /// longitude axis always comes directly before the latitude axis.
-    pub permute_axes: bool,
+    #[must_use]
+    pub fn permute_axes(mut self) -> Self {
+        self.permute_axes = true;
+        self
+    }
 }
 
 /// Repair of non-standard values. See the [`fix`](crate::fix) module.
 impl WcsParams {
     /// Run all fixers and report what they did. Wraps `wcsfixi`.
     ///
-    /// The value stays unset: call [`Self::set`] next. If
+    /// The value stays unset: call [`Self::into_wcs`] next. If
     /// [`Fixer::Celestial`] or [`Fixer::Cylindrical`] changes something, the
-    /// keywords also have the normalized form that [`Self::set`] gives them.
+    /// keywords also have the normalized form that [`Self::into_wcs`] gives them.
     ///
     /// A fixer that fails does not stop the others. Its error is in the
     /// report.
@@ -384,13 +437,13 @@ impl WcsParams {
     /// Translate common non-standard units, such as `DEG` to `deg`. Wraps
     /// `unitfix`.
     ///
-    /// Units that are not recognized stay as they are. [`Self::set`] rejects
+    /// Units that are not recognized stay as they are. [`Self::into_wcs`] rejects
     /// them if it needs them.
     #[doc(alias = "unitfix")]
     pub fn fix_units(&mut self, ambiguous: AmbiguousUnits) -> FixOutcome {
-        let control = c_int::from(ambiguous.seconds)
-            | c_int::from(ambiguous.hours) << 1
-            | c_int::from(ambiguous.days) << 2;
+        let control = c_int::from(ambiguous.contains(AmbiguousUnits::SECONDS))
+            | c_int::from(ambiguous.contains(AmbiguousUnits::HOURS)) << 1
+            | c_int::from(ambiguous.contains(AmbiguousUnits::DAYS)) << 2;
         self.run(Fixer::Unit, control, &[])
     }
 
@@ -407,7 +460,7 @@ impl WcsParams {
     /// Translate the AIPS projections `NCP` to `SIN` and `GLS` to `SFL`, with
     /// the `PVi_m` that they need. Wraps `celfix`.
     ///
-    /// Runs the setup of [`Self::set`] on a copy and fails if that fails.
+    /// Runs the setup of [`Self::into_wcs`] on a copy and fails if that fails.
     #[doc(alias = "celfix")]
     pub fn fix_projection(&mut self) -> FixOutcome {
         self.run_on_copy(Fixer::Celestial, &[])
@@ -418,16 +471,14 @@ impl WcsParams {
     /// away. Wraps `cylfix`.
     ///
     /// Such parts have no valid coordinates otherwise. See section 7.3.4 of
-    /// [WCS Paper I](https://doi.org/10.1051/0004-6361:20021326). An
-    /// unmodified WCSLIB 8.10, for example a system library, reports a
-    /// failure instead of the repair.
+    /// [WCS Paper I](https://doi.org/10.1051/0004-6361:20021326).
     ///
     /// `image_size` has the number of pixels along each axis, `NAXISj`. At
     /// most 15 axes are possible. A repair does not move any pixel on the
     /// sky. It fails for a WCS with distortions or with a fiducial point set
     /// by `PVi_1` or `PVi_2` of the longitude axis.
     ///
-    /// Runs the setup of [`Self::set`] on a copy and fails if that fails.
+    /// Runs the setup of [`Self::into_wcs`] on a copy and fails if that fails.
     ///
     /// # Errors
     ///
@@ -452,12 +503,12 @@ impl WcsParams {
     /// latitude axis, or `None` without celestial axes. The angles are equal
     /// for a pure rotation. Their difference measures the skew.
     ///
-    /// The keywords have the normalized form of [`Self::set`] afterwards. On
+    /// The keywords have the normalized form of [`Self::into_wcs`] afterwards. On
     /// an error they stay as they were.
     ///
     /// ```
-    /// use wcslib_rust::WcsParams;
     /// use wcslib_rust::fix::SplitCdOptions;
+    /// use wcslib_rust::WcsParams;
     ///
     /// # fn main() -> Result<(), wcslib_rust::Error> {
     /// let (sin, cos) = 30_f64.to_radians().sin_cos();
@@ -465,7 +516,7 @@ impl WcsParams {
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
     /// params.set_cd(&[-0.1 * cos, 0.1 * sin, 0.1 * sin, 0.1 * cos])?;
     ///
-    /// let angles = params.split_cd(SplitCdOptions::default())?.unwrap();
+    /// let angles = params.split_cd(SplitCdOptions::new())?.unwrap();
     /// assert!((angles[0] - 30.0).abs() < 1e-10);
     /// assert!((angles[1] - 30.0).abs() < 1e-10);
     /// assert!((params.cdelt()[0] + 0.1).abs() < 1e-14);
@@ -478,7 +529,7 @@ impl WcsParams {
     ///
     /// Returns an error if the matrix is not given as `CDi_j`, for a
     /// distortion that is defined together with `CDi_j`, such as `TPV`, and if
-    /// [`Self::set`] would fail.
+    /// [`Self::into_wcs`] would fail.
     ///
     /// Some valid matrices are also an error, of the kind
     /// [`ErrorKind::SingularMatrix`]. WCSLIB solves linear equations for the
@@ -487,13 +538,6 @@ impl WcsParams {
     /// matrices with a strong skew.
     #[doc(alias = "wcspcx")]
     pub fn split_cd(&mut self, options: SplitCdOptions) -> Result<Option<[f64; 2]>, Error> {
-        #[cfg(not(wcslib_fixes))]
-        // SAFETY: self owns an initialized struct.
-        if options.permute_axes && unsafe { native::wcsr_split_cd_supported(self.as_ptr()) } == 0 {
-            return Err(Error::UnsupportedHeader(
-                "this WCSLIB cannot reorder parameters without an axis",
-            ));
-        }
         self.check_conventions()?;
         let mut copy = self.try_clone()?;
         let mut angles = [0.0; 2];
@@ -519,11 +563,11 @@ impl WcsParams {
 
     /// Check and convert the axis lengths, of which WCSLIB reads `naxis`.
     fn image_size(&self, size: &[usize]) -> Result<Vec<c_int>, Error> {
-        check_count(size.len(), self.naxis())?;
+        check_count("image_size", size.len(), self.naxis())?;
         size.iter()
             .map(|&length| {
                 c_int::try_from(length)
-                    .map_err(|_| Error::InvalidArgument("the image size is too large for WCSLIB"))
+                    .map_err(|_| Error::invalid("image_size", "is too large for WCSLIB"))
             })
             .collect()
     }
@@ -543,13 +587,6 @@ impl WcsParams {
     }
 
     fn run(&mut self, fixer: Fixer, control: c_int, size: &[c_int]) -> FixOutcome {
-        #[cfg(not(wcslib_fixes))]
-        // SAFETY: self owns an initialized struct.
-        if unsafe { native::wcsr_fix_supported(self.as_ptr(), fixer as c_int) } == 0 {
-            return FixOutcome::Failed {
-                error: Error::UnsupportedHeader("this WCSLIB cannot repair values of this form"),
-            };
-        }
         let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct. Only cylfix reads size,
         // which then has naxis elements.
@@ -613,10 +650,6 @@ mod native {
             celestial: *mut c_int,
             error: *mut ShimError,
         ) -> c_int;
-        #[cfg(not(wcslib_fixes))]
-        pub fn wcsr_fix_supported(wcs: *const c_void, fixer: c_int) -> c_int;
-        #[cfg(not(wcslib_fixes))]
-        pub fn wcsr_split_cd_supported(wcs: *const c_void) -> c_int;
     }
 }
 

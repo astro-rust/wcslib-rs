@@ -18,13 +18,13 @@
 //!
 //! // The native pole is the tangent point. One degree away from it:
 //! let plane = projection.native_to_plane(&[[90.0, 89.0]])?;
-//! assert_eq!(plane.status, [0]);
-//! assert!((plane.coords[0][0] - 1.0_f64.to_radians().tan().to_degrees()).abs() < 1e-12);
+//! assert!(plane.all_valid());
+//! assert!((plane.values()[0][0] - 1.0_f64.to_radians().tan().to_degrees()).abs() < 1e-12);
 //!
 //! // The other hemisphere has no image in a gnomonic projection.
 //! let plane = projection.native_to_plane(&[[0.0, -10.0]])?;
-//! assert_eq!(plane.status, [1]);
-//! assert!(plane.coords[0][0].is_nan());
+//! assert!(!plane.status()[0].is_valid());
+//! assert!(plane.values()[0][0].is_nan());
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -42,6 +42,13 @@
 //! assert!(projection.is_equiareal());
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
+//!
+//! # Not included
+//!
+//! `prjsize` and `prjenq` report internal state of the C struct. `prjperr` prints
+//! what [`Error`] shows. `prjbchk` is a step of the projections, which
+//! [`BoundsChecks::NATIVE_RANGE`] controls. The functions of each projection, such as
+//! `tanset`, `tanx2s` and `tans2x`, are those of [`Projection`].
 
 use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
@@ -50,8 +57,11 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::str::FromStr;
 
+use crate::coordinates::{Points, Status};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
+use crate::flags::flags;
+use crate::wcs::Wcs;
 
 /// Number of projection parameters, `PVi_0` to `PVi_29`.
 #[doc(alias = "PVN")]
@@ -78,10 +88,10 @@ macro_rules! projection_codes {
         impl ProjectionCode {
             /// All codes, in WCSLIB's order.
             #[doc(alias = "prj_ncode")]
-            pub const ALL: [Self; 28] = [$(Self::$variant,)*];
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
 
             /// The three-letter code as used in `CTYPE`.
-            pub const fn as_str(self) -> &'static str {
+            pub const fn code(self) -> &'static str {
                 match self { $(Self::$variant => $code,)* }
             }
 
@@ -151,8 +161,7 @@ projection_codes! {
     /// Bonne. `PVi_1` is the standard parallel θ_1. The value 0 gives the
     /// Sanson-Flamsteed projection.
     Bon "BON" Polyconic 1..2;
-    /// Polyconic. An unmodified WCSLIB 8.10 does not convert plane points on
-    /// the central meridian, `x` = 0, and they are reported as invalid.
+    /// Polyconic.
     Pco "PCO" Polyconic 0..0;
     /// Tangential spherical cube.
     Tsc "TSC" QuadCube 0..0;
@@ -169,7 +178,7 @@ projection_codes! {
 
 impl fmt::Display for ProjectionCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(self.as_str())
+        f.pad(self.code())
     }
 }
 
@@ -179,9 +188,13 @@ impl FromStr for ProjectionCode {
     /// Parse a three-letter code in capitals.
     fn from_str(code: &str) -> Result<Self, Error> {
         Self::ALL
-            .into_iter()
-            .find(|candidate| candidate.as_str() == code)
-            .ok_or(Error::InvalidArgument("unknown projection code"))
+            .iter()
+            .copied()
+            .find(|candidate| candidate.code() == code)
+            .ok_or(Error::invalid(
+                "code",
+                "is not a projection of the FITS standard",
+            ))
     }
 }
 
@@ -215,48 +228,43 @@ pub enum ProjectionCategory {
     Healpix,
 }
 
-/// Which points WCSLIB rejects during a transformation. All checks are on by
-/// default.
-#[doc(alias = "bounds")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BoundsChecks {
+flags! {
+    /// Which points WCSLIB rejects during a transformation. All checks are on by
+    /// default.
+    ///
+    /// ```
+    /// use wcslib_rust::projection::BoundsChecks;
+    ///
+    /// let checks = BoundsChecks::ALL.without(BoundsChecks::NATIVE_RANGE);
+    /// assert!(checks.contains(BoundsChecks::FAR_SIDE));
+    /// ```
+    #[doc(alias = "bounds")]
+    pub struct BoundsChecks;
+
     /// Reject native coordinates on the far, overlapped side of `AZP`, `SZP`,
     /// `TAN`, `SIN`, `ZPN` and `COP`.
-    pub far_side: bool,
+    FAR_SIDE = 0,
     /// Reject plane coordinates outside the facets of `HPX` and `XPH`.
-    pub healpix_facets: bool,
+    HEALPIX_FACETS = 1,
     /// Reject plane coordinates that lead to native coordinates outside
     /// −180° to 180° in longitude or −90° to 90° in latitude.
     #[doc(alias = "prjbchk")]
-    pub native_range: bool,
+    NATIVE_RANGE = 2,
+    ;
+    /// No checks. Points without a solution are still rejected.
+    NONE = 0,
+    /// All checks.
+    ALL = 0b111,
 }
 
 impl BoundsChecks {
-    /// All checks on.
-    pub const ALL: Self = Self {
-        far_side: true,
-        healpix_facets: true,
-        native_range: true,
-    };
-    /// All checks off. Points without a solution are still rejected.
-    pub const NONE: Self = Self {
-        far_side: false,
-        healpix_facets: false,
-        native_range: false,
-    };
-
+    /// The `bounds` member of `struct prjprm`.
     pub(crate) fn bits(self) -> c_int {
-        c_int::from(self.far_side)
-            | c_int::from(self.healpix_facets) << 1
-            | c_int::from(self.native_range) << 2
+        self.0.cast_signed()
     }
 
     pub(crate) fn from_bits(bits: c_int) -> Self {
-        Self {
-            far_side: bits & 1 != 0,
-            healpix_facets: bits & 2 != 0,
-            native_range: bits & 4 != 0,
-        }
+        Self(bits.cast_unsigned() & Self::ALL.0)
     }
 }
 
@@ -304,8 +312,7 @@ impl ProjectionBuilder {
     /// Set the radius of the generating sphere, a scale factor of the plane.
     ///
     /// The default 180/π gives plane coordinates in degrees, as FITS
-    /// requires. For `HPX` and `COD` an unmodified WCSLIB 8.10 supports the
-    /// default only.
+    /// requires.
     pub fn r0(mut self, radius: f64) -> Self {
         self.r0 = Some(radius);
         self
@@ -314,8 +321,6 @@ impl ProjectionBuilder {
     /// Shift the plane so that `[phi, theta]` falls on its origin.
     ///
     /// Without this call the origin is the projection's own reference point.
-    /// For `HPX` an unmodified WCSLIB 8.10 supports only its default
-    /// `[0.0, 0.0]`.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
     pub fn fiducial_point(mut self, native: [f64; 2]) -> Self {
@@ -324,7 +329,7 @@ impl ProjectionBuilder {
     }
 
     /// Choose the bounds checks.
-    pub fn bounds(mut self, bounds: BoundsChecks) -> Self {
+    pub fn bounds_checks(mut self, bounds: BoundsChecks) -> Self {
         self.bounds = bounds;
         self
     }
@@ -357,10 +362,6 @@ impl ProjectionBuilder {
         self.fiducial_point.is_some()
     }
 
-    pub(crate) fn code(&self) -> ProjectionCode {
-        self.code
-    }
-
     /// Checked settings in the layout of the shim.
     pub(crate) fn settings(&self) -> Result<Settings, Error> {
         let mut settings = Settings {
@@ -371,40 +372,30 @@ impl ProjectionBuilder {
             pv_given: 0,
             fiducial_given: 0,
             bounds: self.bounds.bits(),
-            code: ffi::field_from_str(self.code.as_str())?,
+            code: ffi::field_from_str("code", self.code.code())?,
         };
         for &(m, value) in &self.parameters {
             if !self.code.parameter_range().contains(&m) {
-                return Err(Error::InvalidArgument(
-                    "the projection has no parameter with this index",
+                return Err(Error::invalid(
+                    "parameter",
+                    "has an index that the projection does not use",
                 ));
             }
             if !value.is_finite() {
-                return Err(Error::InvalidArgument(
-                    "projection parameters must be finite",
-                ));
+                return Err(Error::invalid("parameter", "needs a finite value"));
             }
             settings.pv[m] = value;
             settings.pv_given |= 1 << m;
         }
         if let Some(radius) = self.r0 {
             if !(radius.is_finite() && radius > 0.0) {
-                return Err(Error::InvalidArgument("r0 must be positive and finite"));
-            }
-            if !cfg!(wcslib_fixes)
-                && radius != DEFAULT_R0
-                && matches!(self.code, ProjectionCode::Hpx | ProjectionCode::Cod)
-            {
-                return Err(Error::InvalidArgument(
-                    "the linked WCSLIB supports HPX and COD with the default r0 only",
-                ));
+                return Err(Error::invalid("r0", "must be positive and finite"));
             }
             // Zero selects the default, for which WCSLIB has exact factors.
             settings.r0 = if radius == DEFAULT_R0 { 0.0 } else { radius };
         }
         if let Some([phi, theta]) = self.fiducial_point {
             check_fiducial_point(phi, theta)?;
-            check_offset(self.code, [phi, theta])?;
             settings.phi0 = phi;
             settings.theta0 = theta;
             settings.fiducial_given = 1;
@@ -413,43 +404,16 @@ impl ProjectionBuilder {
     }
 }
 
-/// Transformed points with a status for each.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Points {
-    /// Pairs in the order of the input. Invalid points hold NaN.
-    pub coords: Vec<[f64; 2]>,
-    /// 0 for a valid point, 1 for an invalid one.
-    pub status: Vec<u32>,
-}
-
-impl Points {
-    fn new(len: usize) -> Self {
-        Self {
-            coords: vec![[0.0; 2]; len],
-            status: vec![0; len],
-        }
-    }
-}
-
 /// Reject native coordinates that cannot be a reference point.
 pub(crate) fn check_fiducial_point(phi: f64, theta: f64) -> Result<(), Error> {
     if phi.is_finite() && theta.abs() <= 90.0 {
         Ok(())
     } else {
-        Err(Error::InvalidArgument(
-            "the fiducial point needs a finite longitude and a latitude within [-90, 90] degrees",
+        Err(Error::invalid(
+            "fiducial_point",
+            "needs a finite longitude and a latitude within [-90, 90] degrees",
         ))
     }
-}
-
-/// Reject an offset that the linked WCSLIB does not support.
-pub(crate) fn check_offset(code: ProjectionCode, native: [f64; 2]) -> Result<(), Error> {
-    if !cfg!(wcslib_fixes) && code == ProjectionCode::Hpx && native != [0.0, 0.0] {
-        return Err(Error::InvalidArgument(
-            "the linked WCSLIB does not support HPX with an offset",
-        ));
-    }
-    Ok(())
 }
 
 /// A map projection that is ready to use.
@@ -506,7 +470,7 @@ impl Projection {
             6 => Ok(ProjectionCategory::Polyconic),
             7 => Ok(ProjectionCategory::QuadCube),
             8 => Ok(ProjectionCategory::Healpix),
-            _ => Err(Error::InvalidArgument("unknown projection category")),
+            _ => Err(Error::invalid("code", "has an unknown category")),
         };
         match (code, category) {
             (Ok(code), Ok(category)) => Ok(Self {
@@ -610,12 +574,12 @@ impl Projection {
     }
 
     /// The active bounds checks.
-    pub fn bounds(&self) -> BoundsChecks {
+    pub fn bounds_checks(&self) -> BoundsChecks {
         BoundsChecks::from_bits(self.info.bounds)
     }
 
     /// Change the bounds checks of later transformations.
-    pub fn set_bounds(&mut self, bounds: BoundsChecks) {
+    pub fn set_bounds_checks(&mut self, bounds: BoundsChecks) {
         self.info.bounds = bounds.bits();
         // SAFETY: the projection is valid and borrowed exclusively. WCSLIB
         // allows this change without a new prjset.
@@ -632,7 +596,8 @@ impl Projection {
     #[doc(alias = "prjx2s")]
     pub fn plane_to_native(&self, plane: &[[f64; 2]]) -> Result<Points, Error> {
         let mut points = Points::new(plane.len());
-        self.plane_to_native_into(plane, &mut points.coords, &mut points.status)?;
+        let (values, status) = points.slices();
+        self.plane_to_native_into(plane, values, status)?;
         Ok(points)
     }
 
@@ -645,7 +610,7 @@ impl Projection {
         &self,
         plane: &[[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(true, plane, native, status)
     }
@@ -656,7 +621,7 @@ impl Projection {
     /// Any longitude is accepted. As `prj.h` documents, the latitude is not
     /// checked to be within ±90 degrees: a value outside gives the result of
     /// the projection formula if there is one. With
-    /// [`BoundsChecks::native_range`] off, [`Self::plane_to_native`] can
+    /// [`BoundsChecks::NATIVE_RANGE`] off, [`Self::plane_to_native`] can
     /// return such latitudes, and this method converts them back.
     /// [`Celestial::sky_to_plane`](crate::celestial::Celestial::sky_to_plane)
     /// rejects them, because there the latitude belongs to a point on the sky.
@@ -667,7 +632,8 @@ impl Projection {
     #[doc(alias = "prjs2x")]
     pub fn native_to_plane(&self, native: &[[f64; 2]]) -> Result<Points, Error> {
         let mut points = Points::new(native.len());
-        self.native_to_plane_into(native, &mut points.coords, &mut points.status)?;
+        let (values, status) = points.slices();
+        self.native_to_plane_into(native, values, status)?;
         Ok(points)
     }
 
@@ -680,7 +646,7 @@ impl Projection {
         &self,
         native: &[[f64; 2]],
         plane: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(false, native, plane, status)
     }
@@ -690,11 +656,12 @@ impl Projection {
         to_native: bool,
         input: &[[f64; 2]],
         output: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         if output.len() != input.len() || status.len() != input.len() {
-            return Err(Error::InvalidArgument(
-                "input, output and status must have the same length",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         let mut points = [[0.0; 2]; CHUNK];
@@ -725,8 +692,8 @@ impl Projection {
             }
             for (((input, output), status), stat) in input.iter().zip(output).zip(status).zip(stat)
             {
-                *status = u32::from(stat != 0 || !is_finite(input) || !is_finite(output));
-                if *status != 0 {
+                *status = point_status(input, output, stat);
+                if !status.is_valid() {
                     *output = [f64::NAN; 2];
                 }
             }
@@ -785,7 +752,7 @@ impl fmt::Debug for Projection {
             .field("r0", &self.r0())
             .field("fiducial_point", &self.fiducial_point())
             .field("offset", &self.offset())
-            .field("bounds", &self.bounds())
+            .field("bounds", &self.bounds_checks())
             .finish_non_exhaustive()
     }
 }
@@ -795,11 +762,47 @@ pub(crate) fn is_finite(point: &[f64; 2]) -> bool {
     point[0].is_finite() && point[1].is_finite()
 }
 
+/// Status of a transformed point. WCSLIB rejects points as a whole.
+pub(crate) fn point_status(input: &[f64; 2], output: &[f64; 2], stat: c_int) -> Status {
+    let status = Status::of_input(input);
+    if !status.is_valid() {
+        status
+    } else if stat != 0 {
+        Status::from_wcslib(0b11)
+    } else {
+        Status::of_output(output)
+    }
+}
+
 /// Copy `input`, with zeros for points that are not finite. The caller marks
 /// these as invalid afterwards.
 pub(crate) fn finite_points(input: &[[f64; 2]], points: &mut [[f64; 2]; CHUNK]) {
     for (point, input) in points.iter_mut().zip(input) {
         *point = if is_finite(input) { *input } else { [0.0; 2] };
+    }
+}
+
+impl Wcs {
+    /// An independent copy of the map projection, with its name, properties
+    /// and parameters.
+    ///
+    /// `None` without celestial axes, and if they are linear or tabular.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    #[doc(alias = "prj")]
+    pub fn to_projection(&self) -> Result<Option<Projection>, Error> {
+        // SAFETY: self owns a struct that is set up.
+        let source = unsafe { native::wcsr_get_prj(self.as_ptr()) };
+        if source.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: the projection is set up. The shim returns an owned copy.
+        unsafe {
+            let copy = NonNull::new(native::wcsr_prj_copy(source)).ok_or(Error::Allocation)?;
+            Projection::from_native(copy).map(Some)
+        }
     }
 }
 
@@ -877,7 +880,7 @@ impl Default for Info {
 }
 
 pub(crate) mod native {
-    use std::ffi::{c_char, c_double, c_int};
+    use std::ffi::{c_char, c_double, c_int, c_void};
 
     use super::{Info, Settings, ShimError};
 
@@ -892,6 +895,7 @@ pub(crate) mod native {
         pub fn wcsr_prj_code_count() -> c_int;
         #[cfg(test)]
         pub fn wcsr_prj_code(index: c_int) -> *const c_char;
+        pub fn wcsr_get_prj(wcs: *const c_void) -> *const Projection;
         pub fn wcsr_prj_text(status: c_int) -> *const c_char;
         pub fn wcsr_prj_kind(status: c_int) -> c_int;
         pub fn wcsr_prj_new(
@@ -930,6 +934,12 @@ mod tests {
                 .map(|index| ffi::status_text(native::wcsr_prj_code(index)))
                 .collect()
         };
-        assert_eq!(codes, ProjectionCode::ALL.map(|code| code.to_string()));
+        assert_eq!(
+            codes,
+            ProjectionCode::ALL
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        );
     }
 }

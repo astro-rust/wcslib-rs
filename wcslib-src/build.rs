@@ -4,21 +4,9 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo::rerun-if-env-changed=WCSLIB_SYSTEM_HAS_FIXES");
     let bundled = cfg!(feature = "bundled");
-    // The version number is the same with and without the fixes. A bundled
-    // source tree lists them in a file, a system library needs a statement.
-    let fixes = if bundled {
-        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
-            .join("wcslib/FIXES.md")
-            .is_file()
-    } else {
-        env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1")
-    };
     if bundled {
         println!("cargo::metadata=bundled=1");
         println!("cargo::rerun-if-changed=wcslib");
-    }
-    if fixes {
-        println!("cargo::metadata=fixes=1");
     }
 
     // The inputs and reference outputs of WCSLIB's own tests, for the tests of
@@ -32,17 +20,17 @@ fn main() {
         return;
     }
 
-    assert!(
-        fixes,
-        "wcslib_rust needs a WCSLIB with the fixes listed in wcslib/FIXES.md of wcslib-src. \
-         The version number does not tell whether a system library has them. \
-         Set WCSLIB_SYSTEM_HAS_FIXES=1 if it was built from such a source tree, \
-         or enable the default feature `bundled`."
-    );
-
     let includes = if bundled {
         build_bundled()
     } else {
+        // The version number does not tell whether a library has the fixes.
+        assert!(
+            env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1"),
+            "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of \
+             https://github.com/astro-rust/wcslib-mirror, which no WCSLIB release has yet. \
+             Use the default feature `bundled`, or install a library built from this branch \
+             and set WCSLIB_SYSTEM_HAS_FIXES=1."
+        );
         let emscripten = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "emscripten");
         pkg_config::Config::new()
             .atleast_version("8.10")
@@ -65,6 +53,11 @@ fn build_bundled() -> Vec<PathBuf> {
     assert!(
         c.join("flexed/wcspih.c").is_file(),
         "WCSLIB sources are missing. Run git submodule update --init wcslib-src/wcslib."
+    );
+    assert!(
+        root.join("wcslib/FIXES.md").is_file(),
+        "The WCSLIB sources in wcslib-src/wcslib lack the fixes that wcslib_rust needs. \
+         Use the commit of the branch `fixes` that the submodule names."
     );
 
     println!("cargo::rerun-if-changed=wcsconfig.h");

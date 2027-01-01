@@ -1,11 +1,12 @@
 //! Celestial transformations against separate projection and rotation steps,
 //! and against known values.
 
+mod common;
+
 use wcslib_rust::celestial::{Celestial, CelestialBuilder, LatpoleUse};
-use wcslib_rust::projection::{
-    BoundsChecks, Points, Projection, ProjectionBuilder, ProjectionCode,
-};
-use wcslib_rust::{Error, ErrorKind};
+use wcslib_rust::error::ErrorKind;
+use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib_rust::{Error, Status};
 
 fn grid() -> Vec<[f64; 2]> {
     (-18..=18)
@@ -38,7 +39,7 @@ fn agrees_with_projection_and_rotation() {
         Celestial::builder(plain(ProjectionCode::Ait), [266.4, -29.0])
             .phi0(20.0)
             .theta0(10.0)
-            .offset(true),
+            .offset(),
         car([10.0, 0.0]),
         car([10.0, 30.0]).lonpole(30.0),
         Celestial::builder(plain(ProjectionCode::Hpx), [0.0, 0.0]),
@@ -47,27 +48,25 @@ fn agrees_with_projection_and_rotation() {
     for case in cases {
         let celestial = case.build().unwrap();
         let points = celestial.plane_to_sky(&plane).unwrap();
-        assert!(points.status.contains(&0), "{case:?}");
+        assert!(points.status().contains(&Status::VALID), "{case:?}");
 
-        let projection = celestial.projection().unwrap();
-        let Points {
-            coords: native,
-            status,
-        } = projection.plane_to_native(&plane).unwrap();
-        let sky = celestial.euler_angles().native_to_celestial(&native);
-        assert_eq!(points.status, status, "{case:?}");
+        let projection = celestial.to_projection().unwrap();
+        let native = projection.plane_to_native(&plane).unwrap();
+        let status = native.status();
+        let sky = celestial.euler_angles().native_to_sky(native.values());
+        assert_eq!(points.status(), status, "{case:?}");
         let valid = |rows: &[[f64; 2]]| -> Vec<[f64; 2]> {
             rows.iter()
-                .zip(&status)
-                .filter(|&(_, &status)| status == 0)
+                .zip(status)
+                .filter(|(_, status)| status.is_valid())
                 .map(|(row, _)| *row)
                 .collect()
         };
-        assert_eq!(valid(&points.coords), valid(&sky), "{case:?}");
-        assert_eq!(valid(&points.native), valid(&native), "{case:?}");
+        assert_eq!(valid(points.values()), valid(&sky), "{case:?}");
+        assert_eq!(valid(points.native()), valid(native.values()), "{case:?}");
 
-        let back = celestial.sky_to_plane(&valid(&points.coords)).unwrap();
-        for (plane, back) in valid(&plane).iter().zip(&back.coords) {
+        let back = celestial.sky_to_plane(&valid(points.values())).unwrap();
+        for (plane, back) in valid(&plane).iter().zip(back.values()) {
             let distance = (plane[0] - back[0]).hypot(plane[1] - back[1]);
             assert!(distance < 1e-9, "{case:?} {plane:?} {back:?}");
         }
@@ -85,16 +84,14 @@ fn known_values() {
     assert_eq!(pole.latpole(), 90.0);
     let points = pole.sky_to_plane(&[[0.0, 90.0], [90.0, 45.0]]).unwrap();
     let radius = 180.0 / std::f64::consts::PI;
-    assert_eq!(points.coords[0], [0.0, 0.0]);
-    assert!((points.coords[1][0].hypot(points.coords[1][1]) - radius).abs() < 1e-12);
+    assert_eq!(points.values()[0], [0.0, 0.0]);
+    assert!((points.values()[1][0].hypot(points.values()[1][1]) - radius).abs() < 1e-12);
 
     // Away from the pole: one step in x is east, one step in y is north.
     let tan = Celestial::new(ProjectionCode::Tan, [83.6, 22.0]).unwrap();
     assert_eq!((tan.lonpole(), tan.latpole()), (180.0, 22.0));
-    let sky = tan
-        .plane_to_sky(&[[1e-4, 0.0], [0.0, 1e-4]])
-        .unwrap()
-        .coords;
+    let sky = tan.plane_to_sky(&[[1e-4, 0.0], [0.0, 1e-4]]).unwrap();
+    let sky = sky.values();
     let east = (sky[0][0] - 83.6) * 22.0_f64.to_radians().cos();
     assert!((east - 1e-4).abs() < 1e-12, "{sky:?}");
     assert!((sky[1][1] - 22.0 - 1e-4).abs() < 1e-12, "{sky:?}");
@@ -104,14 +101,14 @@ fn known_values() {
     let identity = car([10.0, 0.0]).build().unwrap();
     assert_eq!(identity.lonpole(), 0.0);
     assert!(identity.preserves_latitude());
-    let sky = identity.plane_to_sky(&[[20.0, 30.0]]).unwrap().coords;
-    assert_eq!(sky, [[30.0, 30.0]]);
+    let sky = identity.plane_to_sky(&[[20.0, 30.0]]).unwrap();
+    assert_eq!(sky.values(), [[30.0, 30.0]]);
     let turned = car([10.0, 0.0])
         .lonpole(180.0)
         .latpole(-90.0)
         .build()
         .unwrap();
-    let sky = turned.plane_to_sky(&[[5.0, 30.0]]).unwrap().coords[0];
+    let sky = turned.plane_to_sky(&[[5.0, 30.0]]).unwrap().values()[0];
     assert!(
         (sky[0] - 5.0).abs() < 1e-12 && (sky[1] + 30.0).abs() < 1e-12,
         "{sky:?}"
@@ -139,15 +136,15 @@ fn latpole_and_fiducial_point() {
     let shifted = car([50.0, 20.0])
         .phi0(30.0)
         .theta0(10.0)
-        .offset(true)
+        .offset()
         .build()
         .unwrap();
     assert!(shifted.has_offset());
     assert_eq!(shifted.fiducial_point(), [30.0, 10.0]);
     let origin = shifted.plane_to_sky(&[[0.0, 0.0]]).unwrap();
-    assert!((origin.coords[0][0] - 50.0).abs() < 1e-12);
-    assert!((origin.coords[0][1] - 20.0).abs() < 1e-12);
-    assert_eq!(origin.native, [[30.0, 10.0]]);
+    assert!((origin.values()[0][0] - 50.0).abs() < 1e-12);
+    assert!((origin.values()[0][1] - 20.0).abs() < 1e-12);
+    assert_eq!(origin.native(), [[30.0, 10.0]]);
 }
 
 #[test]
@@ -155,15 +152,15 @@ fn invalid_points() {
     let tan = Celestial::new(ProjectionCode::Tan, [0.0, 90.0]).unwrap();
     let sky = [[0.0, 80.0], [0.0, -80.0], [0.0, 100.0], [f64::NAN, 80.0]];
     let points = tan.clone().sky_to_plane(&sky).unwrap();
-    assert_eq!(points.status, [0, 1, 1, 1]);
+    assert_eq!(common::invalid(points.status()), [0, 1, 1, 1]);
     assert!(
-        points.coords[1..]
+        points.values()[1..]
             .iter()
             .flatten()
             .all(|value| value.is_nan())
     );
     assert!(
-        points.native[1..]
+        points.native()[1..]
             .iter()
             .flatten()
             .all(|value| value.is_nan())
@@ -175,8 +172,8 @@ fn invalid_points() {
 
     let sin = Celestial::new(ProjectionCode::Sin, [0.0, 0.0]).unwrap();
     let points = sin.plane_to_sky(&[[0.0, 0.0], [60.0, 0.0]]).unwrap();
-    assert_eq!(points.status, [0, 1]);
-    assert!(points.coords[1][0].is_nan());
+    assert_eq!(common::invalid(points.status()), [0, 1]);
+    assert!(points.values()[1][0].is_nan());
 }
 
 #[test]
@@ -204,11 +201,11 @@ fn rejected_settings() {
     for builder in [
         car([0.0, 91.0]),
         car([0.0, 0.0]).lonpole(f64::NAN),
-        car([0.0, 0.0]).phi0(10.0).offset(true),
+        car([0.0, 0.0]).phi0(10.0).offset(),
         Celestial::builder(tan().fiducial_point([0.0, 80.0]), [0.0, 0.0]),
     ] {
         assert!(
-            matches!(builder.build(), Err(Error::InvalidArgument(_))),
+            matches!(builder.build(), Err(Error::InvalidArgument { .. })),
             "{builder:?}"
         );
     }
@@ -222,12 +219,15 @@ fn bounds_checks_can_change() {
     // At native latitude -10 a point is on the far side of TAN.
     let mut tan = Celestial::new(ProjectionCode::Tan, [0.0, 90.0]).unwrap();
     let far = [[30.0, -10.0]];
-    assert_eq!(tan.sky_to_plane(&far).unwrap().status, [1]);
-    tan.set_bounds(BoundsChecks::NONE);
+    assert!(!tan.sky_to_plane(&far).unwrap().all_valid());
+    tan.set_bounds_checks(BoundsChecks::NONE);
     let points = tan.sky_to_plane(&far).unwrap();
-    assert_eq!(points.status, [0]);
-    assert!(points.coords[0].iter().all(|value| value.is_finite()));
-    assert_eq!(tan.projection().unwrap().bounds(), BoundsChecks::NONE);
-    tan.set_bounds(BoundsChecks::ALL);
-    assert_eq!(tan.sky_to_plane(&far).unwrap().status, [1]);
+    assert_eq!(common::invalid(points.status()), [0]);
+    assert!(points.values()[0].iter().all(|value| value.is_finite()));
+    assert_eq!(
+        tan.to_projection().unwrap().bounds_checks(),
+        BoundsChecks::NONE
+    );
+    tan.set_bounds_checks(BoundsChecks::ALL);
+    assert!(!tan.sky_to_plane(&far).unwrap().all_valid());
 }

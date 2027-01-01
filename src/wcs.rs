@@ -5,108 +5,15 @@ use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ops::Deref;
 
-use crate::error::{CoordinateError, Error};
+use crate::coordinates::{CoordinateSteps, CoordinateStepsMut, Coordinates, PixelOrigin, Status};
+use crate::error::Error;
 use crate::ffi::{self, ShimError};
 use crate::params::{WcsParams, slice};
+use crate::projection::BoundsChecks;
 
 /// Values in the scratch arrays of one call into WCSLIB, for small, medium
 /// and large input. The smallest holds a row of the largest possible WCS.
 const SCRATCH: [usize; 3] = [64, 512, 2048];
-
-/// Coordinates of the center of the first image pixel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PixelOrigin {
-    /// The first pixel center is `[0.0, 0.0]`.
-    ZeroBased,
-    /// The first pixel center is `[1.0, 1.0]`.
-    FitsOneBased,
-}
-
-impl PixelOrigin {
-    /// Value to add to a pixel coordinate to get the FITS pixel coordinate.
-    pub(crate) fn offset(self) -> f64 {
-        match self {
-            Self::ZeroBased => 1.0,
-            Self::FitsOneBased => 0.0,
-        }
-    }
-}
-
-/// Transformed coordinates with a status per row.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Coordinates {
-    /// `naxis` values per row, in row-major order. Invalid rows hold NaN.
-    pub coords: Vec<f64>,
-    /// Zero for a valid row. Otherwise a bit mask of the axes that WCSLIB
-    /// rejected, bit `i` for FITS axis `i + 1` of the input.
-    ///
-    /// Zero does not guarantee finite values. [`Self::rows`] checks that too.
-    pub status: Vec<u32>,
-}
-
-impl Coordinates {
-    /// Iterate over the rows, with an error for each invalid one.
-    pub fn rows(&self) -> impl Iterator<Item = Result<&[f64], CoordinateError>> {
-        rows(&self.coords, &self.status)
-    }
-}
-
-/// Transformed coordinates with WCSLIB's intermediate results.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct CoordinateSteps {
-    /// As [`Coordinates::coords`].
-    pub coords: Vec<f64>,
-    /// Intermediate world coordinates, `naxis` values per row. For celestial
-    /// axes these are the projection plane coordinates in degrees.
-    pub intermediate: Vec<f64>,
-    /// Native longitude in degrees per row, NaN without celestial axes.
-    pub phi: Vec<f64>,
-    /// Native latitude in degrees per row, NaN without celestial axes.
-    pub theta: Vec<f64>,
-    /// As [`Coordinates::status`].
-    pub status: Vec<u32>,
-}
-
-impl CoordinateSteps {
-    /// Iterate over the rows of `coords`, with an error for each invalid one.
-    pub fn rows(&self) -> impl Iterator<Item = Result<&[f64], CoordinateError>> {
-        rows(&self.coords, &self.status)
-    }
-}
-
-fn rows<'a>(
-    coords: &'a [f64],
-    status: &'a [u32],
-) -> impl Iterator<Item = Result<&'a [f64], CoordinateError>> {
-    let naxis = coords.len().checked_div(status.len()).unwrap_or(0).max(1);
-    coords
-        .chunks_exact(naxis)
-        .zip(status)
-        .map(|(row, &status)| check_row(row, status).map(|()| row))
-}
-
-fn check_row(row: &[f64], status: u32) -> Result<(), CoordinateError> {
-    match status {
-        0 if row.iter().all(|value| value.is_finite()) => Ok(()),
-        0 => Err(CoordinateError::NonFiniteOutput),
-        _ => Err(CoordinateError::InvalidCoordinate {
-            fits_axis_mask: status,
-        }),
-    }
-}
-
-/// Caller-owned output of a transform with WCSLIB's intermediate results.
-///
-/// The fields have the meaning and length of those in [`CoordinateSteps`].
-#[derive(Debug)]
-#[allow(missing_docs)]
-pub struct CoordinateStepsMut<'a> {
-    pub coords: &'a mut [f64],
-    pub intermediate: &'a mut [f64],
-    pub phi: &'a mut [f64],
-    pub theta: &'a mut [f64],
-    pub status: &'a mut [u32],
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Direction {
@@ -130,49 +37,39 @@ pub(crate) enum Direction {
 ///   filled in where they apply.
 ///
 /// To change a value, go back with [`Wcs::into_params`] or
-/// [`Wcs::to_params`] and call [`WcsParams::set`] again.
+/// [`Wcs::to_params`] and call [`WcsParams::into_wcs`] again.
 ///
 /// A value can move to another thread, but not be shared by threads, because
 /// WCSLIB writes to its internals when it transforms. Give each thread a
 /// [`Clone`].
 ///
-/// Depending on the linked WCSLIB, `TSC`, `CSC`, `QSC` and `HPX` coordinates
-/// are transformed one at a time.
-///
 /// ```
-/// use wcslib_rust::{PixelOrigin, Wcs};
+/// use wcslib_rust::{PixelOrigin, Wcs, header};
 ///
 /// # fn main() -> Result<(), wcslib_rust::Error> {
-/// let cards = [
+/// let cards = header::cards([
 ///     "CTYPE1  = 'RA---TAN'",
 ///     "CTYPE2  = 'DEC--TAN'",
 ///     "CTYPE3  = 'FREQ'",
 ///     "CUNIT3  = 'GHz'",
 ///     "CRVAL3  = 1.4",
 ///     "CDELT3  = 0.001",
-/// ]
-/// .map(|text| {
-///     let mut card = [b' '; 80];
-///     card[..text.len()].copy_from_slice(text.as_bytes());
-///     card
-/// });
-/// let wcs = Wcs::from_fits_cards(&cards)?;
+/// ])?;
+/// let wcs = Wcs::from_header_cards(&cards)?;
 /// assert_eq!(wcs.naxis(), 3);
 /// assert_eq!(wcs.spectral_axis(), Some(2));
 /// assert_eq!(wcs.cunit(), ["deg", "deg", "Hz"]);
 ///
-/// let world = wcs.pixel_to_world(&[0.0, 0.0, 2.0], PixelOrigin::FitsOneBased)?;
-/// assert_eq!(world.status, [0]);
-/// assert!((world.coords[2] - 1.402e9).abs() < 1e-3);
+/// let world = wcs.pixel_to_world(&[0.0, 0.0, 2.0], PixelOrigin::OneBased)?;
+/// assert!(world.all_valid());
+/// assert!((world.values()[2] - 1.402e9).abs() < 1e-3);
 /// # Ok(())
 /// # }
 /// ```
 #[doc(alias = "wcsprm")]
+#[doc(alias = "wcsfree")]
 pub struct Wcs {
     params: WcsParams,
-    /// Give WCSLIB one point per call.
-    #[cfg(not(wcslib_fixes))]
-    single_points: bool,
 }
 
 impl Clone for Wcs {
@@ -198,26 +95,7 @@ impl Deref for Wcs {
 impl Wcs {
     /// Wrap parameters after a successful `wcsset` in bypass mode.
     pub(crate) fn from_set_params(params: WcsParams) -> Self {
-        Self {
-            #[cfg(not(wcslib_fixes))]
-            single_points: params
-                .ctype()
-                .iter()
-                .any(|ctype| matches!(ctype.get(4..8), Some("-TSC" | "-CSC" | "-QSC" | "-HPX"))),
-            params,
-        }
-    }
-
-    /// Take ownership of a struct allocated by the shim and set up in bypass
-    /// mode (`wcsr_set` in `shim/wcs.c`).
-    ///
-    /// # Safety
-    ///
-    /// As for [`WcsParams::from_ptr`], after a successful `wcsr_set`.
-    #[allow(dead_code, reason = "for modules whose shim returns a new struct")]
-    pub(crate) unsafe fn from_set_ptr(native: std::ptr::NonNull<c_void>) -> Self {
-        // SAFETY: guaranteed by the caller.
-        Self::from_set_params(unsafe { WcsParams::from_ptr(native) })
+        Self { params }
     }
 
     /// The `struct wcsprm` for WCSLIB calls that keep it set up and change
@@ -234,11 +112,6 @@ impl Wcs {
     ///
     /// The values are the normalized ones, see [`Wcs`].
     pub fn into_params(self) -> WcsParams {
-        // A second setup of the same struct does not release the matrices of
-        // the first, but freeing the struct does.
-        #[cfg(not(wcslib_fixes))]
-        let mut params = self.params.clone();
-        #[cfg(wcslib_fixes)]
         let mut params = self.params;
         params.unset();
         params
@@ -251,6 +124,8 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
+    #[doc(alias = "wcssub")]
+    #[doc(alias = "wcscopy")]
     pub fn to_params(&self) -> Result<WcsParams, Error> {
         self.params.try_clone()
     }
@@ -261,8 +136,10 @@ impl Wcs {
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
     #[doc(alias = "wcscopy")]
+    #[doc(alias = "wcssub")]
+    #[doc(alias = "wcsset")]
     pub fn try_clone(&self) -> Result<Self, Error> {
-        let mut copy = self.to_params()?.set()?;
+        let mut copy = self.to_params()?.into_wcs()?;
         copy.set_bounds_checks(self.bounds_checks());
         Ok(copy)
     }
@@ -284,6 +161,28 @@ impl Wcs {
         self.axis(native::wcsr_get_lat)
     }
 
+    /// Name of the celestial longitude, for example `RA`, `GLON` or `HPLN`.
+    ///
+    /// This is the first part of the axis type. [`ctype`](WcsParams::ctype) has
+    /// all of it, such as `RA---TAN`.
+    #[doc(alias = "lngtyp")]
+    pub fn longitude_name(&self) -> Option<&str> {
+        self.longitude_axis()?;
+        // SAFETY: the member is an array of 8 characters, unchanged while
+        // self is borrowed.
+        let field = unsafe { slice(native::wcsr_get_lngtyp(self.as_ptr()), 8) };
+        Some(ffi::str_from_field(field))
+    }
+
+    /// Name of the celestial latitude, for example `DEC`, `GLAT` or `HPLT`.
+    #[doc(alias = "lattyp")]
+    pub fn latitude_name(&self) -> Option<&str> {
+        self.latitude_axis()?;
+        // SAFETY: as in longitude_name.
+        let field = unsafe { slice(native::wcsr_get_lattyp(self.as_ptr()), 8) };
+        Some(ffi::str_from_field(field))
+    }
+
     /// Zero-based index of the spectral axis.
     #[doc(alias = "spec")]
     pub fn spectral_axis(&self) -> Option<usize> {
@@ -302,18 +201,58 @@ impl Wcs {
         self.axis(native::wcsr_get_cubeface)
     }
 
-    /// WCSLIB's four-digit type code of each axis.
-    ///
-    /// The thousands digit is the kind of coordinate (0 other, 1 Stokes or
-    /// cube face, 2 celestial, 3 spectral, 4 time), the hundreds digit the
-    /// algorithm (0 linear, 1 quantized, 2 celestial projection, 3 spectral,
-    /// 4 logarithmic, 5 tabular). The last two digits depend on the kind.
-    /// See `wcsprm::types` in `wcs.h`.
-    #[doc(alias = "types")]
-    pub fn axis_types(&self) -> &[i32] {
+    /// WCSLIB's type code of each axis, see [`Axis::code`](crate::Axis::code).
+    pub(crate) fn axis_types(&self) -> &[i32] {
         // SAFETY: wcsset allocates naxis values, unchanged while self is
         // borrowed.
         unsafe { slice(native::wcsr_get_types(self.as_ptr()), self.naxis()) }
+    }
+
+    /// The bounds checks in use.
+    pub fn bounds_checks(&self) -> BoundsChecks {
+        // SAFETY: self owns a struct that is set up.
+        BoundsChecks::from_bits(unsafe { native::wcsr_ops_get_bounds(self.as_ptr()) })
+    }
+
+    /// Choose which points the projection rejects. Wraps `wcsbchk`.
+    ///
+    /// A clone and the operations that derive another WCS keep the choice.
+    /// [`WcsParams::into_wcs`] starts with all checks on.
+    #[doc(alias = "wcsbchk")]
+    pub fn set_bounds_checks(&mut self, checks: BoundsChecks) {
+        // SAFETY: self owns a struct that is set up, borrowed exclusively.
+        unsafe { native::wcsr_ops_set_bounds(self.as_call_ptr(), checks.bits()) }
+    }
+
+    /// Everything WCSLIB knows about this WCS as text. Wraps `wcsprt`.
+    ///
+    /// For diagnostics. The text has one member of the C struct per line,
+    /// contains memory addresses and can change between WCSLIB releases.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] without memory for the text.
+    #[doc(alias = "wcsprt")]
+    pub fn describe(&self) -> Result<String, Error> {
+        // SAFETY: self owns a struct that is set up and only read.
+        let (status, text) = ffi::capture(|| unsafe { native::wcsr_ops_print(self.as_ptr()) })?;
+        check_status("wcsprt", status, ShimError::new())?;
+        Ok(text)
+    }
+
+    /// Run `change` on a copy. `change` must leave it set up in bypass mode,
+    /// as WCSLIB does, or fail.
+    pub(crate) fn changed(
+        &self,
+        function: &'static str,
+        change: impl FnOnce(*mut c_void, &mut ShimError) -> c_int,
+    ) -> Result<Self, Error> {
+        let mut copy = self.try_clone()?;
+        let mut error = ShimError::new();
+        let status = change(copy.as_call_ptr(), &mut error);
+        check_status(function, status, error)?;
+        copy.set_bounds_checks(self.bounds_checks());
+        Ok(copy)
     }
 
     /// Transform pixel to world coordinates. Wraps `wcsp2s`.
@@ -368,7 +307,7 @@ impl Wcs {
     ///     .cdelt([-0.01, 0.01, 1e6])
     ///     .build()?;
     /// let [_ra, _dec, freq] =
-    ///     cube.pixel_to_world_one([9.0, 9.0, 2.0], PixelOrigin::FitsOneBased)?;
+    ///     cube.pixel_to_world_one([9.0, 9.0, 2.0], PixelOrigin::OneBased)?;
     /// assert_eq!(freq, 1.402e9);
     /// # Ok(())
     /// # }
@@ -412,14 +351,14 @@ impl Wcs {
         direction: Direction,
     ) -> Result<[f64; N], Error> {
         if N != self.naxis() {
-            return Err(Error::InvalidArgument(
-                "the coordinate does not have one value per axis",
-            ));
+            return Err(Error::invalid("input", "needs one value per axis"));
         }
-        let (mut output, mut status) = ([0.0; N], [0]);
+        let (mut output, mut status) = ([0.0; N], [Status::VALID]);
         self.transform(&input, origin, direction, &mut output, &mut status, None)?;
-        check_row(&output, status[0])?;
-        Ok(output)
+        match status[0].error() {
+            None => Ok(output),
+            Some(error) => Err(error.into()),
+        }
     }
 
     /// As [`Self::pixel_to_world`], writing into slices of the caller.
@@ -437,7 +376,7 @@ impl Wcs {
         pixels: &[f64],
         origin: PixelOrigin,
         world: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(pixels, origin, Direction::PixelToWorld, world, status, None)
     }
@@ -453,7 +392,7 @@ impl Wcs {
         world: &[f64],
         origin: PixelOrigin,
         pixels: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(world, origin, Direction::WorldToPixel, pixels, status, None)
     }
@@ -522,12 +461,9 @@ impl Wcs {
         origin: PixelOrigin,
         direction: Direction,
     ) -> Result<Coordinates, Error> {
-        let mut output = Coordinates {
-            coords: vec![0.0; input.len()],
-            status: vec![0; input.len() / self.naxis()],
-        };
-        let Coordinates { coords, status } = &mut output;
-        self.transform(input, origin, direction, coords, status, None)?;
+        let mut output = Coordinates::new(input.len(), self.naxis());
+        let (values, status) = output.slices();
+        self.transform(input, origin, direction, values, status, None)?;
         Ok(output)
     }
 
@@ -537,22 +473,8 @@ impl Wcs {
         origin: PixelOrigin,
         direction: Direction,
     ) -> Result<CoordinateSteps, Error> {
-        let rows = input.len() / self.naxis();
-        let mut output = CoordinateSteps {
-            coords: vec![0.0; input.len()],
-            intermediate: vec![0.0; input.len()],
-            phi: vec![0.0; rows],
-            theta: vec![0.0; rows],
-            status: vec![0; rows],
-        };
-        let slices = CoordinateStepsMut {
-            coords: &mut output.coords,
-            intermediate: &mut output.intermediate,
-            phi: &mut output.phi,
-            theta: &mut output.theta,
-            status: &mut output.status,
-        };
-        self.transform_steps(input, origin, direction, slices)?;
+        let mut output = CoordinateSteps::new(input.len(), self.naxis());
+        self.transform_steps(input, origin, direction, output.slices())?;
         Ok(output)
     }
 
@@ -565,14 +487,13 @@ impl Wcs {
     ) -> Result<(), Error> {
         let steps = Steps {
             intermediate: output.intermediate,
-            phi: output.phi,
-            theta: output.theta,
+            native: output.native,
         };
         self.transform(
             input,
             origin,
             direction,
-            output.coords,
+            output.values,
             output.status,
             Some(steps),
         )
@@ -584,24 +505,21 @@ impl Wcs {
         origin: PixelOrigin,
         direction: Direction,
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
         steps: Option<Steps<'_>>,
     ) -> Result<(), Error> {
         let naxis = self.naxis();
         let rows = input.len() / naxis;
         if !input.len().is_multiple_of(naxis) {
-            return Err(Error::InvalidArgument(
-                "the input is not a whole number of coordinate rows",
-            ));
+            return Err(Error::invalid("input", "is not a whole number of rows"));
         }
         let steps_match = steps.as_ref().is_none_or(|steps| {
-            steps.intermediate.len() == input.len()
-                && steps.phi.len() == rows
-                && steps.theta.len() == rows
+            steps.intermediate.len() == input.len() && steps.native.len() == rows
         });
         if output.len() != input.len() || status.len() != rows || !steps_match {
-            return Err(Error::InvalidArgument(
-                "an output slice does not match the length of the input",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         let batch = Batch {
@@ -630,6 +548,7 @@ impl Wcs {
         let mut intermediate = [0.0; SIZE];
         let mut phi = [0.0; SIZE];
         let mut theta = [0.0; SIZE];
+        let mut row_status = [0; SIZE];
         let mut steps = batch.steps;
         let chunk_rows = SIZE / naxis;
 
@@ -639,18 +558,14 @@ impl Wcs {
             let values = first * naxis..(first + rows) * naxis;
             let output = &mut batch.output[values.clone()];
             let status = &mut batch.status[first..first + rows];
-            let (intermediate, phi, theta) = match &mut steps {
+            let (intermediate, mut native) = match &mut steps {
                 Some(steps) => (
                     &mut steps.intermediate[values],
-                    &mut steps.phi[first..first + rows],
-                    &mut steps.theta[first..first + rows],
+                    Some(&mut steps.native[first..first + rows]),
                 ),
-                None => (
-                    &mut intermediate[..input.len()],
-                    &mut phi[..rows],
-                    &mut theta[..rows],
-                ),
+                None => (&mut intermediate[..input.len()], None),
             };
+            let (phi, theta) = (&mut phi[..rows], &mut theta[..rows]);
             // WCSLIB leaves these alone without celestial axes.
             phi.fill(f64::NAN);
             theta.fill(f64::NAN);
@@ -675,37 +590,38 @@ impl Wcs {
                     &mut intermediate[..count * naxis],
                     &mut phi[..count],
                     &mut theta[..count],
-                    &mut status[..count],
+                    &mut row_status[..count],
                 )?;
             }
 
             // Move the results to their rows, from the last to the first.
             for (row, values) in input.chunks_exact(naxis).enumerate().rev() {
-                let mut invalid = 0;
-                for (axis, value) in values.iter().enumerate() {
-                    if !value.is_finite() {
-                        invalid |= 1 << axis;
-                    }
-                }
-                if invalid == 0 {
+                let target = row * naxis..(row + 1) * naxis;
+                let mut state = Status::of_input(values);
+                if state.is_valid() {
                     count -= 1;
-                    invalid = status[count];
+                    let source = count * naxis..(count + 1) * naxis;
+                    state = Status::from_wcslib(row_status[count]);
+                    if state.is_valid() {
+                        // For example a table element that is not a number.
+                        state = Status::of_output(&output[source.clone()]);
+                    }
                     if count != row {
-                        let source = count * naxis..(count + 1) * naxis;
                         output.copy_within(source.clone(), row * naxis);
                         intermediate.copy_within(source, row * naxis);
-                        phi[row] = phi[count];
-                        theta[row] = theta[count];
+                    }
+                    if let Some(native) = &mut native {
+                        native[row] = [phi[count], theta[count]];
                     }
                 }
-                let target = row * naxis..(row + 1) * naxis;
-                status[row] = invalid;
-                if invalid != 0 {
+                status[row] = state;
+                if !state.is_valid() {
                     // WCSLIB does not define the values of a flagged row.
                     output[target.clone()].fill(f64::NAN);
                     intermediate[target].fill(f64::NAN);
-                    phi[row] = f64::NAN;
-                    theta[row] = f64::NAN;
+                    if let Some(native) = &mut native {
+                        native[row] = [f64::NAN; 2];
+                    }
                 } else if inverse && batch.offset != 0.0 {
                     for value in &mut output[target] {
                         *value -= batch.offset;
@@ -737,25 +653,8 @@ impl Wcs {
                 && [phi.len(), theta.len()] == [rows; 2],
             "array lengths of a WCSLIB transform"
         );
-        #[cfg(not(wcslib_fixes))]
-        if self.single_points && rows > 1 {
-            let naxis = self.naxis();
-            for row in 0..rows {
-                let values = row * naxis..(row + 1) * naxis;
-                self.call(
-                    direction,
-                    &input[values.clone()],
-                    &mut output[values.clone()],
-                    &mut intermediate[values],
-                    &mut phi[row..=row],
-                    &mut theta[row..=row],
-                    &mut status[row..=row],
-                )?;
-            }
-            return Ok(());
-        }
         let count = c_int::try_from(rows)
-            .map_err(|_| Error::InvalidArgument("too many coordinates for one call"))?;
+            .map_err(|_| Error::invalid("input", "has too many rows for one call"))?;
         let inverse = direction == Direction::WorldToPixel;
         let mut error = ShimError::new();
         // SAFETY: the struct is set up, used by this thread alone and not
@@ -783,10 +682,23 @@ impl Wcs {
     }
 }
 
+/// Turn a status of `wcs.h`, or -1 from the shim, into a result.
+pub(crate) fn check_status(
+    function: &'static str,
+    status: c_int,
+    error: ShimError,
+) -> Result<(), Error> {
+    match status {
+        0 => Ok(()),
+        // The shim could not allocate.
+        -1 => Err(Error::Allocation),
+        _ => Err(ffi::wcs_error(function, status, error)),
+    }
+}
+
 struct Steps<'a> {
     intermediate: &'a mut [f64],
-    phi: &'a mut [f64],
-    theta: &'a mut [f64],
+    native: &'a mut [[f64; 2]],
 }
 
 struct Batch<'a> {
@@ -794,7 +706,7 @@ struct Batch<'a> {
     offset: f64,
     direction: Direction,
     output: &'a mut [f64],
-    status: &'a mut [u32],
+    status: &'a mut [Status],
     steps: Option<Steps<'a>>,
 }
 
@@ -862,7 +774,7 @@ impl fmt::Display for Wcs {
 }
 
 mod native {
-    use std::ffi::{c_double, c_int, c_void};
+    use std::ffi::{c_char, c_double, c_int, c_void};
 
     use crate::ffi::ShimError;
 
@@ -872,7 +784,12 @@ mod native {
         pub fn wcsr_get_spec(wcs: *const c_void) -> c_int;
         pub fn wcsr_get_time(wcs: *const c_void) -> c_int;
         pub fn wcsr_get_cubeface(wcs: *const c_void) -> c_int;
+        pub fn wcsr_get_lngtyp(wcs: *const c_void) -> *const c_char;
+        pub fn wcsr_get_lattyp(wcs: *const c_void) -> *const c_char;
         pub fn wcsr_get_types(wcs: *const c_void) -> *const c_int;
+        pub fn wcsr_ops_get_bounds(wcs: *const c_void) -> c_int;
+        pub fn wcsr_ops_set_bounds(wcs: *mut c_void, bounds: c_int);
+        pub fn wcsr_ops_print(wcs: *const c_void) -> c_int;
         pub fn wcsr_transform(
             wcs: *mut c_void,
             inverse: c_int,

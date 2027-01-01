@@ -1,4 +1,4 @@
-//! Opt-in comparison of `wcslib_rust::ops` with Astropy. See
+//! Opt-in comparison of `wcslib_rust` whole-WCS operations with Astropy. See
 //! `tests/astropy/README.md` for the environment. Both call WCSLIB, so this
 //! checks the two wrappers against each other.
 #![cfg(not(target_family = "wasm"))]
@@ -8,14 +8,14 @@ mod common;
 use std::{env, process::Command};
 
 use common::cards;
-use wcslib_rust::ops::{
-    AxisKind, AxisSelector, CompareOptions, CrpixComparison, KnownCelestial, MixedSearch,
-};
+use wcslib_rust::axis::AxisKind;
+use wcslib_rust::compare::{CompareOptions, CrpixComparison};
+use wcslib_rust::mixed::{KnownCelestial, KnownPixel, MixedSearch};
 use wcslib_rust::projection::BoundsChecks;
 use wcslib_rust::spectral::SpectralVariable;
-use wcslib_rust::{Error, PixelOrigin, Wcs};
+use wcslib_rust::{AxisSelector, Error, PixelOrigin, Wcs};
 
-const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+const FITS: PixelOrigin = PixelOrigin::OneBased;
 const RELATIVE_TOLERANCE: f64 = 1e-12;
 /// Of `wcsmix`, which stops within 1e-10 of the given pixel coordinate.
 const MIX_TOLERANCE: f64 = 1e-9;
@@ -34,7 +34,7 @@ fn from_hex(text: &str) -> Wcs {
         .iter()
         .map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect();
-    Wcs::from_fits_cards(&cards(&String::from_utf8(bytes).unwrap())).unwrap()
+    Wcs::from_header_cards(&cards(&String::from_utf8(bytes).unwrap())).unwrap()
 }
 
 fn selector(name: &str) -> AxisSelector<'static> {
@@ -51,7 +51,7 @@ fn selector(name: &str) -> AxisSelector<'static> {
     }
 }
 
-/// All combinations of options and tolerances, in the order of ops.py.
+/// All combinations of options and tolerances, in the order of operations.py.
 fn compare(a: &Wcs, b: &Wcs) -> Vec<f64> {
     let mut equal = Vec::new();
     for ignore_ancillary in [false, true] {
@@ -61,10 +61,10 @@ fn compare(a: &Wcs, b: &Wcs) -> Vec<f64> {
             CrpixComparison::Ignore,
         ] {
             for tolerance in [0.0, 1.5e-5, 3e-5, 1.0] {
-                let options = CompareOptions {
-                    ignore_ancillary,
-                    crpix,
-                };
+                let mut options = CompareOptions::new().crpix(crpix);
+                if ignore_ancillary {
+                    options = options.ignore_ancillary();
+                }
                 equal.push(f64::from(a.compare(b, options, tolerance).unwrap()));
             }
         }
@@ -79,7 +79,10 @@ fn mix(wcs: &Wcs, arguments: &[&str]) -> Option<Vec<f64>> {
         _ => KnownCelestial::Latitude,
     };
     let result = wcs.solve_mixed(
-        (arguments[0].parse().unwrap(), number(1)),
+        KnownPixel {
+            axis: arguments[0].parse().unwrap(),
+            value: number(1),
+        },
         known,
         &[84.0, 1.42e9, 21.0, 1.0],
         MixedSearch::new([number(3), number(4)]).step(1.0),
@@ -88,8 +91,6 @@ fn mix(wcs: &Wcs, arguments: &[&str]) -> Option<Vec<f64>> {
     match result {
         Ok(solution) => Some([solution.world, solution.pixel].concat()),
         Err(Error::Library(_)) => Some(Vec::new()),
-        // A system library without the fixes.
-        Err(Error::UnsupportedHeader(_)) => None,
         Err(error) => panic!("{error}"),
     }
 }
@@ -98,7 +99,7 @@ fn mix(wcs: &Wcs, arguments: &[&str]) -> Option<Vec<f64>> {
 #[ignore = "requires Astropy"]
 fn operations_match_astropy() {
     let python = env::var_os("ASTROPY_PYTHON").unwrap_or_else(|| "python".into());
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/ops.py");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astropy/operations.py");
     let output = Command::new(python).arg(script).output().unwrap();
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{errors}");
@@ -125,7 +126,7 @@ fn operations_match_astropy() {
         match words[0] {
             "sub" => {
                 let selectors: Vec<_> = words[1].split(',').map(selector).collect();
-                let (sub, origin) = wcs.sub(&selectors).unwrap();
+                let (sub, origin) = wcs.select_axes(&selectors).unwrap();
                 assert_eq!(origin.len(), texts.len(), "{operation}");
                 for ((axis, ctype), text) in origin.iter().zip(sub.ctype()).zip(&texts) {
                     assert_eq!(ctype, text.trim_start_matches('-'), "{operation}");
@@ -133,14 +134,14 @@ fn operations_match_astropy() {
                 }
                 let (pixels, world) = expected.split_at(expected.len() / 2);
                 let actual = sub.pixel_to_world(pixels, FITS).unwrap();
-                assert_near(&actual.coords, world, RELATIVE_TOLERANCE, operation);
+                assert_near(actual.values(), world, RELATIVE_TOLERANCE, operation);
                 if words[1] == "celestial" {
                     let sky = wcs.celestial().unwrap();
                     let (pixels, _) = pixels.as_chunks::<2>();
                     for (row, world) in sky
                         .pixel_to_world(pixels, FITS)
                         .unwrap()
-                        .iter()
+                        .rows()
                         .zip(world.chunks(2))
                     {
                         assert_near(&row.unwrap(), world, RELATIVE_TOLERANCE, operation);
@@ -164,7 +165,7 @@ fn operations_match_astropy() {
                     .flat_map(|i| [1.0, f64::from(1 + 20 * i), 3.0, 1.0])
                     .collect();
                 let actual = wcs.pixel_to_world(&pixels, FITS).unwrap();
-                assert_near(&actual.coords, &expected, RELATIVE_TOLERANCE, operation);
+                assert_near(actual.values(), &expected, RELATIVE_TOLERANCE, operation);
             }
             "bounds" => {
                 wcs.set_bounds_checks(match words[1] {
@@ -173,7 +174,7 @@ fn operations_match_astropy() {
                 });
                 let sky = [10.0, 80.0, 10.0, 0.0, 10.0, -50.0];
                 let actual = wcs.world_to_pixel(&sky, FITS).unwrap();
-                assert_near(&actual.coords, &expected, RELATIVE_TOLERANCE, operation);
+                assert_near(actual.values(), &expected, RELATIVE_TOLERANCE, operation);
             }
             other => panic!("unknown operation {other}"),
         }

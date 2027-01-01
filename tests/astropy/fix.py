@@ -49,7 +49,7 @@ def emit_case(name: str, raw: bytes) -> None:
     size = [header.get(f"NAXIS{i + 1}", 1) for i in range(31)]
     try:
         params = _wcs.Wcsprm(header=raw, relax=False)
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return
     size = size[: params.naxis]
     result = params.fix(translate_units="shd", naxis=size)

@@ -1,37 +1,71 @@
 #![doc = include_str!("../README.md")]
+//!
+//! # WCSLIB functions that are not included
+//!
+//! Each module lists those of its header. Of the other headers:
+//!
+//! | Functions | Reason |
+//! | --- | --- |
+//! | `wcsini`, `wcsnpv`, `wcsnps` | use limits that are set for the whole process, `wcsinit` gets them as arguments |
+//! | `wcstrim` | frees members that other functions read, to save memory |
+//! | `wcssize`, `auxsize`, `wcsenq`, `wcserr_size` | report internal state of the C structs |
+//! | `wcsperr`, `wcserr_prt` | print what [`Error`] shows |
+//! | `wcserr_set`, `wcserr_copy`, `wcsprintf`, `wcsfprintf`, `wcsutil_*` | are for internal use by WCSLIB |
+//! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | are trigonometric functions in degrees, used inside WCSLIB |
 #![warn(missing_docs)]
 
 // Keep the native provider's WCSLIB link in the final library.
 extern crate wcslib_src as _;
 
+mod alternate;
 mod builder;
 mod celestial_wcs;
-mod error;
 mod ffi;
-mod header;
+mod flags;
 mod params;
 mod wcs;
 
+pub mod axis;
+#[doc(alias = "cel")]
 pub mod celestial;
+#[doc(alias = "wcscompare")]
+pub mod compare;
+pub mod coordinates;
+#[doc(alias = "dis")]
 pub mod distortion;
+#[doc(alias = "wcserr")]
+pub mod error;
+#[doc(alias = "wcsfix")]
 pub mod fix;
-pub mod header_parse;
-pub mod header_write;
+#[doc(alias = "wcshdr")]
+#[doc(alias = "fitshdr")]
+pub mod header;
+pub mod keywords;
+#[doc(alias = "lin")]
 pub mod linear;
+#[doc(alias = "log")]
 pub mod logarithmic;
-pub mod ops;
-pub mod params_ext;
+pub mod mixed;
+#[doc(alias = "prj")]
 pub mod projection;
+#[doc(alias = "spc")]
+#[doc(alias = "spx")]
 pub mod spectral;
+#[doc(alias = "sph")]
 pub mod sphere;
+#[doc(alias = "tab")]
 pub mod tabular;
+#[doc(alias = "wcsunits")]
 pub mod units;
 
+pub use alternate::Alternate;
+pub use axis::{Axis, AxisSelector};
 pub use builder::WcsBuilder;
-pub use celestial_wcs::{CelestialWcs, CoordinateResult};
-pub use error::{CoordinateError, Error, ErrorKind, LibraryError};
-pub use params::{MatrixForm, PsCard, PvCard, WcsParams};
-pub use wcs::{CoordinateSteps, CoordinateStepsMut, Coordinates, PixelOrigin, Wcs};
+pub use celestial_wcs::CelestialWcs;
+pub use coordinates::{Coordinates, PixelOrigin, Points, Status};
+pub use error::Error;
+pub use params::WcsParams;
+pub use wcs::Wcs;
 
 /// The WCSLIB that this crate uses, see [`library`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

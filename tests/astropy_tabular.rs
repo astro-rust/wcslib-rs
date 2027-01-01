@@ -3,13 +3,13 @@
 //! Both call WCSLIB, so this checks how the wrapper passes on the tables and
 //! coordinates, not the interpolation. Run with
 //! `uv run --locked cargo test --locked --test astropy_tabular -- --ignored`.
-#![cfg(all(wcslib_fixes, not(target_family = "wasm")))]
+#![cfg(not(target_family = "wasm"))]
 
 use std::process::Command;
 use std::str::Lines;
 
 use wcslib_rust::tabular::TableData;
-use wcslib_rust::{Error, PixelOrigin, WcsParams};
+use wcslib_rust::{Error, PixelOrigin, Status, WcsParams};
 
 /// Relative to the larger of 1 and the value.
 const TOLERANCE: f64 = 1e-9;
@@ -24,14 +24,14 @@ fn rows(lines: &mut Lines<'_>, count: usize) -> Vec<f64> {
     lines.take(count).flat_map(numbers).collect()
 }
 
-fn assert_matches(name: &str, status: &[u32], actual: &[f64], expected: &[f64]) {
+fn assert_matches(name: &str, status: &[Status], actual: &[f64], expected: &[f64]) {
     assert_eq!(actual.len(), expected.len());
     let naxis = actual.len() / status.len();
     for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
         // Astropy keeps the valid elements of a row, this crate none.
-        if status[index / naxis] & (1 << (index % naxis)) != 0 {
+        if status[index / naxis].bits() & (1 << (index % naxis)) != 0 {
             assert!(actual.is_nan() && expected.is_nan(), "{name}: {index}");
-        } else if status[index / naxis] == 0 {
+        } else if status[index / naxis].is_valid() {
             let limit = TOLERANCE * expected.abs().max(1.0);
             assert!(
                 (actual - expected).abs() <= limit,
@@ -77,10 +77,13 @@ fn matches_astropy_tables() {
             match line.split(' ').collect::<Vec<_>>()[..] {
                 ["array", extname, extver, column, shape] => arrays.push((
                     (extname, extver.parse().unwrap(), column),
-                    TableData {
-                        shape: shape.split(',').map(|n| n.parse().unwrap()).collect(),
-                        values: numbers(lines.next().unwrap()),
-                    },
+                    TableData::new(
+                        numbers(lines.next().unwrap()),
+                        shape
+                            .split(',')
+                            .map(|n| n.parse().unwrap())
+                            .collect::<Vec<usize>>(),
+                    ),
                 )),
                 ["rows", count] => break count.parse().unwrap(),
                 _ => panic!("{line}"),
@@ -88,7 +91,7 @@ fn matches_astropy_tables() {
         };
         let params = WcsParams::from_header_bytes(&bytes).unwrap();
         let wcs = params
-            .set_with_tables(|request| {
+            .into_wcs_with_tables(|request| {
                 let key = (
                     request.extname.as_str(),
                     request.extver,
@@ -102,19 +105,17 @@ fn matches_astropy_tables() {
 
         let pixel = rows(&mut lines, count);
         let expected = rows(&mut lines, count);
-        let world = wcs
-            .pixel_to_world(&pixel, PixelOrigin::FitsOneBased)
-            .unwrap();
-        assert_matches(name, &world.status, &world.coords, &expected);
+        let world = wcs.pixel_to_world(&pixel, PixelOrigin::OneBased).unwrap();
+        assert_matches(name, world.status(), world.values(), &expected);
         let back = wcs
-            .world_to_pixel(&expected, PixelOrigin::FitsOneBased)
+            .world_to_pixel(&expected, PixelOrigin::OneBased)
             .unwrap();
-        assert_matches(name, &back.status, &back.coords, &rows(&mut lines, count));
-        let valid = |status: &[u32]| status.iter().filter(|&&status| status == 0).count();
+        assert_matches(name, back.status(), back.values(), &rows(&mut lines, count));
+        let valid = |status: &[Status]| status.iter().filter(|status| status.is_valid()).count();
         println!(
             "{name}: {} world and {} pixel rows valid of {count}",
-            valid(&world.status),
-            valid(&back.status)
+            valid(world.status()),
+            valid(back.status())
         );
         cases += 1;
     }

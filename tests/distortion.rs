@@ -1,19 +1,18 @@
 //! Distortions in headers and on their own, against the tests of WCSLIB.
-#![cfg(wcslib_fixes)]
 
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
 use wcslib_rust::distortion::{
-    AxisDistortion, Distortion, DistortionKind, DistortionParams, RecordValue, Stage,
+    AxisDistortion, Distortion, DistortionKind, DistortionParams, Domain, RecordValue, Sampling,
+    Stage,
 };
-use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
-use wcslib_rust::header_write::WriteOptions;
-use wcslib_rust::linear::{Domain, Linear, Sampling};
-use wcslib_rust::ops::AxisSelector;
-use wcslib_rust::{CelestialWcs, Error, ErrorKind, LibraryError, PixelOrigin, Wcs};
+use wcslib_rust::error::{ErrorKind, LibraryError};
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::linear::Linear;
+use wcslib_rust::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs};
 
-const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// Absolute (pixels) and relative tolerance `ATOL` and `FTOL` of `tdis1.c`. As
 /// there, the relative one applies to pixel coordinates above 1.
 const CLOSURE: (f64, f64) = (1e-9, 1e-10);
@@ -35,7 +34,7 @@ const CLOSURE_SKY: f64 = 3e-9;
 const CLOSURE_SKY_ZPX: f64 = 1e-7;
 
 fn wcs(file: &str, key: char) -> Wcs {
-    WcsHeader::parse(&keyrec_cards(file), &ParseOptions::default())
+    WcsHeader::parse_cards(&keyrec_cards(file), &ParseOptions::default())
         .and_then(|header| header.wcs(key))
         .unwrap_or_else(|error| panic!("{file} {key:?}: {error}"))
 }
@@ -74,31 +73,31 @@ fn pixels_close_through_every_distortion() {
         let linear = wcs.to_linear().unwrap();
         assert!(!linear.is_affine());
         let image = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
-        let closed = linear.intermediate_to_pixel(&image.coords, FITS).unwrap();
+        let closed = linear.intermediate_to_pixel(image.values(), FITS).unwrap();
         let tolerance = match file {
             "TNX.keyrec" => CLOSURE_TNX,
             "DSS.keyrec" => CLOSURE_DSS,
             _ => CLOSURE,
         };
-        assert_closed(file, &pixels, &closed.coords, tolerance);
+        assert_closed(file, &pixels, closed.values(), tolerance);
 
         let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
-        assert!(world.status.iter().all(|&status| status == 0), "{file}");
+        assert!(world.all_valid(), "{file}");
         // The image type gives the same, longitude first as in these headers.
-        let image = CelestialWcs::from_fits_cards(&keyrec_cards(file)).unwrap();
+        let image = CelestialWcs::from_header_cards(&keyrec_cards(file)).unwrap();
         let sky = image
             .pixel_to_world(pixels.as_chunks::<2>().0, FITS)
             .unwrap();
-        for (sky, world) in sky.iter().zip(world.coords.as_chunks::<2>().0) {
-            assert_eq!(sky.as_ref(), Ok(world), "{file}");
+        for (sky, world) in sky.rows().zip(world.values().as_chunks::<2>().0) {
+            assert_eq!(sky, Ok(*world), "{file}");
         }
-        let closed = wcs.world_to_pixel(&world.coords, FITS).unwrap();
+        let closed = wcs.world_to_pixel(world.values(), FITS).unwrap();
         let tolerance = if file == "ZPX.keyrec" {
             CLOSURE_SKY_ZPX
         } else {
             CLOSURE_SKY
         };
-        for (pixel, closed) in pixels.iter().zip(&closed.coords) {
+        for (pixel, closed) in pixels.iter().zip(closed.values()) {
             assert!(
                 (pixel - closed).abs() < tolerance,
                 "{file}: {pixel} {closed}"
@@ -172,14 +171,16 @@ fn tpv_agrees_with_the_general_polynomial() {
     let pixels = grid([8192, 8192], 60);
     let actual = general.pixel_to_intermediate(&pixels, FITS).unwrap();
     let expected = wcs.pixel_to_world_steps(&pixels, FITS).unwrap();
-    for (actual, expected) in actual.coords.iter().zip(&expected.intermediate) {
+    for (actual, expected) in actual.values().iter().zip(expected.intermediate()) {
         assert!(
             (actual - expected).abs() <= CLOSURE.0,
             "{actual} {expected}"
         );
     }
-    let closed = general.intermediate_to_pixel(&actual.coords, FITS).unwrap();
-    assert_closed("Polynomial", &pixels, &closed.coords, CLOSURE);
+    let closed = general
+        .intermediate_to_pixel(actual.values(), FITS)
+        .unwrap();
+    assert_closed("Polynomial", &pixels, closed.values(), CLOSURE);
 }
 
 /// `C/test/tdis3`: intermediate and world coordinates of image corners, for
@@ -212,9 +213,9 @@ fn image_corners_agree_with_wcslibs_reference_output() {
         {
             let steps = steps.as_ref().unwrap();
             let actual = if name == "Image" {
-                &steps.intermediate
+                steps.intermediate()
             } else {
-                &steps.coords
+                steps.values()
             };
             for (actual, expected) in actual.iter().zip(numbers(text)) {
                 // Half of the last digit in the file.
@@ -280,7 +281,7 @@ fn statistics_agree_with_wcslibs_reference_output() {
 }
 
 fn tangent(code: &str, more: &str) -> Result<Wcs, Error> {
-    Wcs::from_fits_cards(&cards(&format!(
+    Wcs::from_header_cards(&cards(&format!(
         "NAXIS   = 2\nCTYPE1  = 'RA---{code}'\nCTYPE2  = 'DEC--{code}'\n\
          CRPIX1  = 50.0\nCRPIX2  = 50.0\nCD1_1   = -0.01\nCD2_2   = 0.01\n\
          CRVAL1  = 150.0\nCRVAL2  = -30.0\n{more}"
@@ -289,8 +290,8 @@ fn tangent(code: &str, more: &str) -> Result<Wcs, Error> {
 
 fn intermediate(wcs: &Wcs, pixel: [f64; 2]) -> [f64; 2] {
     let steps = wcs.pixel_to_world_steps(&pixel, FITS).unwrap();
-    assert_eq!(steps.status, [0]);
-    [steps.intermediate[0], steps.intermediate[1]]
+    assert_eq!(common::bits(steps.status()), [0]);
+    [steps.intermediate()[0], steps.intermediate()[1]]
 }
 
 fn assert_near(actual: [f64; 2], expected: [f64; 2]) {
@@ -339,7 +340,7 @@ fn sequent_polynomials_come_before_the_scale() {
         [0.49 + 0.1 * 0.49 * 0.49, 0.0],
     );
 
-    let with_cdelt = Wcs::from_fits_cards(&cards(&format!(
+    let with_cdelt = Wcs::from_header_cards(&cards(&format!(
         "NAXIS   = 2\nCTYPE1  = 'RA---TPV'\nCTYPE2  = 'DEC--TPV'\n\
          CRPIX1  = 50.0\nCRPIX2  = 50.0\nCDELT1  = -0.01\nCDELT2  = 0.01\n\
          CRVAL1  = 150.0\nCRVAL2  = -30.0\n{quadratic}"
@@ -348,7 +349,7 @@ fn sequent_polynomials_come_before_the_scale() {
     let pixels: f64 = -49.0;
     let expected = -0.01 * (pixels + 0.1 * pixels * pixels);
     let steps = with_cdelt.pixel_to_world_steps(&[1.0, 50.0], FITS).unwrap();
-    assert!((steps.intermediate[0] - expected).abs() < 1e-12);
+    assert!((steps.intermediate()[0] - expected).abs() < 1e-12);
 }
 
 /// Axis `i` of TPV multiplies `PVi_1` with its own coordinate, in any order of
@@ -366,11 +367,11 @@ CRVAL2  = 22.0
 CRVAL3  = 83.0
 PV3_2   = 0.01
 ";
-    let cube = Wcs::from_fits_cards(&cards(header)).unwrap();
+    let cube = Wcs::from_header_cards(&cards(header)).unwrap();
     // Copies keep a distortion that only some axes have.
-    for wcs in [cube.clone(), cube.to_params().unwrap().set().unwrap()] {
+    for wcs in [cube.clone(), cube.to_params().unwrap().into_wcs().unwrap()] {
         let world = wcs.pixel_to_world(&[5.0, 10.0, 20.0], FITS).unwrap();
-        let [frequency, latitude, longitude] = world.coords[..] else {
+        let [frequency, latitude, longitude] = world.values()[..] else {
             panic!("expected three axes");
         };
         assert_eq!(frequency, 5.0);
@@ -384,7 +385,7 @@ fn unusable_distortions_are_errors() {
     // WCSLIB does not evaluate lookup tables.
     for card in ["CPDIS1  = 'Lookup'", "D2IMDIS1= 'Lookup'", "AXISCORR= 1"] {
         assert!(
-            matches!(tangent("TAN", card), Err(Error::UnsupportedHeader(_))),
+            matches!(tangent("TAN", card), Err(Error::Unsupported(_))),
             "{card}"
         );
     }
@@ -420,9 +421,9 @@ fn unusable_distortions_are_errors() {
     let raw = distortion
         .undistort(&[6.0, 1.0, -10.0, 1.0, f64::NAN, 1.0])
         .unwrap();
-    assert_eq!(raw.status, [0, 3, 1]);
-    assert!((raw.coords[0] - 2.0).abs() < 1e-9 && raw.coords[1] == 1.0);
-    assert!(raw.coords[2..].iter().all(|value| value.is_nan()));
+    assert_eq!(common::bits(raw.status()), [0, 3, 1]);
+    assert!((raw.values()[0] - 2.0).abs() < 1e-9 && raw.values()[1] == 1.0);
+    assert!(raw.values()[2..].iter().all(|value| value.is_nan()));
 
     // The same inside a linear transformation.
     let linear = Linear::new(&[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0], &[1.0, 1.0])
@@ -432,13 +433,13 @@ fn unusable_distortions_are_errors() {
     let pixels = linear
         .intermediate_to_pixel(&[6.0, 1.0, -10.0, 1.0, 12.0, 1.0], FITS)
         .unwrap();
-    assert_eq!(pixels.status, [0, 3, 0]);
-    assert!(pixels.coords[2].is_nan() && (pixels.coords[4] - 3.0).abs() < 1e-9);
+    assert_eq!(common::bits(pixels.status()), [0, 3, 0]);
+    assert!(pixels.values()[2].is_nan() && (pixels.values()[4] - 3.0).abs() < 1e-9);
 
     let too_many = [Domain::new(0.0, 1e6); 2];
     assert!(matches!(
         distortion.statistics(&too_many),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
 }
 
@@ -455,12 +456,11 @@ fn inversions_without_a_solution_are_flagged() {
     );
     let distortion = Distortion::new(&params).unwrap();
     let distorted = distortion.distort(&[-1.0, 1.0, 4.0, 1.0]).unwrap();
-    assert_ne!(distorted.status[0], 0);
-    assert_eq!((distorted.status[1], distorted.coords[2]), (0, 6.0));
+    assert!(!distorted.status()[0].is_valid());
+    assert_eq!(distorted.get(1), Some(Ok(&[6.0, 1.0][..])));
     let original = distortion.undistort(&[-3.0, 1.0, 6.0, 1.0]).unwrap();
-    assert_ne!(original.status[0], 0);
-    assert_eq!(original.status[1], 0);
-    assert!((original.coords[2] - 4.0).abs() < 1e-9);
+    assert_eq!(common::invalid(original.status()), [1, 0]);
+    assert!((original.values()[2] - 4.0).abs() < 1e-9);
 
     // SIP with a strong distortion, far outside the image.
     let sip = "A_2_0   = 1.0E-4\nA_1_1   = -5.0E-5\nA_0_2   = 3.0E-5\n\
@@ -470,15 +470,15 @@ fn inversions_without_a_solution_are_flagged() {
         .flat_map(|x| (-20..=20).flat_map(move |y| [150.0 + f64::from(x), -30.0 + f64::from(y)]))
         .collect();
     let pixels = wcs.world_to_pixel(&sky, FITS).unwrap();
-    let back = wcs.pixel_to_world(&pixels.coords, FITS).unwrap();
+    let back = wcs.pixel_to_world(pixels.values(), FITS).unwrap();
     let mut valid = 0;
-    for (row, status) in pixels.status.iter().enumerate() {
-        if *status == 0 {
+    for (row, status) in pixels.status().iter().enumerate() {
+        if status.is_valid() {
             valid += 1;
-            assert!((back.coords[2 * row + 1] - sky[2 * row + 1]).abs() < 1e-9);
+            assert!((back.values()[2 * row + 1] - sky[2 * row + 1]).abs() < 1e-9);
         }
     }
-    assert!(valid > 100 && valid < pixels.status.len(), "{valid}");
+    assert!(valid > 100 && valid < pixels.len(), "{valid}");
 }
 
 #[test]
@@ -514,7 +514,7 @@ fn alternates_with_gaps_keep_their_distortions() {
         }
         header += &format!("DVERR{last}  = 1.5\n");
         let header = cards(&header);
-        let header = WcsHeader::parse(&header, &ParseOptions::default()).unwrap();
+        let header = WcsHeader::parse_cards(&header, &ParseOptions::default()).unwrap();
         for key in keys.chars() {
             let wcs = header.wcs(key).unwrap();
             let found = [wcs.prior_distortion(), wcs.sequent_distortion()]
@@ -537,7 +537,7 @@ fn swapped_axes_keep_every_distortion() {
     ] {
         let wcs = wcs(file, ' ');
         let (swapped, _) = wcs
-            .sub(&[AxisSelector::Axis(1), AxisSelector::Axis(0)])
+            .select_axes(&[AxisSelector::Axis(1), AxisSelector::Axis(0)])
             .unwrap();
         let pixels = grid([400, 400], 10);
         let swap = |coords: &[f64]| -> Vec<f64> {
@@ -545,7 +545,7 @@ fn swapped_axes_keep_every_distortion() {
         };
         let expected = wcs.pixel_to_world(&pixels, FITS).unwrap();
         let actual = swapped.pixel_to_world(&swap(&pixels), FITS).unwrap();
-        for (actual, expected) in swap(&actual.coords).iter().zip(&expected.coords) {
+        for (actual, expected) in swap(actual.values()).iter().zip(expected.values()) {
             assert!(
                 (actual - expected).abs() < 1e-11,
                 "{file}: {actual} {expected}"
@@ -578,7 +578,7 @@ fn oriented(latitude_first: bool, code: &str, more: &[&str]) -> Wcs {
             card
         })
         .collect();
-    Wcs::from_fits_cards(&cards).unwrap()
+    Wcs::from_header_cards(&cards).unwrap()
 }
 
 fn names(cards: &[[u8; 80]], keyword: &str) -> bool {
@@ -614,16 +614,16 @@ fn written_headers_keep_the_distortion() {
         let mut wcs = oriented(latitude_first, code, more);
         let pixel = [20.0, 30.0];
         let expected = wcs.pixel_to_world(&pixel, FITS).unwrap();
-        let cards = wcs.to_header(&WriteOptions::new()).unwrap();
+        let cards = wcs.to_header().unwrap();
         assert!(names(&cards, native), "{code} {native}");
         wcs.write_distortion_as_tpd().unwrap();
-        let translated = wcs.to_header(&WriteOptions::new()).unwrap();
+        let translated = wcs.to_header().unwrap();
         assert!(!names(&translated, "A_2_0") && !names(&translated, "PV1_"));
         assert!(names(&translated, "CPDIS1") || names(&translated, "CQDIS1"));
         for cards in [cards, translated] {
-            let again = Wcs::from_fits_cards(&cards).unwrap();
+            let again = Wcs::from_header_cards(&cards).unwrap();
             let actual = again.pixel_to_world(&pixel, FITS).unwrap();
-            for (actual, expected) in actual.coords.iter().zip(&expected.coords) {
+            for (actual, expected) in actual.values().iter().zip(expected.values()) {
                 assert!((actual - expected).abs() < 1e-12, "{code} {native}");
             }
         }

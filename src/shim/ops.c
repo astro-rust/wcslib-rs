@@ -15,16 +15,30 @@ const char *wcsr_ops_cname(const struct wcsprm *wcs, int index)
     return wcs->cname != NULL ? wcs->cname[index] : NULL;
 }
 
-int wcsr_ops_unity(const struct wcsprm *wcs)
-{
-    return wcs->lin.unity != 0;
-}
-
 // Extract the axes with the given distinct one-based numbers, zero for a new
 // axis. WCSLIB can write to axes. The result is not set up.
 int wcsr_ops_sub(const struct wcsprm *wcs, int count, int *axes,
                  struct wcsprm **output, struct wcsr_error *error)
 {
+    // Face, longitude and latitude of a quad-cube belong together. Without the
+    // face, WCSLIB takes each position to be on the same one.
+    if (wcs->cubeface >= 0) {
+        int parts = 0;
+        for (int i = 0; i < count; ++i) {
+            const int axis = axes[i] - 1;
+            parts += axis >= 0
+                     && (axis == wcs->cubeface || axis == wcs->lng || axis == wcs->lat);
+        }
+        if (parts == 1 || parts == 2) {
+            memset(error, 0, sizeof(*error));
+            error->status = WCSERR_NON_SEPARABLE;
+            wcsr_copy_text(error->message,
+                           "The CUBEFACE axis is not separable from the celestial axes",
+                           sizeof(error->message));
+            return WCSERR_NON_SEPARABLE;
+        }
+    }
+
     struct wcsprm *sub = calloc(1, sizeof(*sub));
     if (sub == NULL) {
         return -1;
@@ -109,11 +123,4 @@ int wcsr_ops_change_celestial(struct wcsprm *wcs, double lng2p1, double lat2p1,
 int wcsr_ops_print(const struct wcsprm *wcs)
 {
     return wcsprt(wcs);
-}
-
-int wcsr_ops_size(const struct wcsprm *wcs)
-{
-    int sizes[2];
-    wcssize(wcs, sizes);
-    return sizes[0] + sizes[1];
 }

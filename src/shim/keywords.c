@@ -1,5 +1,5 @@
 // struct wcsprm: the members that describe the axes, times, observer and
-// spectral frame, the auxiliary struct, and values derived by wcsset().
+// spectral frame, the auxiliary struct, and the parts that wcsset() sets up.
 #include "wcsr.h"
 
 #include <stddef.h>
@@ -144,38 +144,8 @@ const struct prjprm *wcsr_get_prj(const struct wcsprm *wcs)
     return wcs->lng >= 0 && wcs->types[wcs->lng] == 2200 ? &wcs->cel.prj : NULL;
 }
 
-// Celestial values. src/params_ext.rs mirrors this layout as RawCelestial.
-struct wcsr_wcs_celestial {
-    double reference[4];
-    double fiducial[2];
-    double euler[5];
-    int offset;
-    int latpreq;
-    int isolat;
-    int reserved;
-};
-
-_Static_assert(sizeof(struct wcsr_wcs_celestial) ==
-                   11 * sizeof(double) + 4 * sizeof(int),
-               "struct wcsr_wcs_celestial must match RawCelestial in Rust");
-
-// Only for a struct with a projection.
-void wcsr_get_celestial(const struct wcsprm *wcs, struct wcsr_wcs_celestial *output)
+// The celestial transformation, or null without celestial axes that use one.
+const struct celprm *wcsr_get_cel(const struct wcsprm *wcs)
 {
-    const struct celprm *cel = &wcs->cel;
-    memcpy(output->reference, cel->ref, sizeof(output->reference));
-    output->fiducial[0] = cel->phi0;
-    output->fiducial[1] = cel->theta0;
-    memcpy(output->euler, cel->euler, sizeof(output->euler));
-    output->offset = cel->offset;
-    output->latpreq = cel->latpreq;
-    output->isolat = cel->isolat;
-    output->reserved = 0;
+    return wcsr_get_prj(wcs) != NULL ? &wcs->cel : NULL;
 }
-
-int wcsr_get_lin_unity(const struct wcsprm *wcs) { return wcs->lin.unity; }
-int wcsr_get_lin_sequent(const struct wcsprm *wcs) { return wcs->lin.disseq != NULL; }
-
-// naxis * naxis doubles, or null if the PC matrix is the unit matrix.
-const double *wcsr_get_piximg(const struct wcsprm *wcs) { return wcs->lin.piximg; }
-const double *wcsr_get_imgpix(const struct wcsprm *wcs) { return wcs->lin.imgpix; }

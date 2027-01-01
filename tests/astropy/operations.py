@@ -1,4 +1,4 @@
-"""Write Astropy reference results for tests/astropy_ops.rs.
+"""Write Astropy reference results for tests/astropy_operations.rs.
 
 Each result is a line with the operation and its arguments, then a line with
 text results and a line with numbers.

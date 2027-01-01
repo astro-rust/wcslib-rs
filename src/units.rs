@@ -10,7 +10,7 @@
 //!   [`translate`].
 //!
 //! ```
-//! use wcslib_rust::units::{self, AmbiguousUnits};
+//! use wcslib_rust::units::{AmbiguousUnits, self};
 //!
 //! let to_si = units::conversion("km/s", "m/s")?;
 //! assert_eq!(to_si.apply(2.5), 2500.0);
@@ -34,17 +34,16 @@
 //! the coulomb instead of the ampere. Counts, pixels, beams and other
 //! FITS units are dimensions of their own, see [`Dimension`].
 //!
-//! An unmodified WCSLIB 8.10, for example a system library, assigns `V`, `F`,
-//! `H`, `T`, `G` and `Wb` dimensions that differ from their SI definitions.
-//! With such a library, conversions between multiples of the same unit, such as
-//! `mV` to `V`, are not affected, but conversions to an expansion in other
-//! units, such as `V` to `J/C`, fail.
+//! # Not included
+//!
+//! `wcsunits`, `wcsutrn` and `wcsulex` are deprecated forms of wrapped functions.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt;
 
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, FIELD, ShimError};
+use crate::flags::flags;
 
 /// Conversion of values from one unit to another.
 ///
@@ -52,6 +51,7 @@ use crate::ffi::{self, FIELD, ShimError};
 /// is nonzero only between logarithmic units, and the power differs from 1
 /// only between `exp()` units. Made by [`conversion`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct UnitConversion {
     /// Factor applied to the value first.
     pub scale: f64,
@@ -111,35 +111,6 @@ impl UnitConversion {
 #[doc(alias = "wcsunitse")]
 #[doc(alias = "wcsunits")]
 pub fn conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
-    let result = raw_conversion(have, want)?;
-    #[cfg(not(wcslib_fixes))]
-    let result = with_offset_in_target_base(result, have, want)?;
-    Ok(result)
-}
-
-#[cfg(not(wcslib_fixes))]
-fn with_offset_in_target_base(
-    result: UnitConversion,
-    have: &str,
-    want: &str,
-) -> Result<UnitConversion, Error> {
-    // From ln() to log() the offset must be a base 10 logarithm. Invert the
-    // conversion from log() to ln() to get it.
-    if result.offset != 0.0
-        && parse(have)?.function == Some(UnitFunction::Ln)
-        && parse(want)?.function == Some(UnitFunction::Log10)
-    {
-        let inverse = raw_conversion(want, have)?;
-        return Ok(UnitConversion {
-            scale: 1.0 / inverse.scale,
-            offset: -inverse.offset / inverse.scale,
-            power: 1.0,
-        });
-    }
-    Ok(result)
-}
-
-fn raw_conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
     let have = unit_field(have)?;
     let want = unit_field(want)?;
     ffi::init()?;
@@ -168,6 +139,7 @@ fn raw_conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
 
 /// A unit string reduced to canonical units. Made by [`parse`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ParsedUnit {
     /// The function around the unit, as in `log(MHz)`. The scale and the
     /// exponents describe the unit inside.
@@ -187,7 +159,8 @@ impl ParsedUnit {
     /// The base dimensions with nonzero exponents.
     pub fn dimensions(&self) -> impl Iterator<Item = (Dimension, f64)> + '_ {
         Dimension::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .zip(self.exponents)
             .filter(|&(_, exponent)| exponent != 0.0)
     }
@@ -205,7 +178,7 @@ impl ParsedUnit {
 /// unit inside: `log(m)^2` is read as `log(m2)`.
 ///
 /// ```
-/// use wcslib_rust::units::{self, Dimension};
+/// use wcslib_rust::units::{Dimension, self};
 ///
 /// let unit = units::parse("mJy/beam")?;
 /// assert!((unit.scale / 1e-29 - 1.0).abs() < 1e-14);
@@ -248,7 +221,7 @@ pub fn parse(unit: &str) -> Result<ParsedUnit, Error> {
         1 => Some(UnitFunction::Log10),
         2 => Some(UnitFunction::Ln),
         3 => Some(UnitFunction::Exp),
-        _ => return Err(Error::InvalidArgument("unknown function around the unit")),
+        _ => return Err(Error::invalid("unit", "has an unknown function")),
     };
     Ok(ParsedUnit {
         function,
@@ -352,7 +325,7 @@ pub enum Dimension {
 
 impl Dimension {
     /// All dimensions, in WCSLIB's order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: &'static [Self] = &[
         Self::PlaneAngle,
         Self::SolidAngle,
         Self::Charge,
@@ -396,39 +369,36 @@ impl fmt::Display for Dimension {
     }
 }
 
-/// How [`translate`] reads the letters `S`, `H` and `D`.
-///
-/// Headers often use them for seconds, hours and days, but the standard
-/// defines them as siemens, henry and debye. A field that is `true` selects
-/// the time unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct AmbiguousUnits {
+flags! {
+    /// How [`translate`] reads the letters `S`, `H` and `D`.
+    ///
+    /// Headers often use them for seconds, hours and days, but the standard
+    /// defines them as siemens, henry and debye. A flag selects the time unit.
+    pub struct AmbiguousUnits;
+
     /// Translate `S` to `s`.
-    pub seconds: bool,
+    SECONDS = 0,
     /// Translate `H` to `h`.
-    pub hours: bool,
+    HOURS = 1,
     /// Translate `D` to `d`.
-    pub days: bool,
+    DAYS = 2,
+    ;
+    /// Keep `S`, `H` and `D` as they are. This is the default.
+    KEEP = 0,
+    /// Read `S`, `H` and `D` as seconds, hours and days.
+    AS_TIME = 0b111,
 }
 
-impl AmbiguousUnits {
-    /// Keep `S`, `H` and `D` as they are. This is the default.
-    pub const KEEP: Self = Self {
-        seconds: false,
-        hours: false,
-        days: false,
-    };
-    /// Read `S`, `H` and `D` as seconds, hours and days.
-    pub const AS_TIME: Self = Self {
-        seconds: true,
-        hours: true,
-        days: true,
-    };
+impl Default for AmbiguousUnits {
+    fn default() -> Self {
+        Self::KEEP
+    }
 }
 
 /// Result of [`translate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Translation {
+#[non_exhaustive]
+pub struct TranslatedUnit {
     /// The unit string after translation, without superfluous blanks.
     pub unit: String,
     /// Whether a unit name was replaced. Removed blanks alone do not count.
@@ -446,12 +416,10 @@ pub struct Translation {
 /// The spellings `Ohm` and `ohm` are unified to one of them, depending on the
 /// WCSLIB version. WCSLIB accepts both.
 ///
-/// A blank after a number or a closing parenthesis means multiplication. An
-/// unmodified WCSLIB 8.10, for example a system library, removes it: `10 s`
-/// becomes `10s`, which [`parse`] refuses. Write `10.s` or `10*s` instead.
+/// A blank after a number or a closing parenthesis means multiplication.
 ///
 /// ```
-/// use wcslib_rust::units::{self, AmbiguousUnits};
+/// use wcslib_rust::units::{AmbiguousUnits, self};
 ///
 /// let unit = units::translate("KM/S", AmbiguousUnits::AS_TIME)?;
 /// assert_eq!(unit.unit, "km/s");
@@ -469,17 +437,17 @@ pub struct Translation {
 /// [`ErrorKind::InvalidUnit`] if WCSLIB's scanner fails.
 #[doc(alias = "wcsutrne")]
 #[doc(alias = "wcsutrn")]
-pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, Error> {
-    let mut field = ffi::field_from_str::<FIELD>(unit)?;
+pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<TranslatedUnit, Error> {
+    let mut field = ffi::field_from_str::<FIELD>("unit", unit)?;
     ffi::init()?;
     let mut error = ShimError::new();
     // SAFETY: the field has the 72 bytes the shim asks for and is
     // NUL-terminated. A translated name is never longer than the original.
     let status = unsafe {
         native::wcsr_units_translate(
-            ambiguous.seconds.into(),
-            ambiguous.hours.into(),
-            ambiguous.days.into(),
+            ambiguous.contains(AmbiguousUnits::SECONDS).into(),
+            ambiguous.contains(AmbiguousUnits::HOURS).into(),
+            ambiguous.contains(AmbiguousUnits::DAYS).into(),
             field.as_mut_ptr(),
             &mut error,
         )
@@ -489,7 +457,7 @@ pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, E
     }
     let translated = ffi::string_from_field(&field);
     let is_ambiguous = status == native::AMBIGUOUS;
-    Ok(Translation {
+    Ok(TranslatedUnit {
         // An ambiguous unit has a status of its own, translated or not.
         changed: if is_ambiguous {
             !unit
@@ -506,30 +474,7 @@ pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, E
 
 /// Check a unit string for the parser and copy it into a C character array.
 fn unit_field(unit: &str) -> Result<[c_char; FIELD], Error> {
-    #[cfg(not(wcslib_fixes))]
-    check_integers(unit)?;
-    ffi::field_from_str(unit)
-}
-
-/// Refuse integers that do not fit the C int into which WCSLIB reads
-/// exponents. Decimal places are not limited.
-#[cfg(not(wcslib_fixes))]
-fn check_integers(unit: &str) -> Result<(), Error> {
-    let mut digits = 0;
-    let mut previous = b' ';
-    for byte in unit.bytes().take_while(|&byte| byte != b']') {
-        let starts_decimals = digits == 0 && previous == b'.';
-        digits = match byte {
-            b'0'..=b'9' if starts_decimals => i32::MIN,
-            b'0'..=b'9' => digits + 1,
-            _ => 0,
-        };
-        if digits > 9 {
-            return Err(Error::InvalidArgument("number in the unit is too long"));
-        }
-        previous = byte;
-    }
-    Ok(())
+    ffi::field_from_str("unit", unit)
 }
 
 fn library_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {

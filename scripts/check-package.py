@@ -59,9 +59,8 @@ def package_pair(root: Path, scratch: Path) -> tuple[Path, Path]:
     target = scratch / "target"
     archives = scratch / "archives"
     provider = unpack(package(root, target, PROVIDER, "--locked"), archives)
-    fixes = ("FIXES.md",) if (root / PROVIDER / "wcslib/FIXES.md").is_file() else ()
     required = (
-        *fixes,
+        "FIXES.md",
         "COPYING",
         "COPYING.LESSER",
         "C/fitshdr.l",
@@ -133,17 +132,12 @@ dependencies = ["{WRAPPER}"]
     shutil.copy(wrapper / "examples/tan.hdr", root)
     (root / "src").mkdir()
     (root / "src/main.rs").write_text(
-        """use wcslib_rust::{PixelOrigin, CelestialWcs};
+        """use wcslib_rust::{CelestialWcs, PixelOrigin, header};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cards = include_str!("../tan.hdr").lines().flat_map(|line| {
-        let mut card = [b' '; 80];
-        card[..line.len()].copy_from_slice(line.as_bytes());
-        card
-    });
-    let header = cards.collect::<Vec<_>>();
-    let wcs = CelestialWcs::from_header_bytes(&header)?;
-    let [ra, dec] = wcs.pixel_to_world(&[[128.5, 128.5]], PixelOrigin::FitsOneBased)?[0]?;
+    let cards = header::cards(include_str!("../tan.hdr").lines())?;
+    let wcs = CelestialWcs::from_header_cards(&cards)?;
+    let [ra, dec] = wcs.pixel_to_world_one([128.5, 128.5], PixelOrigin::OneBased)?;
     assert!((ra - 83.0).abs() < 1e-10 && (dec - 22.0).abs() < 1e-10);
     Ok(())
 }
