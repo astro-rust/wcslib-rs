@@ -19,32 +19,75 @@ Rust and a C11 compiler. By default it needs neither Flex nor an installed WCSLI
 | Linux x86-64 with an installed WCSLIB | Build, all tests |
 | Others, such as macOS x86-64, Windows ARM64, musl | Not tested |
 
-## Decide before the first release
+Both crates have versions of their own, which start at 0.1.0. Their descriptions and
+the READMEs name the bundled WCSLIB version. Any change in `wcslib-src` needs a new
+version of it.
 
-| Decision | Recommendation | Reason | Alternative |
-| --- | --- | --- | --- |
-| Name of the wrapper. It cannot change later | `wcslib` | The [API guidelines](https://rust-lang.github.io/api-guidelines/naming.html) advise against `rust` in a crate name | `wcslib_rust`, as now. It also takes `wcslib-rust` |
-| Version of `wcslib-src` | `0.1.0+wcslib.8.10` | Each set of fixes can have a new number, and the text after `+` names the WCSLIB release. Cargo ignores that text when it compares | `8.10.0`, as now. The next fixes need `8.10.1`, which looks like a release of WCSLIB |
-| How the READMEs name the WCSLIB source | The commit id, as now | `scripts/check-readme.py` compares it with the submodule | A tag on the mirror, easier to read |
+Still to decide: whether the READMEs name the WCSLIB source by its commit id, as now, or
+by a tag of the mirror. Recommended is the commit id, because `scripts/check-readme.py`
+compares it with the submodule.
 
-Other crates with C source number themselves in the recommended way:
-[`openssl-src`](https://crates.io/crates/openssl-src) `400.1.1+4.1.1`,
-[`curl-sys`](https://crates.io/crates/curl-sys) `0.4.91+curl-8.22.0`,
-[`zstd-sys`](https://crates.io/crates/zstd-sys) `2.2.1+zstd.1.6.0`.
-The names `wcslib`, `wcslib-sys`, `wcslib-src` and `wcslib_rust` were free on
-1 January 2027.
+## The first release
 
-## Set up once
+crates.io gives a name to whoever publishes it first. So both crates are published
+**before** the repository becomes public, and the repository follows within minutes.
+Until then, links from crates.io to the repository fail. crates.io accepts the first
+version of a crate only [with a token](https://crates.io/docs/trusted-publishing), not
+from the workflow.
 
-The repository and <https://astro-rust.org/wcs/> must be public first. Otherwise links
-in the README fail, and GitHub refuses the rulesets and the approval.
+| Order | Step | Repository |
+| --- | --- | --- |
+| 1 | [Prepare](#1-prepare) | private |
+| 2 | [Publish both crates by hand](#2-publish-by-hand) | private |
+| 3 | Make the repository public, at once | public |
+| 4 | [Protect it](#4-protect-the-repository). GitHub refuses rulesets and approvals before | public |
+| 5 | [Connect crates.io with the workflow](#5-connect-cratesio) | public |
+| 6 | Tag the published commit `v0.1.0`, see [step 4 below](#cut-a-release). The workflow finds both versions on crates.io, publishes nothing and creates the GitHub release | public |
 
-### GitHub
+### 1. Prepare
+
+- Do steps 1 to 3 of [Cut a release](#cut-a-release) for version 0.1.0. In the same pull
+  request, remove `publish = false` from both manifests, and from `CONTRIBUTING.md` how
+  to use the crate before it is on crates.io. The trial run may only warn that the
+  crates are not on crates.io.
+- Tag the WCSLIB commit of the submodule, so that it stays reachable:
+
+  ```sh
+  git -C wcslib-src/wcslib tag v8.10-fixes.1
+  git -C wcslib-src/wcslib push origin v8.10-fixes.1
+  ```
+
+- <https://astro-rust.org/wcs/> becomes public at the same time, as the README links it.
+
+### 2. Publish by hand
+
+1. On crates.io, confirm your e-mail address. Create a token with the scope
+   `publish-new` only, for these two crate names, that expires the next day.
+2. In a clean checkout of `main`, with the submodule:
+
+   ```sh
+   cargo login
+   cargo publish --locked --workspace --dry-run
+   cargo publish --locked --workspace
+   cargo logout
+   ```
+
+   If only `wcslib-src` got through, go on with `cargo publish --locked -p wcslib_rust`.
+3. Make the repository public:
+
+   ```sh
+   gh repo edit astro-rust/wcslib-rs --visibility public \
+       --accept-visibility-change-consequences
+   ```
+
+4. Revoke the token on crates.io.
+
+### 4. Protect the repository
 
 Run this as an administrator of the repository, in a checkout of `main`:
 
 ```sh
-repo=repos/astro-rust/wcslib_rust
+repo=repos/astro-rust/wcslib-rs
 
 # Squash merges only. Merged branches disappear.
 gh api -X PATCH $repo -F allow_squash_merge=true -F allow_merge_commit=false \
@@ -75,40 +118,11 @@ Then open the environment under Settings, Environments, and turn off "Allow
 administrators to bypass configured protection rules". A job renamed in
 `ci.yml` needs its new name in the ruleset, or pull requests wait forever.
 
-### WCSLIB mirror
+### 5. Connect crates.io
 
-The commit of the submodule has to stay reachable. A tag does this:
-
-```sh
-git -C wcslib-src/wcslib tag v8.10-fixes.1
-git -C wcslib-src/wcslib push origin v8.10-fixes.1
-```
-
-### crates.io, with the first version
-
-crates.io accepts the first version of a crate only
-[with a token](https://crates.io/docs/trusted-publishing), not from the workflow.
-
-1. Do steps 1 to 3 [below](#cut-a-release) for version 0.1.0. In the same pull request,
-   remove `publish = false` from both manifests, and from `CONTRIBUTING.md` how to use
-   the crate before it is on crates.io. The trial run may only warn that the crates
-   are not on crates.io.
-2. On crates.io, confirm your e-mail address. Create a token that expires after one
-   day, with the scope `publish-new` only.
-3. In a clean checkout of `main`, with the submodule:
-
-   ```sh
-   cargo login
-   cargo publish --locked --workspace
-   cargo logout
-   ```
-
-4. Revoke the token on crates.io.
-5. For **each** of the two crates: Settings, Trusted Publishing, Add, GitHub. Owner
-   `astro-rust`, repository `wcslib_rust`, workflow `release.yml`, environment
-   `release`. Then turn on "Require trusted publishing for all new versions".
-6. Go on with step 4 below, on the same commit. The workflow finds both versions on
-   crates.io, publishes nothing and creates the GitHub release.
+For **each** of the two crates: Settings, Trusted Publishing, Add, GitHub. Owner
+`astro-rust`, repository `wcslib-rs`, workflow `release.yml`, environment `release`. Then
+turn on "Require trusted publishing for all new versions".
 
 ## Cut a release
 
@@ -133,7 +147,9 @@ crates.io accepts the first version of a crate only
 
 ## When a step fails
 
-A published version can never be changed or deleted, only yanked.
+A published version can never be replaced or deleted, only yanked. A whole crate can be
+[deleted](https://crates.io/policies) in the first 72 hours, if no other crate depends
+on it. That frees the name for others, so prefer a new version.
 
 | What failed | What to do |
 | --- | --- |

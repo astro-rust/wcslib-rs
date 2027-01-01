@@ -51,10 +51,10 @@ def download(url: str) -> bytes | None:
 
 
 def published(name: str) -> set[str]:
-    """Versions in the index of crates.io, without build metadata."""
+    """Versions in the index of crates.io."""
     index = download(f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}")
     lines = (index or b"").splitlines()
-    return {json.loads(line)["vers"].partition("+")[0] for line in lines}
+    return {json.loads(line)["vers"] for line in lines}
 
 
 def differs_from_published(name: str, version: str) -> list[str]:
@@ -97,7 +97,7 @@ def check(ref: str | None) -> None:
             problems.append(
                 f"{name} is not on crates.io: publish its first version by hand"
             )
-        if package["version"].partition("+")[0] not in versions:
+        if package["version"] not in versions:
             pending.append(name)
         elif name == PROVIDER and (
             files := differs_from_published(name, package["version"])
