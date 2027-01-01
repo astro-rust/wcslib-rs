@@ -20,12 +20,6 @@ cd wcslib-rs
 cargo test --locked --workspace
 ```
 
-To use the crate before it is on crates.io, name the repository in your `Cargo.toml`:
-
-```toml
-wcslib = { git = "https://github.com/astro-rust/wcslib-rs" }
-```
-
 ## Open a pull request
 
 1. For a larger change of the API, open an issue first. [Design](docs/design.md) has
