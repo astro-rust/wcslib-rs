@@ -5,6 +5,7 @@ notes: print the section of this version in CHANGELOG.md.
 """
 
 import argparse
+import datetime
 import io
 import json
 import os
@@ -23,9 +24,12 @@ WRAPPER = "wcslib_rust"
 GENERATED = {".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml"}
 
 
+def folder(name: str) -> Path:
+    return ROOT if name == WRAPPER else ROOT / name
+
+
 def manifest(name: str) -> dict:
-    folder = ROOT if name == WRAPPER else ROOT / name
-    return tomllib.loads((folder / "Cargo.toml").read_text("utf-8"))["package"]
+    return tomllib.loads((folder(name) / "Cargo.toml").read_text("utf-8"))["package"]
 
 
 def notes(version: str) -> tuple[str, str]:
@@ -37,6 +41,13 @@ def notes(version: str) -> tuple[str, str]:
         re.MULTILINE | re.DOTALL,
     )
     return (section[1], section[2].strip()) if section else ("", "")
+
+
+def is_date(text: str) -> bool:
+    try:
+        return datetime.date.fromisoformat(text).isoformat() == text
+    except ValueError:
+        return False
 
 
 def download(url: str) -> bytes | None:
@@ -69,7 +80,7 @@ def differs_from_published(name: str, version: str) -> list[str]:
             source = files.extractfile(member)
             if source is None or path in GENERATED:
                 continue
-            local = ROOT / name / path.replace("Cargo.toml.orig", "Cargo.toml")
+            local = folder(name) / path.replace("Cargo.toml.orig", "Cargo.toml")
             if not local.is_file() or local.read_bytes() != source.read():
                 different.append(path)
     return different
@@ -84,7 +95,7 @@ def check(ref: str | None) -> None:
     if subprocess.run(on_main, cwd=ROOT, check=False).returncode:
         problems.append("the commit is not on main")
     date, text = notes(version)
-    if not re.fullmatch(r"\d{4}-\d\d-\d\d", date) or not text:
+    if not is_date(date) or not text:
         problems.append(f"CHANGELOG.md has no section '## {version} (YYYY-MM-DD)'")
 
     pending = []
@@ -99,11 +110,9 @@ def check(ref: str | None) -> None:
             )
         if package["version"] not in versions:
             pending.append(name)
-        elif name == PROVIDER and (
-            files := differs_from_published(name, package["version"])
-        ):
+        elif files := differs_from_published(name, package["version"]):
             problems.append(
-                f"{name} needs a new version, it changed since the last: {files}"
+                f"{name} {package['version']} is published with other files: {files}"
             )
 
     print(f"version: {version}\nto publish: {' '.join(pending) or 'nothing'}")

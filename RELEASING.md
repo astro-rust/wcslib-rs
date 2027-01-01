@@ -27,6 +27,9 @@ Still to decide: whether the READMEs name the WCSLIB source by its commit id, as
 by a tag of the mirror. Recommended is the commit id, because `scripts/check-readme.py`
 compares it with the submodule.
 
+CI uses the latest stable Rust, which is the `rust-version` of the crates today. When the
+next Rust is out, raise `rust-version` with it, or CI no longer proves the stated minimum.
+
 ## The first release
 
 crates.io gives a name to whoever publishes it first. So both crates are published
@@ -41,8 +44,8 @@ from the workflow.
 | 2 | [Publish both crates by hand](#2-publish-by-hand) | private |
 | 3 | Make the repository public, at once | public |
 | 4 | [Protect it](#4-protect-the-repository). GitHub refuses rulesets and approvals before | public |
-| 5 | [Connect crates.io with the workflow](#5-connect-cratesio) | public |
-| 6 | Tag the published commit `v0.1.0`, see [step 4 below](#cut-a-release). The workflow finds both versions on crates.io, publishes nothing and creates the GitHub release | public |
+| 5 | [Connect crates.io with the workflow](#5-connect-cratesio), only when the environment `release` is protected | public |
+| 6 | Tag the published commit `v0.1.0`, see [step 4 below](#cut-a-release). The workflow finds both versions on crates.io, compares their files with the commit, publishes nothing and creates the GitHub release | public |
 
 ### 1. Prepare
 
@@ -57,13 +60,11 @@ from the workflow.
   git -C wcslib-src/wcslib push origin v8.10-fixes.1
   ```
 
-- <https://astro-rust.org/wcs/> becomes public at the same time, as the README links it.
-
 ### 2. Publish by hand
 
 1. On crates.io, confirm your e-mail address. Create a token with the scope
    `publish-new` only, for these two crate names, that expires the next day.
-2. In a clean checkout of `main`, with the submodule:
+2. In a clean checkout of `main`, with the submodule, at the commit that will get the tag:
 
    ```sh
    cargo login
@@ -72,15 +73,15 @@ from the workflow.
    cargo logout
    ```
 
-   If only `wcslib-src` got through, go on with `cargo publish --locked -p wcslib_rust`.
-3. Make the repository public:
+   If only `wcslib-src` was published, do not repeat the command. Run
+   `cargo publish --locked -p wcslib_rust`.
+3. Revoke the token on crates.io.
+4. Make the repository public, at once:
 
    ```sh
    gh repo edit astro-rust/wcslib-rs --visibility public \
        --accept-visibility-change-consequences
    ```
-
-4. Revoke the token on crates.io.
 
 ### 4. Protect the repository
 
@@ -147,9 +148,12 @@ turn on "Require trusted publishing for all new versions".
 
 ## When a step fails
 
-A published version can never be replaced or deleted, only yanked. A whole crate can be
-[deleted](https://crates.io/policies) in the first 72 hours, if no other crate depends
-on it. That frees the name for others, so prefer a new version.
+A published version can never be replaced or deleted, only yanked. The emergency
+exit is to delete the whole crate, which gives up its name. The
+[policy](https://crates.io/policies) allows it if "the crate has been published for less
+than 72 hours", later only for crates with one owner, few downloads and no dependents.
+In practice, a crate that another one depends on cannot be deleted at all: delete the
+wrapper before `wcslib-src`.
 
 | What failed | What to do |
 | --- | --- |
@@ -165,7 +169,7 @@ on it. That frees the name for others, so prefer a new version.
 | --- | --- |
 | A stolen token | None is stored. crates.io gives the publish job a token for 30 minutes, for this repository, workflow file and environment only |
 | Someone else pushes a tag | Only administrators create tags `v*`, and the environment waits for the approval |
-| A commit that is not reviewed or tested | The tag must be on `main`, and CI runs again on this commit |
+| A commit that is not reviewed or tested | The tag must be on `main`, and CI runs again on this commit. Both checks come from the tagged commit itself, which could change them. The real barriers are the two in the row above |
 | A dependency that reads the token | The publish job compiles nothing. Another job without permissions does this before |
 | A changed action | Each is pinned by its commit id |
-| A release that changes later | Immutable releases and fixed tags |
+| A release that changes later | Immutable releases and fixed tags. Only title and text of a release can still be edited |
