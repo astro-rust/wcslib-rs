@@ -22,7 +22,7 @@ to propose them: [CONTRIBUTING](CONTRIBUTING.md).
 | `tests/astropy/`, `tests/astropy_*.rs` | Comparisons with Astropy, on request |
 | `examples/`, `benchmarks/` | Programs to run, and the same work in C |
 | `validation/` | Comparison with a second implementation |
-| `scripts/` | Checks that CI runs |
+| `scripts/` | Checks that CI runs, coverage and benchmark |
 | `docs/` | Usage, design, testing and more. Start with [docs/README.md](docs/README.md) |
 | `.github/workflows/` | CI |
 
@@ -48,8 +48,10 @@ compiler, and [uv](https://docs.astral.sh/uv/) for the Python checks.
 | Sanitizers, with Clang on Linux or macOS | `bash scripts/test-sanitizers.sh` |
 | Node and browser, with Emscripten | `bash scripts/check-browser.sh "$(mktemp -d)"` |
 | System library, [set up](docs/wcslib-fixes.md#use-a-system-library) first | `cargo test --locked --no-default-features` |
+| Coverage of Rust, the C shim and WCSLIB, see [testing](docs/testing.md#coverage) | `CC=clang python3 scripts/coverage.py` |
+| Speed against direct calls of C, see [performance](docs/performance.md) | `python3 scripts/benchmark.py` |
 
-CI runs all of them except the second implementation. Before a pull request, run the tests, format,
+CI runs all of them except the second implementation, coverage and speed. Before a pull request, run the tests, format,
 lint and documentation, and the checks of what you changed.
 
 ## Rules

@@ -72,6 +72,8 @@ fn pixels_close_through_every_distortion() {
         let pixels = grid(size, 100);
         let linear = wcs.to_linear().unwrap();
         assert!(!linear.is_affine());
+        assert_eq!(linear.prior_distortion(), wcs.prior_distortion());
+        assert_eq!(linear.sequent_distortion(), wcs.sequent_distortion());
         let image = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
         let closed = linear.intermediate_to_pixel(image.values(), FITS).unwrap();
         let tolerance = match file {
@@ -102,6 +104,29 @@ fn pixels_close_through_every_distortion() {
                 (pixel - closed).abs() < tolerance,
                 "{file}: {pixel} {closed}"
             );
+        }
+    }
+}
+
+/// The parameters of a header describe the same function on their own.
+#[test]
+fn a_distortion_of_a_header_can_be_built_again() {
+    for file in ["TPV7", "SIPTPV", "DSS", "TNX", "ZPX"] {
+        let wcs = wcs(&format!("{file}.keyrec"), ' ');
+        let mut linear = Linear::new(wcs.crpix(), wcs.pc(), wcs.cdelt()).unwrap();
+        for params in [wcs.prior_distortion(), wcs.sequent_distortion()]
+            .into_iter()
+            .flatten()
+        {
+            let distortion = Distortion::new(&params).unwrap();
+            assert_eq!(distortion.params(), params, "{file}");
+            linear = linear.with_distortion(distortion).unwrap();
+        }
+        let pixels = [1.0, 1.0, 300.0, 200.0];
+        let steps = wcs.pixel_to_world_steps(&pixels, FITS).unwrap();
+        let image = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
+        for (actual, expected) in image.values().iter().zip(steps.intermediate()) {
+            assert!((actual - expected).abs() < 1e-12, "{file}");
         }
     }
 }
@@ -382,14 +407,6 @@ PV3_2   = 0.01
 
 #[test]
 fn unusable_distortions_are_errors() {
-    // WCSLIB does not evaluate lookup tables.
-    for card in ["CPDIS1  = 'Lookup'", "D2IMDIS1= 'Lookup'", "AXISCORR= 1"] {
-        assert!(
-            matches!(tangent("TAN", card), Err(Error::Unsupported(_))),
-            "{card}"
-        );
-    }
-
     // Records that do not describe a function.
     let base = || AxisDistortion::new(DistortionKind::Tpd).with("NAXES", 2);
     for axis in [
@@ -413,6 +430,11 @@ fn unusable_distortions_are_errors() {
             "{error}"
         );
     }
+
+    assert!(matches!(
+        Distortion::new(&DistortionParams::new(Stage::Prior, 0)),
+        Err(Error::InvalidArgument { what: "params", .. })
+    ));
 
     // The limit is the same for all axes: WCSLIB would cut this field name behind
     // the keyword of an axis with two digits, such as `DP10.`.
@@ -443,11 +465,20 @@ fn unusable_distortions_are_errors() {
     assert_eq!(common::bits(pixels.status()), [0, 3, 0]);
     assert!(pixels.values()[2].is_nan() && (pixels.values()[4] - 3.0).abs() < 1e-9);
 
-    let too_many = [Domain::new(0.0, 1e6); 2];
-    assert!(matches!(
-        distortion.statistics(&too_many),
-        Err(Error::InvalidArgument { .. })
-    ));
+    for domain in [
+        &[Domain::new(0.0, 1e6); 2][..],
+        &[Domain::new(5.0, 1.0); 2],
+        &[Domain::new(0.0, 1.0)],
+    ] {
+        assert!(matches!(
+            distortion.statistics(domain),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    // One sample of x^2, at the start of the range.
+    let one = [Domain::new(3.0, 8.0).sampled(Sampling::Points(1)); 2];
+    let statistics = distortion.statistics(&one).unwrap();
+    assert_eq!((statistics.samples, statistics.axes[0].max), (1, 9.0));
 }
 
 /// `status` 0 means that the result is right, also where there is none.
@@ -498,6 +529,8 @@ fn statistics_use_the_pixel_origin() {
     // The largest offset from CRPIX1 = 50 is at the first pixel.
     assert!((largest(0.0, PixelOrigin::ZeroBased) - 1e-3 * 49.0 * 49.0).abs() < 1e-12);
     assert!((largest(0.0, FITS) - 1e-3 * 50.0 * 50.0).abs() < 1e-12);
+    // Beyond CRPIX1 it is at the last one.
+    assert!((largest(60.0, PixelOrigin::ZeroBased) - 1e-3 * 21.0 * 21.0).abs() < 1e-12);
 }
 
 /// A prior and a sequent distortion on the last of several representations,

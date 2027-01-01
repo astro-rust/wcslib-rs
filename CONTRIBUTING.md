@@ -73,6 +73,10 @@ LGPL-3.0-or-later.
 `scripts/test-sanitizers.sh` go to `cargo test`, for example `--test combinations`.
 [Performance](docs/performance.md) has the benchmarks.
 
+`scripts/coverage.py` needs [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov),
+the `rustup` component `llvm-tools`, and in `CC` a Clang with the LLVM version that
+`rustc -vV` shows, on macOS the one of `brew install llvm`.
+
 ## Front page of the documentation
 
 `src/lib.rs` includes the README. The link targets at the end of the README lead

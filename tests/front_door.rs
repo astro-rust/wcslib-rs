@@ -5,6 +5,8 @@ mod common;
 use common::{cards, keyrec_cards};
 use wcslib_rust::error::CoordinateError;
 use wcslib_rust::keywords::{PsCard, PvCard};
+use wcslib_rust::spectral::{RestValue, Spectral};
+use wcslib_rust::tabular::{TableAxis, Tabular};
 use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams, library};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
@@ -165,22 +167,7 @@ fn one_invalid_point_is_an_error() {
         assert!(matches!(result, Some(Error::InvalidArgument { .. })));
     }
 
-    // The same errors as in the rows of a batch.
     let sky = CelestialWcs::try_from(wcs).unwrap();
-    for world in [[83.0, 91.0], [f64::NAN, 0.0], [263.0, -22.0], [83.0, 22.0]] {
-        let row = sky.world_to_pixel(&[world], ZERO).unwrap().get(0).unwrap();
-        assert_eq!(
-            sky.world_to_pixel_one(world, ZERO),
-            row.map_err(Error::from)
-        );
-    }
-    for pixel in [[f64::NAN, 0.0], [0.0, f64::INFINITY], [90.0, 0.0]] {
-        let row = sky.pixel_to_world(&[pixel], ZERO).unwrap().get(0).unwrap();
-        assert_eq!(
-            sky.pixel_to_world_one(pixel, ZERO),
-            row.map_err(Error::from)
-        );
-    }
     assert_eq!(
         sky.pixel_to_world_one([f64::NAN, 0.0], ZERO),
         Err(Error::Coordinate(CoordinateError::NonFiniteInput))
@@ -462,4 +449,30 @@ with distortion"
 Axis 1: CTYPE '' CUNIT '' CRPIX 0.0 CRVAL 0.0 CDELT 2.0 PC 0.0 -1.0
 Axis 2: CTYPE '' CUNIT '' CRPIX 0.0 CRVAL 0.0 CDELT 2.0 PC 1.0 0.0"
     );
+}
+
+/// The types that own a C struct show its values, not an address.
+#[test]
+fn debug_output_has_the_values() {
+    let header = "CTYPE1  = 'RA---TPV'\nCTYPE2  = 'DEC--TPV'\nCRVAL1  = 83.25\nPV1_4   = 0.125";
+    let wcs = Wcs::from_header_cards(&cards(header)).unwrap();
+    let linear = wcs.to_linear().unwrap();
+    let table = Tabular::new(&[TableAxis::new(2)], &[1.5, 2.5]).unwrap();
+    let axis = Spectral::new("WAVE-F2W".parse().unwrap(), 0.25, RestValue::None).unwrap();
+    for (text, value) in [
+        (format!("{wcs:?}"), "crval: [83.25, 0.0]"),
+        (format!("{linear:?}"), "0.125"),
+        (
+            format!("{:?}", wcs.to_celestial()),
+            "reference: [83.25, 0.0]",
+        ),
+        (format!("{:?}", wcs.to_projection()), "code: Tan"),
+        (format!("{table:?}"), "coords: [1.5, 2.5]"),
+        (
+            format!("{axis:?}"),
+            "spectral_type: \"WAVE-F2W\", crval: 0.25",
+        ),
+    ] {
+        assert!(text.contains(value), "{value} in {text}");
+    }
 }

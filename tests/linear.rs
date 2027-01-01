@@ -117,6 +117,16 @@ fn invalid_parameters_are_errors() {
         Linear::new(&[0.0, 0.0], &[1.0, 0.0], &[1.0, 1.0]),
         Err(Error::InvalidArgument { .. })
     ));
+    assert!(matches!(
+        Linear::new(&[0.0, f64::NAN], &[1.0, 0.0, 0.0, 1.0], &[1.0, 1.0]),
+        Err(Error::InvalidArgument { .. })
+    ));
+    let mut params = DistortionParams::new(Stage::Prior, 1);
+    params.axes[0] = Some(AxisDistortion::new(DistortionKind::Tpd).with("NAXES", 1));
+    assert!(matches!(
+        tlin().with_distortion(Distortion::new(&params).unwrap()),
+        Err(Error::InvalidArgument { .. })
+    ));
     let too_many = Linear::new(&[0.0; 40], &[0.0; 1600], &[1.0; 40]);
     assert!(matches!(too_many, Err(Error::Library(_))), "{too_many:?}");
     assert!(matches!(

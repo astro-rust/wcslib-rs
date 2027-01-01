@@ -220,6 +220,24 @@ fn units_and_cd_matrix() {
     assert!(params.fix_units(AmbiguousUnits::AS_TIME).is_changed());
     assert_eq!(params.cunit(), ["km/s", ""]);
 
+    // The whole repair has the same choice.
+    for (options, unit) in [
+        (FixOptions::new(), "km/S"),
+        (
+            FixOptions::new().ambiguous_units(AmbiguousUnits::AS_TIME),
+            "km/s",
+        ),
+    ] {
+        let mut params = parse("CTYPE1  = 'X       '\nCUNIT1  = 'KM/S    '");
+        let report = params.fix(&options).unwrap();
+        assert_eq!(params.cunit(), [unit]);
+        let changed: Vec<Fixer> = (&report)
+            .into_iter()
+            .filter_map(|(fixer, outcome)| outcome.is_changed().then_some(fixer))
+            .collect();
+        assert_eq!(changed, [Fixer::Unit]);
+    }
+
     // One option per letter.
     for (letter, unit, this) in [
         ("S", "s", AmbiguousUnits::SECONDS),

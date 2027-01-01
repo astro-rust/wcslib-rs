@@ -112,7 +112,8 @@ fn check_values(header: &WcsHeader, output: &str) {
 
 /// Write each representation, parse it and compare locations and transforms.
 fn check_round_trip(header: &WcsHeader, parse: impl Fn(&[[u8; 80]]) -> WcsHeader) {
-    for (representation, params) in header.iter() {
+    assert_eq!(header.into_iter().len(), header.representations().len());
+    for (representation, params) in header {
         let wcs = params.unwrap().into_wcs().unwrap();
         let written = wcs.to_header().unwrap();
         let copy = parse(&written);
@@ -548,7 +549,7 @@ fn too_many_axes_are_an_error() {
 
 #[test]
 fn header_without_wcs_has_no_representation() {
-    let plain = "SIMPLE  = T\nBITPIX  = 8\nNAXIS   = 2\nNAXIS1  = 5\nNAXIS2  = 5\nEND";
+    let plain = "SIMPLE  = T\nBITPIX  = 8\nNAXIS   = 2\nNAXIS1  = 5\nNAXIS2  = 5\nCD1     = 3\nEND";
     let header = parse(plain, &ParseOptions::default());
     assert_eq!(header.representations(), []);
     assert_eq!(header.other_cards(), cards(plain));
@@ -622,6 +623,8 @@ fn written_numbers_have_the_precision_asked_for() {
             .trim()
             .to_owned()
     };
+    let text = wcs.to_header_string().unwrap();
+    assert_eq!(text.as_bytes(), wcs.to_header().unwrap().as_flattened());
     let digits = |digits| WriteOptions::new().significant_digits(digits);
     assert_eq!(
         value(WriteOptions::new(), "CRVAL1").parse(),
@@ -813,6 +816,20 @@ fn keyword_records_of_wcslib() {
     // The cards after END that the program does not see.
     let trailing = records.filter(|record| record.defects.contains(&RecordDefect::AfterEnd));
     assert_eq!(trailing.count(), 3);
+}
+
+/// Each card of a continued string can have a part of the comment.
+#[test]
+fn continued_strings_are_one_record() {
+    let text = "LONG    = 'first, &' / one\nCONTINUE  'second' / two\nNEXT    = 1";
+    let records = fits_records(&cards(text)).unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        records[0].value,
+        Some(FitsValue::Text("first, second".to_owned()))
+    );
+    assert_eq!(records[0].comment, "one two");
+    assert_eq!(records[1].keyword, "NEXT");
 }
 
 /// FITS allows only the characters 32 to 126 in a card. Every function that

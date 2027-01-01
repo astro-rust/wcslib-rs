@@ -1,101 +1,136 @@
-//! Measure the safe API against `benchmarks/direct.c` using the same inputs.
+//! Measure the wrapper on the same work as `benchmarks/direct.c`.
 //!
-//! The size `1` is a call of `pixel_to_world_one` or `world_to_pixel_one`. All
-//! other rows are for the methods that return a new result, and `1-row` is such
-//! a call with one row.
+//! `scripts/benchmark.py` runs both programs and compares them. Each line has
+//! the image, the direction, the rows in each call, the form of the call, the
+//! nanoseconds per row and the last result.
 use std::hint::black_box;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use wcslib_rust::{CelestialWcs, PixelOrigin, header};
+use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs, header};
 
-fn measure(repeats: usize, mut run: impl FnMut()) -> Duration {
+const ORIGIN: PixelOrigin = PixelOrigin::OneBased;
+const ROWS: [usize; 4] = [1, 10, 1000, 100_000];
+
+/// Time `run`, which transforms `rows` rows, for about `total` rows.
+fn report(name: &str, rows: usize, form: &str, total: usize, last: &[f64], mut run: impl FnMut()) {
+    let repeats = (total / rows).max(1);
     let start = Instant::now();
     for _ in 0..repeats {
         run();
     }
-    start.elapsed()
+    let time = start.elapsed().as_secs_f64() * 1e9 / (repeats * rows) as f64;
+    print!("{name} {rows} {form} {time:.1}");
+    for value in last {
+        print!(" {value:.9}");
+    }
+    println!();
 }
 
-/// One line of the table: times per row, and results to compare with C.
-fn print_row(
-    label: &str,
-    repeats: usize,
-    rows: usize,
-    times: [Duration; 2],
-    [lon, lat]: [f64; 2],
-    [x, y]: [f64; 2],
-) {
-    let [forward, inverse] = times.map(|time| time.as_secs_f64() * 1e9 / rows as f64);
-    println!("{label} {repeats} {forward:.1} {inverse:.1} {lon:.9} {lat:.9} {x:.9} {y:.9}");
+/// Pixel `i` of a grid in the image, and its channel in the cube.
+fn pixel(i: usize) -> [f64; 3] {
+    [
+        32.0 + (i % 160) as f64 * 1.25,
+        32.0 + (i / 160 % 160) as f64 * 1.25,
+        1.0 + (i % 64) as f64,
+    ]
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let target_rows = std::env::args()
+    let total = std::env::args()
         .nth(1)
-        .map_or(Ok(250_000), |value| value.parse::<u32>())? as usize;
-    if !(1..=i32::MAX as usize).contains(&target_rows) {
-        return Err("supply a positive target row count that fits in int".into());
-    }
-    let header = header::cards(include_str!("tan.hdr").lines())?;
-    let parse_repeats = (target_rows / 250).max(1);
-    let parse = measure(parse_repeats, || {
-        black_box(CelestialWcs::from_header_cards(black_box(&header)).unwrap());
+        .map_or(Ok(1_000_000), |value| value.parse::<u32>())? as usize;
+
+    let tan = header::cards(include_str!("tan.hdr").lines())?;
+    report("tan header", 1, "new", total / 250, &[], || {
+        black_box(CelestialWcs::from_header_cards(black_box(&tan)).unwrap());
     });
-    println!(
-        "parse_ns_per_header={:.1}",
-        parse.as_secs_f64() * 1e9 / parse_repeats as f64
-    );
-    println!(
-        "size repetitions forward_ns_per_row inverse_ns_per_row check_lon check_lat check_x check_y"
-    );
-    let wcs = CelestialWcs::from_header_cards(&header)?;
-    let origin = PixelOrigin::OneBased;
-    for size in [1, 16, 17, 32, 64, 128, 129, 1024, 1025, 100_000] {
-        let repeats = (target_rows / size).max(1);
-        let pixels: Vec<_> = (0..size)
-            .map(|i| {
-                [
-                    32.0 + (i % 160) as f64 * 1.25,
-                    32.0 + (i / 160 % 160) as f64 * 1.25,
-                ]
-            })
-            .collect();
-        let world: Vec<_> = wcs
-            .pixel_to_world(&pixels, origin)?
-            .rows()
-            .collect::<Result<_, _>>()?;
-        let back = wcs.world_to_pixel(&world, origin)?;
-        if size == 1 {
-            let (pixel, sky) = (pixels[0], world[0]);
-            let forward = measure(repeats, || {
-                black_box(wcs.pixel_to_world_one(black_box(pixel), origin).unwrap());
+    let cube = header::cards(include_str!("cube.hdr").lines())?;
+    report("cube header", 1, "new", total / 250, &[], || {
+        black_box(Wcs::from_header_cards(black_box(&cube)).unwrap());
+    });
+
+    let image = CelestialWcs::from_header_cards(&tan)?;
+    for rows in ROWS {
+        let pixels: Vec<[f64; 2]> = (0..rows).map(pixel).map(|[x, y, _]| [x, y]).collect();
+        let world = image.pixel_to_world(&pixels, ORIGIN)?.into_values();
+        let back = image.world_to_pixel(&world, ORIGIN)?.into_values();
+        let (mut output, mut status) = (vec![[0.0; 2]; rows], vec![Status::VALID; rows]);
+
+        let (name, last) = ("tan forward", &world[rows - 1]);
+        if rows == 1 {
+            report(name, rows, "one", total, last, || {
+                black_box(image.pixel_to_world_one(black_box(pixels[0]), ORIGIN)).unwrap();
             });
-            let inverse = measure(repeats, || {
-                black_box(wcs.world_to_pixel_one(black_box(sky), origin).unwrap());
-            });
-            let [lon, lat] = wcs.pixel_to_world_one(pixel, origin)?;
-            let back = wcs.world_to_pixel_one(sky, origin)?;
-            print_row("1", repeats, repeats, [forward, inverse], [lon, lat], back);
         }
-        let forward = measure(repeats, || {
-            black_box(wcs.pixel_to_world(black_box(&pixels), origin).unwrap());
+        report(name, rows, "into", total, last, || {
+            let pixels = black_box(&pixels);
+            image
+                .pixel_to_world_into(pixels, ORIGIN, &mut output, &mut status)
+                .unwrap();
+            black_box(&output);
         });
-        let inverse = measure(repeats, || {
-            black_box(wcs.world_to_pixel(black_box(&world), origin).unwrap());
+        report(name, rows, "new", total, last, || {
+            black_box(image.pixel_to_world(black_box(&pixels), ORIGIN).unwrap());
         });
-        let label = if size == 1 {
-            "1-row".to_owned()
-        } else {
-            size.to_string()
-        };
-        print_row(
-            &label,
-            repeats,
-            size * repeats,
-            [forward, inverse],
-            world[size - 1],
-            back.values()[size - 1],
-        );
+
+        let (name, last) = ("tan inverse", &back[rows - 1]);
+        if rows == 1 {
+            report(name, rows, "one", total, last, || {
+                black_box(image.world_to_pixel_one(black_box(world[0]), ORIGIN)).unwrap();
+            });
+        }
+        report(name, rows, "into", total, last, || {
+            let world = black_box(&world);
+            image
+                .world_to_pixel_into(world, ORIGIN, &mut output, &mut status)
+                .unwrap();
+            black_box(&output);
+        });
+        report(name, rows, "new", total, last, || {
+            black_box(image.world_to_pixel(black_box(&world), ORIGIN).unwrap());
+        });
+    }
+
+    let cube = Wcs::from_header_cards(&cube)?;
+    for rows in ROWS {
+        let pixels: Vec<f64> = (0..rows).flat_map(pixel).collect();
+        let world = cube.pixel_to_world(&pixels, ORIGIN)?.into_values();
+        let back = cube.world_to_pixel(&world, ORIGIN)?.into_values();
+        let (mut output, mut status) = (vec![0.0; 3 * rows], vec![Status::VALID; rows]);
+
+        let (name, last) = ("cube forward", &world[3 * (rows - 1)..]);
+        if rows == 1 {
+            let point = [pixels[0], pixels[1], pixels[2]];
+            report(name, rows, "one", total, last, || {
+                black_box(cube.pixel_to_world_one(black_box(point), ORIGIN)).unwrap();
+            });
+        }
+        report(name, rows, "into", total, last, || {
+            let pixels = black_box(&pixels);
+            cube.pixel_to_world_into(pixels, ORIGIN, &mut output, &mut status)
+                .unwrap();
+            black_box(&output);
+        });
+        report(name, rows, "new", total, last, || {
+            black_box(cube.pixel_to_world(black_box(&pixels), ORIGIN).unwrap());
+        });
+
+        let (name, last) = ("cube inverse", &back[3 * (rows - 1)..]);
+        if rows == 1 {
+            let point = [world[0], world[1], world[2]];
+            report(name, rows, "one", total, last, || {
+                black_box(cube.world_to_pixel_one(black_box(point), ORIGIN)).unwrap();
+            });
+        }
+        report(name, rows, "into", total, last, || {
+            let world = black_box(&world);
+            cube.world_to_pixel_into(world, ORIGIN, &mut output, &mut status)
+                .unwrap();
+            black_box(&output);
+        });
+        report(name, rows, "new", total, last, || {
+            black_box(cube.world_to_pixel(black_box(&world), ORIGIN).unwrap());
+        });
     }
     Ok(())
 }
