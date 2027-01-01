@@ -2,7 +2,9 @@
 //! and against known values.
 
 use wcslib_rust::celestial::{Celestial, CelestialBuilder, LatpoleUse};
-use wcslib_rust::projection::{Points, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib_rust::projection::{
+    BoundsChecks, Points, Projection, ProjectionBuilder, ProjectionCode,
+};
 use wcslib_rust::{Error, ErrorKind};
 
 fn grid() -> Vec<[f64; 2]> {
@@ -213,4 +215,19 @@ fn rejected_settings() {
 
     let description = car([0.0, 0.0]).build().unwrap().describe().unwrap();
     assert!(description.contains("plate caree"), "{description}");
+}
+
+#[test]
+fn bounds_checks_can_change() {
+    // At native latitude -10 a point is on the far side of TAN.
+    let mut tan = Celestial::new(ProjectionCode::Tan, [0.0, 90.0]).unwrap();
+    let far = [[30.0, -10.0]];
+    assert_eq!(tan.sky_to_plane(&far).unwrap().status, [1]);
+    tan.set_bounds(BoundsChecks::NONE);
+    let points = tan.sky_to_plane(&far).unwrap();
+    assert_eq!(points.status, [0]);
+    assert!(points.coords[0].iter().all(|value| value.is_finite()));
+    assert_eq!(tan.projection().unwrap().bounds(), BoundsChecks::NONE);
+    tan.set_bounds(BoundsChecks::ALL);
+    assert_eq!(tan.sky_to_plane(&far).unwrap().status, [1]);
 }
