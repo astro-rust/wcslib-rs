@@ -109,6 +109,8 @@ def main() -> int:
         for direction, rows in (("pixel_to_world", pixels), ("world_to_pixel", worlds)):
             for row in rows:
                 lines.append(f"{direction} {name} " + " ".join(map(repr, row.tolist())))
+    if not cases:
+        raise SystemExit(f"No .hdr files found in {HEADERS}")
     results = iter(run_crate(lines))
 
     print("| Case | Defined in | Points | To world | To pixels | Result |")
