@@ -23,9 +23,9 @@ It is **WCSLIB 8.10 plus the fixes listed in
 The astro-rust project made them and is sending them to WCSLIB's author, Mark
 Calabretta, who has not reviewed them. This is not a fork: when a release has them,
 this crate will use the release.
-[About the fixes](https://github.com/astro-rust/wcslib_rust/blob/main/docs/wcslib-fixes.md)
+[About the fixes](https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md)
 
-To use your own library, [build the same commit](https://github.com/astro-rust/wcslib_rust/blob/main/docs/wcslib-fixes.md#use-a-system-library).
+To use your own library, [build the same commit](https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library).
 
 In a Git checkout, run `git submodule update --init` first.
 

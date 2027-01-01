@@ -1,10 +1,10 @@
 # wcslib_rust
 
-[Documentation](https://github.com/astro-rust/wcslib_rust/blob/main/docs/README.md) ·
+[Documentation](https://github.com/astro-rust/wcslib-rs/blob/main/docs/README.md) ·
 [API](https://docs.rs/wcslib_rust) ·
 [Guide][guide] ·
-[Examples](https://github.com/astro-rust/wcslib_rust/tree/main/examples) ·
-[Changes](https://github.com/astro-rust/wcslib_rust/blob/main/CHANGELOG.md)
+[Examples](https://github.com/astro-rust/wcslib-rs/tree/main/examples) ·
+[Changes](https://github.com/astro-rust/wcslib-rs/blob/main/CHANGELOG.md)
 
 An experimental Rust wrapper of the C library
 [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) by Mark Calabretta.
@@ -14,7 +14,7 @@ positions on the sky, frequencies and times.
 | | |
 | --- | --- |
 | Why | To fill a gap: we found no crate on crates.io that gives access to WCSLIB, the library behind [`astropy.wcs`](https://docs.astropy.org/en/stable/wcs/). This one wraps it instead of writing it again. [What is wrapped and what is not][wrapped] |
-| State | Version 0.1, new and experimental. [Tested](https://github.com/astro-rust/wcslib_rust/blob/main/docs/testing.md) on Linux, macOS, Windows and WebAssembly. The API can still change |
+| State | Version 0.1, new and experimental. [Tested](https://github.com/astro-rust/wcslib-rs/blob/main/docs/testing.md) on Linux, macOS, Windows and WebAssembly. The API can still change |
 | License | MIT or Apache-2.0. WCSLIB, linked statically by default, is **LGPL-3.0-or-later**, see [Licenses](#licenses) |
 
 ```rust
@@ -35,7 +35,7 @@ fn main() -> Result<(), wcslib_rust::Error> {
 ```
 
 **Feedback is welcome**: on the design, the API and what is missing. So are bug
-reports and pull requests. [How to contribute](https://github.com/astro-rust/wcslib_rust/blob/main/CONTRIBUTING.md)
+reports and pull requests. [How to contribute](https://github.com/astro-rust/wcslib-rs/blob/main/CONTRIBUTING.md)
 
 ## Install
 
@@ -55,7 +55,7 @@ You need the latest stable Rust and a C11 compiler. The C source is in the crate
 
 ## Find your way
 
-[Usage](https://github.com/astro-rust/wcslib_rust/blob/main/docs/usage.md) shows the common tasks.
+[Usage](https://github.com/astro-rust/wcslib-rs/blob/main/docs/usage.md) shows the common tasks.
 The [guide] has more, with tables for users of Astropy and of WCSLIB in C.
 
 | Task | Start with |
@@ -70,7 +70,7 @@ The [guide] has more, with tables for users of Astropy and of WCSLIB in C.
 | Pixel size, footprint, cut-outs | [`image`] |
 | Look at failures | [`Error`] for a call. [`Status`] for each row of [`Coordinates`] or [`Points`] |
 
-Read the [conventions](https://github.com/astro-rust/wcslib_rust/blob/main/docs/usage.md#conventions) on
+Read the [conventions](https://github.com/astro-rust/wcslib-rs/blob/main/docs/usage.md#conventions) on
 pixel origin, axis order and units before you compare numbers.
 
 ## Not included
@@ -97,20 +97,20 @@ The crate compiles WCSLIB 8.10 with
 that its author has not reviewed yet. They are on a side branch, not a fork: they
 are being sent to him, and the branch ends when a release has them. [`library()`]
 returns the version in use. An installed WCSLIB works too, if it has the fixes:
-[how to build and link it](https://github.com/astro-rust/wcslib_rust/blob/main/docs/wcslib-fixes.md#use-a-system-library).
+[how to build and link it](https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library).
 
 ### Browser
 
 WCSLIB needs a C library, so the target is `wasm32-unknown-emscripten`, not
 `wasm32-unknown-unknown`. CI uses Emscripten 6.0.0. Compile and link with
-`-sSUPPORT_LONGJMP=wasm`. [`check-browser.sh`](https://github.com/astro-rust/wcslib_rust/blob/main/scripts/check-browser.sh)
+`-sSUPPORT_LONGJMP=wasm`. [`check-browser.sh`](https://github.com/astro-rust/wcslib-rs/blob/main/scripts/check-browser.sh)
 builds an example page and runs the tests in Node.
 
 ## Licenses
 
 | Part | License |
 | --- | --- |
-| This crate | [MIT](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-APACHE), at your option |
+| This crate | [MIT](https://github.com/astro-rust/wcslib-rs/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/astro-rust/wcslib-rs/blob/main/LICENSE-APACHE), at your option |
 | WCSLIB, in the crate `wcslib-src` | [LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0.html), copyright Mark Calabretta. The fixes have the same license |
 
 If you distribute a program with this crate, [section 4 of the

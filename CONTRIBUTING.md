@@ -15,15 +15,15 @@ you can, add the result of another program, such as Astropy. Report a vulnerabil
 ## Build and test
 
 ```sh
-git clone --recurse-submodules https://github.com/astro-rust/wcslib_rust.git
-cd wcslib_rust
+git clone --recurse-submodules https://github.com/astro-rust/wcslib-rs.git
+cd wcslib-rs
 cargo test --locked --workspace
 ```
 
 To use the crate before it is on crates.io, name the repository in your `Cargo.toml`:
 
 ```toml
-wcslib_rust = { git = "https://github.com/astro-rust/wcslib_rust" }
+wcslib_rust = { git = "https://github.com/astro-rust/wcslib-rs" }
 ```
 
 ## Open a pull request
