@@ -549,7 +549,7 @@ mod with_fixes {
             for lonpole in [None, Some(-20.0), Some(37.0)] {
                 for rotation in [0.0, 5.0] {
                     let mut params = cylindrical(projection);
-                    params.set_lonpole(lonpole);
+                    params.set_lonpole(lonpole).unwrap();
                     params.set_crota(&[0.0, rotation]).unwrap();
                     repair_keeps_positions(&params, &[200, 40]);
                 }
