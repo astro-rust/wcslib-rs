@@ -96,6 +96,7 @@ jobs:
       # As in the README.
       - working-directory: wcslib-src/wcslib
         run: |
+          touch configure
           ./configure --prefix="$RUNNER_TEMP/wcslib" --disable-fortran --disable-flex \
               --without-pgplot --without-cfitsio
           make && make install
