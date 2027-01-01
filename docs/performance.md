@@ -8,9 +8,11 @@ python3 scripts/benchmark.py
 ```
 
 It needs Linux or macOS, a C compiler and Python 3.12 or later. Both programs link
-the same compiled WCSLIB, the bundled one. The command stops if their results
-differ. The programs are [`examples/throughput.rs`](../examples/throughput.rs) and
-[`benchmarks/direct.c`](../benchmarks/direct.c).
+the same compiled WCSLIB, the bundled one. Before timing, the command checks
+all rows of every transform in [Rust](../examples/throughput.rs) and
+[C](../benchmarks/direct.c). All rows must be valid and finite. The Rust
+methods must agree exactly and match C within 1e-6 in the unit of each axis.
+Run `python3 scripts/benchmark.py --check` for this comparison alone.
 
 ## What is measured
 

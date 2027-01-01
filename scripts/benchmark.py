@@ -1,6 +1,6 @@
 """Compare the speed of the wrapper with direct calls of WCSLIB.
 
-Usage: python3 scripts/benchmark.py [rounds]
+Usage: python3 scripts/benchmark.py [rounds | --check]
 
 Builds examples/throughput.rs and benchmarks/direct.c against the same compiled
 WCSLIB and runs them in turn. The table has the shortest time of all rounds,
@@ -8,6 +8,7 @@ which other programs on the machine disturb least. Needs Linux or macOS.
 """
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -46,29 +47,55 @@ def build(scratch: Path) -> tuple[Path, Path]:
     return wrapper, direct
 
 
-def run(program: Path, results: dict[str, list[float]]) -> Times:
-    """Run a program and compare its results with those of earlier runs."""
+def coordinates(program: Path) -> str:
+    """Run each transform once, without timing."""
+    return subprocess.check_output([program, "--check"], cwd=ROOT, text=True)
+
+
+def compare(wrapper: str, direct: str) -> None:
+    """Check all coordinates, including the number of cases and values."""
+    cases = {
+        f"{image} {direction} {rows}": rows * axes
+        for image, axes in (("tan", 2), ("cube", 3))
+        for rows in (1, 10, 1000, 100_000)
+        for direction in ("forward", "inverse")
+    }
+    rust, c = wrapper.splitlines(), direct.splitlines()
+    if len(rust) != len(c) or len(rust) != len(cases):
+        raise SystemExit(f"expected {len(cases)} cases from each program")
+    for (case, count), left, right in zip(cases.items(), rust, c, strict=True):
+        prefix = case + " "
+        if not (left.startswith(prefix) and right.startswith(prefix)):
+            raise SystemExit(f"expected {case}")
+        a, b = left[len(prefix) :].split(), right[len(prefix) :].split()
+        if len(a) != count or len(b) != count:
+            raise SystemExit(f"expected {count} values for {case}")
+        for index, (x, y) in enumerate(zip(map(float, a), map(float, b), strict=True)):
+            if not (math.isfinite(x) and math.isfinite(y) and abs(x - y) <= TOLERANCE):
+                raise SystemExit(f"{case} value {index}: {x} and {y}")
+
+
+def run(program: Path) -> Times:
+    """Collect times from one round."""
     times = {}
     for line in subprocess.check_output([program], cwd=ROOT, text=True).splitlines():
-        image, operation, rows, form, time, *values = line.split(" ")
+        image, operation, rows, form, time = line.split()
         case = f"{image} {operation} {rows}"
         times[case, form] = float(time)
-        numbers = [float(value) for value in values]
-        for a, b in zip(results.setdefault(case, numbers), numbers, strict=True):
-            if abs(a - b) > TOLERANCE:
-                raise SystemExit(f"{case}: {a} and {b}")
     return times
 
 
 def main() -> None:
-    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 10
     best: Times = {}
     with tempfile.TemporaryDirectory(prefix="wcslib-benchmark-") as scratch:
         programs = build(Path(scratch))
-        results: dict[str, list[float]] = {}
+        compare(coordinates(programs[0]), coordinates(programs[1]))
+        if sys.argv[1:] == ["--check"]:
+            return
+        rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 10
         for _ in range(rounds):
             for program in programs:
-                for key, time in run(program, results).items():
+                for key, time in run(program).items():
                     best[key] = min(time, best.get(key, time))
 
     print("| Image | Work | Rows | C | One point | Slices | New result |")
