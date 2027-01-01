@@ -40,7 +40,7 @@ wcslib_rust = { git = "https://github.com/astro-rust/wcslib_rust" }
 
 [uv](https://docs.astral.sh/uv/) installs the locked Python environment with
 Astropy. The [Astropy tests](tests/astropy/README.md) have more options. CI runs
-all checks except the last one.
+all checks.
 
 On macOS, a library outside the default paths needs
 `DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test --locked --no-default-features`,
