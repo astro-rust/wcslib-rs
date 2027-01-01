@@ -1,4 +1,5 @@
-/* Direct WCSLIB benchmark on the data used by examples/throughput.rs. */
+/* The work of examples/throughput.rs with direct calls of WCSLIB.
+ * scripts/benchmark.py builds and runs both programs. */
 #define _POSIX_C_SOURCE 200809L
 #include <limits.h>
 #include <stdio.h>
@@ -7,6 +8,13 @@
 #include <time.h>
 #include <wcs.h>
 #include <wcshdr.h>
+
+#define MAX_CARDS 64
+
+struct header {
+    char cards[80 * MAX_CARDS];
+    int count;
+};
 
 static void check(int ok, const char *description)
 {
@@ -23,57 +31,75 @@ static double now(void)
     return (double)time.tv_sec + (double)time.tv_nsec * 1e-9;
 }
 
-static struct wcsprm *open_wcs(char *header, int cards, int *count)
+static void *allocate(size_t count, size_t size)
+{
+    void *memory = calloc(count, size);
+    check(memory != NULL, "could not allocate the arrays");
+    return memory;
+}
+
+static struct header read_header(const char *path)
+{
+    struct header header = {.count = 0};
+    char line[82];
+    FILE *file = fopen(path, "r");
+    check(file != NULL, "run the benchmark from the root of the repository");
+    memset(header.cards, ' ', sizeof(header.cards));
+    while (fgets(line, sizeof(line), file)) {
+        size_t length = strcspn(line, "\n");
+        check(length <= 80 && header.count < MAX_CARDS, "the header is too long");
+        memcpy(&header.cards[80 * header.count++], line, length);
+    }
+    fclose(file);
+    return header;
+}
+
+static struct wcsprm *open_wcs(struct header *header, int *count)
 {
     int rejected = 0;
     struct wcsprm *wcs = NULL;
-    check(wcspih(header, cards, WCSHDR_strict, 0, &rejected, count, &wcs) == 0 &&
-              rejected == 0 && *count == 1,
-          "fixture did not parse into a single WCS");
-    wcs->flag = 1;
-    check(wcsset(wcs) == 0 && wcs->naxis == 2 && wcs->lng == 0 && wcs->lat == 1,
-          "fixture is not a two-dimensional, longitude-first celestial WCS");
+    check(wcspih(header->cards, header->count, WCSHDR_none, 0, &rejected, count, &wcs) == 0 &&
+              *count == 1 && wcsset(wcs) == 0,
+          "the header has no usable WCS");
     return wcs;
 }
 
-static void transform(struct wcsprm *wcs, int size, int repeats)
+static void measure(const char *image, struct wcsprm *wcs, int rows, int total)
 {
-    double *pixels = calloc(2 * size, sizeof(*pixels));
-    double *world = calloc(2 * size, sizeof(*world));
-    double *back = calloc(2 * size, sizeof(*back));
-    double *image = calloc(2 * size, sizeof(*image));
-    double *phi = calloc(size, sizeof(*phi));
-    double *theta = calloc(size, sizeof(*theta));
-    int *status = calloc(size, sizeof(*status));
-    check(pixels && world && back && image && phi && theta && status,
-          "could not allocate benchmark arrays");
-    for (int i = 0; i < size; ++i) {
-        pixels[2 * i] = 32.0 + (i % 160) * 1.25;
-        pixels[2 * i + 1] = 32.0 + (i / 160 % 160) * 1.25;
+    const int naxis = wcs->naxis;
+    const size_t values = (size_t)naxis * (size_t)rows;
+    double *pixels = allocate(values, sizeof(*pixels));
+    double *world = allocate(values, sizeof(*world));
+    double *back = allocate(values, sizeof(*back));
+    double *intermediate = allocate(values, sizeof(*intermediate));
+    double *phi = allocate(rows, sizeof(*phi));
+    double *theta = allocate(rows, sizeof(*theta));
+    int *status = allocate(rows, sizeof(*status));
+    for (int i = 0; i < rows; ++i) {
+        const double pixel[3] = {32.0 + i % 160 * 1.25, 32.0 + i / 160 % 160 * 1.25, 1.0 + i % 64};
+        memcpy(&pixels[i * naxis], pixel, naxis * sizeof(*pixel));
     }
 
-    double start = now();
-    for (int i = 0; i < repeats; ++i) {
-        check(wcsp2s(wcs, size, 2, pixels, image, phi, theta, world, status) == 0,
-              "fixture contains an invalid pixel coordinate");
+    const int repeats = total > rows ? total / rows : 1;
+    for (int inverse = 0; inverse < 2; ++inverse) {
+        const double start = now();
+        for (int i = 0; i < repeats; ++i) {
+            check((inverse ? wcss2p(wcs, rows, naxis, world, phi, theta, intermediate, back, status)
+                           : wcsp2s(wcs, rows, naxis, pixels, intermediate, phi, theta, world,
+                                    status)) == 0,
+                  "a coordinate is invalid");
+        }
+        const double time = (now() - start) * 1e9 / ((double)repeats * rows);
+        printf("%s %s %d c %.1f", image, inverse ? "inverse" : "forward", rows, time);
+        for (size_t i = values - naxis; i < values; ++i) {
+            printf(" %.9f", inverse ? back[i] : world[i]);
+        }
+        printf("\n");
     }
-    double forward = now() - start;
-    start = now();
-    for (int i = 0; i < repeats; ++i) {
-        check(wcss2p(wcs, size, 2, world, phi, theta, image, back, status) == 0,
-              "fixture contains an invalid world coordinate");
-    }
-    double inverse = now() - start;
-
-    double rows = (double)size * repeats;
-    int last = 2 * (size - 1);
-    printf("%d %d %.1f %.1f %.9f %.9f %.9f %.9f\n", size, repeats,
-           forward * 1e9 / rows, inverse * 1e9 / rows, world[last], world[last + 1],
-           back[last], back[last + 1]);
     free(status);
     free(theta);
     free(phi);
-    free(image);
+    free(intermediate);
     free(back);
     free(world);
     free(pixels);
@@ -81,42 +107,32 @@ static void transform(struct wcsprm *wcs, int size, int repeats)
 
 int main(int argc, char **argv)
 {
-    int rows = 250000;
+    int total = 1000000;
     if (argc > 1) {
         char *end;
         long requested = strtol(argv[1], &end, 10);
         check(*end == '\0' && requested > 0 && requested <= INT_MAX,
-              "supply a positive target row count that fits in int");
-        rows = (int)requested;
+              "give a positive number of rows");
+        total = (int)requested;
     }
-    FILE *fixture = fopen("examples/tan.hdr", "r");
-    check(fixture != NULL, "run the benchmark from the repository root");
-    char header[80 * 32];
-    char line[82];
-    memset(header, ' ', sizeof(header));
-    int cards = 0;
-    while (fgets(line, sizeof(line), fixture)) {
-        size_t length = strcspn(line, "\n");
-        check(length <= 80 && cards < 32, "fixture exceeded its card limits");
-        memcpy(&header[80 * cards++], line, length);
-    }
-    check(!ferror(fixture), "fixture read failed");
-    fclose(fixture);
-
+    const char *names[] = {"tan", "cube"};
+    struct header headers[] = {read_header("examples/tan.hdr"), read_header("examples/cube.hdr")};
     int count;
-    int repeats = rows >= 250 ? rows / 250 : 1;
-    double start = now();
-    for (int i = 0; i < repeats; ++i) {
-        struct wcsprm *wcs = open_wcs(header, cards, &count);
+    for (int image = 0; image < 2; ++image) {
+        const int repeats = total > 250 ? total / 250 : 1;
+        const double start = now();
+        for (int i = 0; i < repeats; ++i) {
+            struct wcsprm *wcs = open_wcs(&headers[image], &count);
+            wcsvfree(&count, &wcs);
+        }
+        printf("%s header 1 c %.1f\n", names[image], (now() - start) * 1e9 / repeats);
+    }
+    for (int image = 0; image < 2; ++image) {
+        struct wcsprm *wcs = open_wcs(&headers[image], &count);
+        const int rows[] = {1, 10, 1000, 100000};
+        for (int i = 0; i < 4; ++i) {
+            measure(names[image], wcs, rows[i], total);
+        }
         wcsvfree(&count, &wcs);
     }
-    printf("parse_ns_per_header=%.1f\n", (now() - start) * 1e9 / repeats);
-    puts("size repetitions forward_ns_per_row inverse_ns_per_row check_lon check_lat check_x check_y");
-    struct wcsprm *wcs = open_wcs(header, cards, &count);
-    const int sizes[] = {1, 16, 17, 32, 64, 128, 129, 1024, 1025, 100000};
-    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
-        int size = sizes[i];
-        transform(wcs, size, rows >= size ? rows / size : 1);
-    }
-    wcsvfree(&count, &wcs);
 }

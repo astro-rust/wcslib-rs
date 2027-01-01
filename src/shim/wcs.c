@@ -1,5 +1,5 @@
-// struct wcsprm: life cycle, setup, transforms and the
-// keywords needed to build a WCS.
+// struct wcsprm: life cycle, setup, transforms and the keywords needed to
+// build a WCS.
 //
 // Functions that can fail return a WCSLIB status, or WCSR_NO_MEMORY if the
 // shim itself could not allocate.
@@ -11,8 +11,6 @@
 #include <tab.h>
 #include <wcshdr.h>
 #include <wcslimits.h>
-
-enum { WCSR_NO_MEMORY = -1 };
 
 int wcsr_wcs_kind(int status)
 {

@@ -43,9 +43,9 @@ const CHUNK: usize = 1024;
 /// axes.
 ///
 /// ```
-/// use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+/// use wcslib::{CelestialWcs, PixelOrigin, Wcs};
 ///
-/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// # fn main() -> Result<(), wcslib::Error> {
 /// let wcs = CelestialWcs::try_from(
 ///     Wcs::builder(2)
 ///         .ctype(["DEC--TAN", "RA---TAN"])
@@ -66,18 +66,23 @@ pub struct CelestialWcs {
 }
 
 impl CelestialWcs {
-    header_constructors!(read);
+    header_constructors!(
+        read,
+        "[`CelestialWcs::from_header_cards_lenient`](crate::CelestialWcs::from_header_cards_lenient)."
+    );
     lenient_constructors!("CelestialWcs", read_lenient);
 
     /// Axis type of the longitude, for example `RA---TAN`.
     ///
     /// [`ctype`](WcsParams::ctype) and the other keyword values are in
     /// the order of the FITS axes.
+    #[must_use]
     pub fn longitude_ctype(&self) -> &str {
         self.wcs.ctype()[self.longitude_axis]
     }
 
     /// Axis type of the latitude, for example `DEC--TAN`.
+    #[must_use]
     pub fn latitude_ctype(&self) -> &str {
         self.wcs.ctype()[1 - self.longitude_axis]
     }
@@ -86,11 +91,14 @@ impl CelestialWcs {
     ///
     /// If `CTYPE1` is `DEC--TAN` and `CTYPE2` is `RA---TAN`, this returns
     /// `[1, 0]`.
+    #[must_use]
     pub fn celestial_axis_indices(&self) -> [usize; 2] {
         [self.longitude_axis, 1 - self.longitude_axis]
     }
 
-    /// The RADESYS reference system for equatorial or ecliptic axes, when applicable.
+    /// The reference system `RADESYS`, such as `ICRS`. `None` if the axes are
+    /// neither equatorial nor ecliptic.
+    #[must_use]
     pub fn radesys(&self) -> Option<&str> {
         Some(self.wcs.radesys()).filter(|radesys| !radesys.is_empty())
     }
@@ -98,20 +106,22 @@ impl CelestialWcs {
     /// The general form of this WCS, with all keyword values.
     ///
     /// Its transforms and values are in the order of the FITS axes.
+    #[must_use]
     pub fn as_wcs(&self) -> &Wcs {
         &self.wcs
     }
 
     /// Give up the restriction to sky images.
+    #[must_use]
     pub fn into_wcs(self) -> Wcs {
         self.wcs
     }
 
     /// Transform `[axis_1, axis_2]` pixels to `[longitude_deg, latitude_deg]`.
     ///
-    /// Wraps `wcsp2s`. World coordinates use the frame in the header. Each row has an
-    /// independent result, in input order. Image dimensions do not clip the
-    /// coordinates. The projection's domain still applies.
+    /// Wraps `wcsp2s`. World coordinates use the frame in the header. Each row
+    /// has an independent result, in input order. Image dimensions do not clip
+    /// the coordinates. The projection's domain still applies.
     ///
     /// # Errors
     ///
@@ -134,8 +144,8 @@ impl CelestialWcs {
 
     /// Transform `[longitude_deg, latitude_deg]` to `[axis_1, axis_2]` pixels.
     ///
-    /// Wraps `wcss2p`. Supply angles in the frame in the header. Each row has an independent
-    /// result, in input order.
+    /// Wraps `wcss2p`. Supply angles in the frame in the header. Each row has an
+    /// independent result, in input order.
     ///
     /// # Errors
     ///
@@ -192,9 +202,9 @@ impl CelestialWcs {
     /// columns.
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs};
+    /// use wcslib::{CelestialWcs, PixelOrigin, Status, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
     /// let (x, y) = ([0.0, 1.0, 2.0], [0.0, 0.0, 5.0]);
@@ -232,9 +242,9 @@ impl CelestialWcs {
     /// columns.
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs};
+    /// use wcslib::{CelestialWcs, PixelOrigin, Status, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
     /// let (lon, lat) = ([83.0, 263.0], [22.0, -22.0]);
@@ -279,10 +289,7 @@ impl CelestialWcs {
             return Err(Error::invalid("input", "needs two columns of one length"));
         }
         if [output[0].len(), output[1].len(), status.len()] != [rows; 3] {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let run = if rows <= SMALL_BATCH {
             Self::transform_column_chunks::<SMALL_BATCH>
@@ -398,10 +405,7 @@ impl CelestialWcs {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if [values.len(), status.len()] != [coords.len(); 2] {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let run = if coords.len() == 1 {
             Self::transform_with_capacity::<1>
@@ -519,10 +523,7 @@ impl RowOrder {
             (false, false) => [a, b],
         };
         // WCSLIB rejects the two axes together.
-        let mut status = Status::from_wcslib(if bits == 0 { 0 } else { 0b11 });
-        if status.is_valid() {
-            status = Status::of_output(&[a, b]);
-        }
+        let mut status = Status::of_result(if bits == 0 { 0 } else { 0b11 }, &[a, b]);
         if !self.inverse && status.is_valid() {
             status = check_latitude(value, Status::latitude_of_output());
         }

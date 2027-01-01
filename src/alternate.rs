@@ -12,12 +12,12 @@ use crate::error::Error;
 /// that take a key accept a `char` as well, with a space for the primary.
 ///
 /// ```
-/// use wcslib_rust::Alternate;
+/// use wcslib::Alternate;
 ///
 /// assert_eq!(Alternate::try_from(' '), Ok(Alternate::PRIMARY));
 /// assert_eq!(char::from(Alternate::try_from('B')?), 'B');
 /// assert!(Alternate::try_from('b').is_err());
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[doc(alias = "alt")]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,4 +1,4 @@
-//! Opt-in comparison of `wcslib_rust` whole-WCS operations with Astropy. See
+//! Opt-in comparison of the whole-WCS operations of the crate `wcslib` with Astropy. See
 //! `tests/astropy/README.md` for the environment. Both call WCSLIB, so this
 //! checks the two wrappers against each other.
 #![cfg(not(target_family = "wasm"))]
@@ -8,12 +8,12 @@ mod common;
 use std::{env, process::Command};
 
 use common::cards;
-use wcslib_rust::axis::AxisKind;
-use wcslib_rust::compare::{CompareOptions, CrpixComparison};
-use wcslib_rust::mixed::{KnownCelestial, KnownPixel, MixedSearch};
-use wcslib_rust::projection::BoundsChecks;
-use wcslib_rust::spectral::SpectralVariable;
-use wcslib_rust::{AxisSelector, Error, PixelOrigin, Wcs};
+use wcslib::axis::AxisKind;
+use wcslib::compare::{CompareOptions, CrpixComparison};
+use wcslib::mixed::{KnownCelestial, KnownPixel, MixedSearch};
+use wcslib::projection::BoundsChecks;
+use wcslib::spectral::SpectralVariable;
+use wcslib::{AxisSelector, Error, PixelOrigin, Wcs};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 const RELATIVE_TOLERANCE: f64 = 1e-12;

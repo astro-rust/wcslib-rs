@@ -8,8 +8,8 @@ use std::ffi::c_int;
 
 use crate::coordinates::PixelOrigin;
 use crate::error::{CoordinateError, Error};
-use crate::ffi::ShimError;
-use crate::wcs::{Wcs, check_status};
+use crate::ffi::WCS;
+use crate::wcs::Wcs;
 
 /// The element of the pixel coordinate that is given to [`Wcs::solve_mixed`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +44,7 @@ impl MixedSearch {
     /// The solution lies in this interval, also for longitudes such as
     /// `[240.0, 480.0]`. Use a narrow interval to choose between several
     /// solutions.
+    #[must_use]
     pub fn new(span: [f64; 2]) -> Self {
         Self {
             span,
@@ -123,8 +124,8 @@ impl Wcs {
     /// celestial longitude or latitude. Wraps `wcsmix`.
     ///
     /// Typical use: where does the parallel at 30° cross the left edge of an
-    /// image? `pixel` is the given element of the pixel coordinate. `world` holds `naxis`
-    /// values in FITS axis order and the units of
+    /// image? `pixel` is the given element of the pixel coordinate. `world`
+    /// holds `naxis` values in FITS axis order and the units of
     /// [`cunit`](crate::WcsParams::cunit). Its element of the unknown celestial
     /// coordinate is ignored.
     ///
@@ -133,10 +134,10 @@ impl Wcs {
     /// of the transformation.
     ///
     /// ```
-    /// use wcslib_rust::mixed::{KnownCelestial, KnownPixel, MixedSearch};
-    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    /// use wcslib::mixed::{KnownCelestial, KnownPixel, MixedSearch};
+    /// use wcslib::{PixelOrigin, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
     /// params.set_crpix(&[100.5, 100.5])?;
@@ -160,11 +161,13 @@ impl Wcs {
     ///
     /// Returns [`Error::InvalidArgument`] if an argument does not fit the
     /// WCS or is not finite, or the search interval or step is out of range.
-    /// Returns [`Error::Coordinate`] if a given world coordinate on another axis
-    /// has no pixel. Returns [`Error::Unsupported`] without a celestial projection. Returns [`Error::Library`]
-    /// with [`NoSolution`](crate::error::ErrorKind::NoSolution), or with
-    /// [`InvalidWorld`](crate::error::ErrorKind::InvalidWorld) if the search meets a
-    /// position that the projection does not cover.
+    /// Returns [`Error::Unsupported`] without a celestial projection. Returns
+    /// [`Error::Library`] with
+    /// [`NoSolution`](crate::error::ErrorKind::NoSolution), or with
+    /// [`InvalidWorld`](crate::error::ErrorKind::InvalidWorld) if a given world
+    /// coordinate on another axis has no pixel, or the search meets a position that
+    /// the projection does not cover. Returns [`Error::Coordinate`] if a value of
+    /// the solution is not finite.
     #[doc(alias = "wcsmix")]
     pub fn solve_mixed(
         &self,
@@ -208,11 +211,10 @@ impl Wcs {
         };
         solution.pixel[pixel_axis] = pixel + offset;
         let [phi, theta] = &mut solution.native;
-        let mut error = ShimError::new();
         // SAFETY: the struct is set up and used by this thread alone, and
-        // the call changes nothing in it but its error records. The vectors
+        // the call changes only its scratch members and error records. The vectors
         // hold naxis values and pixel_axis is below naxis.
-        let status = unsafe {
+        WCS.call("wcsmix", |error| unsafe {
             native::wcsr_ops_mix(
                 self.as_call_ptr(),
                 pixel_axis as c_int,
@@ -225,11 +227,10 @@ impl Wcs {
                 theta,
                 solution.intermediate.as_mut_ptr(),
                 solution.pixel.as_mut_ptr(),
-                &mut error,
+                error,
             )
-        };
-        check_status("wcsmix", status, error)?;
-        // For example a world coordinate without a pixel on another axis.
+        })?;
+        // WCSLIB does not check this.
         let found = [&solution.world, &solution.pixel, &solution.intermediate];
         let found = found.into_iter().flatten().chain(&solution.native);
         if !found.into_iter().all(|value| value.is_finite()) {

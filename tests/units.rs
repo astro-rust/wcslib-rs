@@ -4,9 +4,9 @@ mod common;
 
 use std::f64::consts::{LN_10, PI};
 
-use wcslib_rust::Error;
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::units::{self, AmbiguousUnits, Dimension, UnitFunction};
+use wcslib::Error;
+use wcslib::error::ErrorKind;
+use wcslib::units::{self, AmbiguousUnits, Dimension, UnitFunction};
 
 /// Relative tolerance for analytic values.
 const TOLERANCE: f64 = 1e-14;
@@ -170,6 +170,7 @@ fn parsed_units() {
     let unit = units::parse("m^(0.333333333333)").unwrap();
     assert_eq!(unit.exponent(Dimension::Length), 0.333333333333);
     assert!(units::parse("").unwrap().is_dimensionless());
+    assert!(!units::parse("m").unwrap().is_dimensionless());
 }
 
 #[test]

@@ -11,14 +11,14 @@
 //! the reference pixel.
 //!
 //! ```
-//! use wcslib_rust::logarithmic;
+//! use wcslib::logarithmic;
 //!
 //! // An energy axis with 1 TeV at the reference pixel
 //! let energy = logarithmic::intermediate_to_world(1.0, &[-1.0, 0.0, 1.0])?;
 //! assert!(energy.all_valid());
 //! assert_eq!(energy.values()[1], 1.0);
 //! assert!((energy.values()[2] - 1f64.exp()).abs() < 1e-15);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! Elements are invalid if the input or the result is not finite, or if WCSLIB
@@ -27,9 +27,13 @@
 use std::ffi::c_int;
 
 use crate::coordinates::{Coordinates, Status};
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, ShimError};
+use crate::error::Error;
+#[cfg(doc)]
+use crate::error::ErrorKind;
+use crate::ffi::{self, ShimError, status_codes};
 use crate::spectral::{invalidate_on_error, transform};
+
+status_codes!(CODES, wcsr_log_kind, wcsr_log_text);
 
 /// Convert intermediate world coordinates to coordinates on a logarithmic axis.
 ///
@@ -52,7 +56,8 @@ pub fn intermediate_to_world(crval: f64, intermediate: &[f64]) -> Result<Coordin
 /// # Errors
 ///
 /// As [`intermediate_to_world`], and [`Error::InvalidArgument`] if the slices
-/// differ in length. After an error the output holds NaN and every status is invalid.
+/// differ in length. After an error the output holds NaN and every status is
+/// invalid.
 pub fn intermediate_to_world_into(
     crval: f64,
     intermediate: &[f64],
@@ -89,7 +94,8 @@ pub fn world_to_intermediate(crval: f64, world: &[f64]) -> Result<Coordinates, E
 /// # Errors
 ///
 /// As [`world_to_intermediate`], and [`Error::InvalidArgument`] if the slices
-/// differ in length. After an error the output holds NaN and every status is invalid.
+/// differ in length. After an error the output holds NaN and every status is
+/// invalid.
 pub fn world_to_intermediate_into(
     crval: f64,
     world: &[f64],
@@ -128,16 +134,8 @@ fn run(
         if result == 0 {
             return Ok(());
         }
-        // SAFETY: the shim accepts any status and returns a static text.
-        let (kind, text) = unsafe {
-            (
-                ErrorKind::from_shim(native::wcsr_log_kind(result)),
-                ffi::status_text(native::wcsr_log_text(result)),
-            )
-        };
-        Err(ShimError::new()
-            .into_library_error(function, kind, result, &text)
-            .into())
+        // These functions have no error record.
+        Err(CODES.error(function, result, &ShimError::new()).into())
     };
     invalidate_on_error(output, status, |output, status| {
         ffi::init()?;
@@ -149,7 +147,7 @@ fn run(
 }
 
 mod native {
-    use std::ffi::{c_char, c_double, c_int};
+    use std::ffi::{c_double, c_int};
 
     pub type Transform = unsafe extern "C" fn(
         crval: c_double,
@@ -160,8 +158,6 @@ mod native {
     ) -> c_int;
 
     unsafe extern "C" {
-        pub fn wcsr_log_text(status: c_int) -> *const c_char;
-        pub fn wcsr_log_kind(status: c_int) -> c_int;
         pub fn wcsr_logx2s(
             crval: c_double,
             count: c_int,

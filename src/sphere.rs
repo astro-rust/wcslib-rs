@@ -9,7 +9,7 @@
 //! check that latitudes are within ±90 degrees.
 //!
 //! ```
-//! use wcslib_rust::sphere::{distance_and_position_angle, offset_by};
+//! use wcslib::sphere::{distance_and_position_angle, offset_by};
 //!
 //! // From Betelgeuse to Rigel, in right ascension and declination.
 //! let betelgeuse = [88.792939, 7.407064];
@@ -39,7 +39,7 @@ use crate::projection::{CHUNK, is_finite};
 /// [`euler_angles`](crate::celestial::Celestial::euler_angles).
 ///
 /// ```
-/// use wcslib_rust::sphere::EulerAngles;
+/// use wcslib::sphere::EulerAngles;
 ///
 /// // Galactic coordinates as the "native" system of ICRS: the galactic pole
 /// // in ICRS, and the galactic longitude of the celestial pole.
@@ -47,7 +47,7 @@ use crate::projection::{CHUNK, is_finite};
 /// let centre = galactic.native_to_sky(&[[0.0, 0.0]]);
 /// assert!((centre[0][0] - 266.40499).abs() < 1e-4);
 /// assert!((centre[0][1] - -28.93617).abs() < 1e-4);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[doc(alias = "eul")]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,17 +90,20 @@ impl EulerAngles {
     }
 
     /// Celestial longitude of the native pole.
+    #[must_use]
     pub fn native_pole_longitude(&self) -> f64 {
         self.0[0]
     }
 
     /// Celestial colatitude of the native pole, equal to the native
     /// colatitude of the celestial pole.
+    #[must_use]
     pub fn native_pole_colatitude(&self) -> f64 {
         self.0[1]
     }
 
     /// Native longitude of the celestial pole.
+    #[must_use]
     pub fn celestial_pole_longitude(&self) -> f64 {
         self.0[2]
     }
@@ -111,6 +114,7 @@ impl EulerAngles {
     /// Longitudes are in 0 to 360 degrees, or in −360 to 0 degrees if the
     /// celestial longitude of the native pole is negative.
     #[doc(alias = "sphx2s")]
+    #[must_use]
     pub fn native_to_sky(&self, native: &[[f64; 2]]) -> Vec<[f64; 2]> {
         let mut celestial = native.to_vec();
         self.rotate(true, &mut celestial);
@@ -127,6 +131,7 @@ impl EulerAngles {
     ///
     /// Longitudes are in −180 to 180 degrees.
     #[doc(alias = "sphs2x")]
+    #[must_use]
     pub fn sky_to_native(&self, celestial: &[[f64; 2]]) -> Vec<[f64; 2]> {
         let mut native = celestial.to_vec();
         self.rotate(false, &mut native);
@@ -165,6 +170,7 @@ impl EulerAngles {
 /// for equatorial coordinates from north through east. It is arbitrary where
 /// the distance is 0 or 180 degrees.
 #[doc(alias = "sphdpa")]
+#[must_use]
 pub fn distance_and_position_angle(reference: [f64; 2], points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut rows = points.to_vec();
     around(
@@ -196,6 +202,7 @@ pub fn distance_and_position_angle(reference: [f64; 2], points: &[[f64; 2]]) -> 
 /// [`distance_and_position_angle`]. Longitudes are in 0 to 360 degrees, or in
 /// −360 to 0 degrees if the longitude of `reference` is negative.
 #[doc(alias = "sphpad")]
+#[must_use]
 pub fn offset_by(reference: [f64; 2], offsets: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut rows = offsets.to_vec();
     around(

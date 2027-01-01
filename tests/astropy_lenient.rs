@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeMap, env, process::Command};
 
-use wcslib_rust::{PixelOrigin, Wcs, header::Repairs};
+use wcslib::{PixelOrigin, Wcs, header::Repairs};
 
 /// Largest difference relative to the value, and for values around 0.
 const TOLERANCE: f64 = 1e-11;

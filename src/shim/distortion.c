@@ -24,27 +24,22 @@ int wcsr_dis_kind(int status)
 
 const char *wcsr_dis_text(int status)
 {
-    return status >= DISERR_NULL_POINTER && status <= DISERR_DEDISTORT
-               ? dis_errmsg[status]
-               : NULL;
+    return status >= 0 && status <= DISERR_DEDISTORT ? dis_errmsg[status] : NULL;
 }
 
 void wcsr_dis_free(struct disprm *dis)
 {
-    if (dis != NULL) {
-        disfree(dis);
-        free(dis);
-    }
+    disfree(dis);
+    free(dis);
 }
 
 // Allocate parameters for naxis axes and at most records records.
 int wcsr_dis_new(int naxis, int records, struct disprm **output,
                  struct wcsr_error *error)
 {
-    *output = NULL;
     struct disprm *dis = calloc(1, sizeof(*dis));
     if (dis == NULL) {
-        return DISERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
     dis->flag = -1;
     const int status = disinit(1, naxis, dis, records);
@@ -88,16 +83,17 @@ void wcsr_dis_set_total(struct disprm *dis, double maximum)
     dis->totdis = maximum;
 }
 
-// Append a record. keyword is "DP" or "DQ", axis is zero-based.
-void wcsr_dis_add_record(struct disprm *dis, const char *keyword, int axis,
-                         const char *field, int is_float, int integer,
-                         double number)
+// Append a record. keyword is "DP" or "DQ", axis is zero-based. Rust checks
+// that the name fits: dpfill() would cut it.
+int wcsr_dis_add_record(struct disprm *dis, const char *keyword, int axis,
+                        const char *field, int is_float, int integer,
+                        double number)
 {
-    if (dis->ndp < dis->ndpmax) {
-        dpfill(dis->dp + dis->ndp, keyword, field, axis + 1, is_float, integer,
-               number);
-        ++dis->ndp;
+    if (dis->ndp >= dis->ndpmax) {
+        return DISERR_BAD_PARAM;
     }
+    struct dpkey *record = dis->dp + dis->ndp++;
+    return dpfill(record, keyword, field, axis + 1, is_float, integer, number);
 }
 
 int wcsr_dis_set(struct disprm *dis, struct wcsr_error *error)
@@ -144,27 +140,16 @@ const char *wcsr_dis_record(const struct disprm *dis, int index, int *axis,
     return field == NULL ? record->field : field + 1;
 }
 
-static int mask_not_finite(const double *row, int naxis)
-{
-    int mask = 0;
-    for (int axis = 0; axis < naxis; ++axis) {
-        mask |= isfinite(row[axis]) ? 0 : 1 << axis;
-    }
-    return mask;
-}
-
 // Transform count rows. A row that WCSLIB cannot transform, or with input that is
 // not finite, gets NaN and a bit mask in row_status. The caller checks that the
 // output is finite.
-int wcsr_dis_transform(const struct disprm *shared, int inverse, int count,
+int wcsr_dis_transform(struct disprm *dis, int inverse, int count,
                        const double *input, double *output, int *row_status,
                        struct wcsr_error *error)
 {
-    // WCSLIB writes scratch members only.
-    struct disprm *dis = (struct disprm *)shared;
     const int naxis = dis->naxis;
     for (int row = 0; row < count; ++row, input += naxis, output += naxis) {
-        int mask = mask_not_finite(input, naxis);
+        int mask = wcsr_mask_not_finite(input, naxis);
         if (mask == 0) {
             const int status =
                 inverse ? disx2p(dis, input, output) : disp2x(dis, input, output);
@@ -186,12 +171,11 @@ int wcsr_dis_transform(const struct disprm *shared, int inverse, int count,
 }
 
 // max, mean and rms have naxis values for the axes and one for the total.
-int wcsr_dis_warp(const struct disprm *shared, const double *start,
+int wcsr_dis_warp(struct disprm *dis, const double *start,
                   const double *end, const double *step, int *samples,
                   double *max, double *mean, double *rms,
                   struct wcsr_error *error)
 {
-    struct disprm *dis = (struct disprm *)shared;
     const int n = dis->naxis;
     const int status = diswarp(dis, start, end, step, samples, max, max + n,
                                mean, mean + n, rms, rms + n);
@@ -222,7 +206,7 @@ int wcsr_wcs_use_tpd(struct wcsprm *wcs, struct wcsr_error *error)
     return 0;
 }
 
-const struct linprm *wcsr_wcs_lin(const struct wcsprm *wcs)
+struct linprm *wcsr_wcs_lin(struct wcsprm *wcs)
 {
     return &wcs->lin;
 }
@@ -233,7 +217,7 @@ int wcsr_wcs_set_prior(struct wcsprm *wcs, const struct disprm *source,
 {
     struct disprm *dis = calloc(1, sizeof(*dis));
     if (dis == NULL) {
-        return WCSERR_MEMORY;
+        return WCSR_NO_MEMORY;
     }
     dis->flag = -1;
     wcs->flag = 0;

@@ -12,6 +12,8 @@ from astropy import wcs
 from astropy.wcs import _wcs
 
 TABLES = {"chandra-pixlist-wcs.hdr"}
+# Without WCSHDR_AUXIMG a table does not inherit these from the image header.
+NOT_INHERITED = (b"DATE-OBS", b"MJD-OBS ", b"RADESYS ")
 
 
 def read_header(path: Path) -> bytes | None:
@@ -23,6 +25,15 @@ def read_header(path: Path) -> bytes | None:
     raw += b" " * (-len(raw) % 80)
     printable = all(0x20 <= byte < 0x7F for byte in raw)
     return raw if printable else None
+
+
+def reorder(raw: bytes) -> bytes:
+    """Move the cards that a table does not inherit to the end.
+
+    The WCSLIB of Astropy does not read the inherited ones after them.
+    """
+    cards = [raw[start : start + 80] for start in range(0, len(raw), 80)]
+    return b"".join(sorted(cards, key=lambda card: card.startswith(NOT_INHERITED)))
 
 
 def count_rejected(raw: bytes, keysel: int) -> int:
@@ -66,7 +77,8 @@ def main() -> None:
             continue
         describe(path.name, raw, -1)
         if path.name in TABLES:
-            describe(path.name, raw, 0)
+            describe(path.name, reorder(raw), 0)
+            print("original", path.name, raw.hex())
 
 
 if __name__ == "__main__":

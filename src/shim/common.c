@@ -1,9 +1,15 @@
+// What all files of the shim share: errors, texts and captured output.
 #include "wcsr.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <wcsmath.h>
 #include <wcsprintf.h>
+
+int wcsr_no_memory(void)
+{
+    return WCSR_NO_MEMORY;
+}
 
 void wcsr_init(void)
 {
@@ -38,6 +44,13 @@ void wcsr_copy_error(const struct wcserr *err, struct wcsr_error *output)
     wcsr_copy_text(output->function, err->function, sizeof(output->function));
     wcsr_copy_text(output->file, err->file, sizeof(output->file));
     wcsr_copy_text(output->message, err->msg, sizeof(output->message));
+}
+
+int wcsr_take_error(int status, struct wcserr **err, struct wcsr_error *output)
+{
+    wcsr_copy_error(*err, output);
+    wcserr_clear(err);
+    return status;
 }
 
 char *wcsr_capture(void (*call)(void *), void *data)

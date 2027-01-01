@@ -2,14 +2,12 @@
 
 mod common;
 
-use wcslib_rust::distortion::Domain;
-use wcslib_rust::distortion::{
-    AxisDistortion, Distortion, DistortionKind, DistortionParams, Stage,
-};
-use wcslib_rust::error::CoordinateError;
-use wcslib_rust::error::{ErrorKind, LibraryError};
-use wcslib_rust::linear::Linear;
-use wcslib_rust::{Error, PixelOrigin};
+use wcslib::distortion::Domain;
+use wcslib::distortion::{AxisDistortion, Distortion, DistortionKind, DistortionParams, Stage};
+use wcslib::error::CoordinateError;
+use wcslib::error::{ErrorKind, LibraryError};
+use wcslib::linear::Linear;
+use wcslib::{Error, PixelOrigin};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// `tol` in `tlin.c`, in pixels.
@@ -115,6 +113,16 @@ fn invalid_parameters_are_errors() {
     }
     assert!(matches!(
         Linear::new(&[0.0, 0.0], &[1.0, 0.0], &[1.0, 1.0]),
+        Err(Error::InvalidArgument { .. })
+    ));
+    assert!(matches!(
+        Linear::new(&[0.0, f64::NAN], &[1.0, 0.0, 0.0, 1.0], &[1.0, 1.0]),
+        Err(Error::InvalidArgument { .. })
+    ));
+    let mut params = DistortionParams::new(Stage::Prior, 1);
+    params.axes[0] = Some(AxisDistortion::new(DistortionKind::Tpd).with("NAXES", 1));
+    assert!(matches!(
+        tlin().with_distortion(Distortion::new(&params).unwrap()),
         Err(Error::InvalidArgument { .. })
     ));
     let too_many = Linear::new(&[0.0; 40], &[0.0; 1600], &[1.0; 40]);

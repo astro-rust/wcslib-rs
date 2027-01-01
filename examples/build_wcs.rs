@@ -1,9 +1,9 @@
 //! Describe an image by its keyword values, write the header and read it back.
 
-use wcslib_rust::header::WriteOptions;
-use wcslib_rust::{PixelOrigin, Wcs};
+use wcslib::header::WriteOptions;
+use wcslib::{PixelOrigin, Wcs};
 
-fn main() -> Result<(), wcslib_rust::Error> {
+fn main() -> Result<(), wcslib::Error> {
     let wcs = Wcs::builder(2)
         .ctype(["RA---TAN", "DEC--TAN"])
         .crpix([512.5, 512.5]) // The center of 1024 x 1024 pixels.

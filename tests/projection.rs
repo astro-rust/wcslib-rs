@@ -2,9 +2,9 @@
 
 mod common;
 
-use wcslib_rust::Error;
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib::Error;
+use wcslib::error::ErrorKind;
+use wcslib::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
 
 const DEGREE: f64 = 180.0 / std::f64::consts::PI;
 
@@ -173,6 +173,34 @@ fn plane_coordinates_follow_the_formulas() {
     }
 }
 
+/// The row of the pole in the polyconic projection, equations of section 5.5.2
+/// of Paper II. Only its point with x = 0 is the pole.
+#[test]
+fn polyconic_points_in_the_row_of_the_pole() {
+    let projection = Projection::new(ProjectionCode::Pco).unwrap();
+    for latitude in [30.0_f64, 45.0, 60.0] {
+        // x and y for this latitude, with y = 90.
+        let (sin, cos) = (latitude / DEGREE).sin_cos();
+        let angle = (1.0 - (90.0 - latitude) / DEGREE * sin / cos).acos();
+        let (longitude, x) = (angle * DEGREE / sin, cos / sin * angle.sin() * DEGREE);
+        let plane = [[x, 90.0], [-x, 90.0], [x, -90.0], [0.0, 90.0]];
+        let points = projection.plane_to_native(&plane).unwrap();
+        assert!(points.all_valid(), "{latitude}");
+        let native = points.values();
+        let expected = [
+            [longitude, latitude],
+            [-longitude, latitude],
+            [longitude, -latitude],
+            [0.0, 90.0],
+        ];
+        for (native, expected) in native.iter().zip(&expected) {
+            for (native, expected) in native.iter().zip(expected) {
+                assert!((native - expected).abs() <= TOLERANCE, "{points:?}");
+            }
+        }
+    }
+}
+
 /// The reported properties belong to the projection that was asked for.
 #[test]
 fn properties_after_setup() {
@@ -199,6 +227,80 @@ fn properties_after_setup() {
     assert_eq!(healpix.parameter(3), None);
     let bonne = Projection::builder(ProjectionCode::Bon).parameter(1, 0.0);
     assert_eq!(bonne.build().unwrap().code(), ProjectionCode::Sfl);
+}
+
+/// What a projection keeps follows from its derivatives on the sphere.
+#[test]
+fn preserved_areas_and_angles() {
+    // Away from the edges of the facets of the cubes and of HEALPix.
+    let native = [[7.0, 80.0], [20.0, 65.0], [-100.0, 52.0], [160.0, 47.0]];
+    let step = 1e-4;
+    for case in &CASES {
+        let projection = builder(case).build().unwrap();
+        let plane = |offset: [f64; 2]| {
+            let moved = native.map(|[phi, theta]| [phi + offset[0], theta + offset[1]]);
+            let points = projection.native_to_plane(&moved).unwrap();
+            assert!(points.all_valid(), "{}", case.0);
+            points.into_values()
+        };
+        let [east, west] = [step, -step].map(|step| plane([step, 0.0]));
+        let [north, south] = [step, -step].map(|step| plane([0.0, step]));
+        let center = plane([0.0; 2]);
+
+        let (mut areas, mut conformal, mut zenithal) = (Vec::new(), true, true);
+        for (row, [phi, theta]) in native.into_iter().enumerate() {
+            let cos = theta.to_radians().cos();
+            let slope = |a: &[[f64; 2]], b: &[[f64; 2]]| {
+                [0, 1].map(|axis| (a[row][axis] - b[row][axis]) / (2.0 * step))
+            };
+            let along_parallel = slope(&east, &west).map(|value| value / cos);
+            let along_meridian = slope(&north, &south);
+            let [[a, b], [c, d]] = [along_parallel, along_meridian];
+            areas.push((a * d - b * c).abs());
+            // A rotation with one scale.
+            conformal &= (a - d).hypot(b + c) < 1e-6 || (a + d).hypot(b - c) < 1e-6;
+            // The point is in the direction of its longitude.
+            let [x, y] = center[row];
+            let turn = x.atan2(-y).to_degrees() - phi;
+            zenithal &= turn.abs() < 1e-9;
+        }
+        let equiareal = areas
+            .iter()
+            .all(|area| (area / areas[0] - 1.0).abs() < 1e-6);
+        assert_eq!(
+            (
+                projection.is_equiareal(),
+                projection.is_conformal(),
+                projection.is_simple_zenithal()
+            ),
+            (equiareal, conformal, zenithal),
+            "{}: {areas:?}",
+            case.0
+        );
+    }
+}
+
+/// From the descriptions of the projections in FITS Paper II.
+#[test]
+fn projections_of_the_whole_sphere() {
+    use ProjectionCode::*;
+    for case in &CASES {
+        let projection = builder(case).build().unwrap();
+        // The plane goes to infinity towards a pole or a limiting latitude.
+        let infinite = [Azp, Szp, Tan, Stg, Air, Mer, Cop, Coo].contains(&case.0);
+        // The orthographic projection shows one hemisphere, and the radius of
+        // this polynomial has its maximum before the far pole.
+        let global = !infinite && ![Sin, Zpn].contains(&case.0);
+        assert_eq!(
+            (projection.is_divergent(), projection.is_global()),
+            (infinite, global),
+            "{}",
+            case.0
+        );
+    }
+    // The radius of this one grows all the way.
+    let whole = Projection::builder(Zpn).parameter(1, 1.0).parameter(2, 0.1);
+    assert!(whole.build().unwrap().is_global());
 }
 
 /// The default radius may be given explicitly, for every projection.
@@ -250,6 +352,7 @@ fn radius_and_fiducial_point() {
         .fiducial_point([30.0, 60.0])
         .build()
         .unwrap();
+    assert_eq!(tan.fiducial_point(), [30.0, 60.0]);
     let origin = tan.native_to_plane(&[[30.0, 60.0]]).unwrap();
     let origin = origin.values();
     assert!(origin[0][0].hypot(origin[0][1]) < 1e-12, "{origin:?}");
@@ -268,10 +371,11 @@ fn invalid_points_and_bounds() {
     // A copy has its own checks.
     let mut open = tan.clone();
     open.set_bounds_checks(BoundsChecks::NONE);
-    assert_eq!(
-        common::invalid(open.native_to_plane(&input).unwrap().status()),
-        [0, 0, 1, 0]
-    );
+    let built = Projection::builder(ProjectionCode::Tan).bounds_checks(BoundsChecks::NONE);
+    for open in [open, built.build().unwrap()] {
+        let points = open.native_to_plane(&input).unwrap();
+        assert_eq!(common::invalid(points.status()), [0, 0, 1, 0]);
+    }
     assert_eq!(
         common::invalid(tan.native_to_plane(&input).unwrap().status()),
         [0, 1, 1, 0]

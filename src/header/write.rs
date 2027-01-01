@@ -3,8 +3,10 @@
 use std::ptr;
 
 use crate::error::Error;
-use crate::ffi::{self, ShimError};
+use crate::ffi::{ShimError, WCS};
 use crate::flags::flags;
+#[cfg(doc)]
+use crate::params::WcsParams;
 use crate::wcs::Wcs;
 
 flags! {
@@ -64,6 +66,7 @@ pub struct WriteOptions {
 
 impl WriteOptions {
     /// Use standard keywords and numbers with 17 significant digits.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             flags: WriteFlags::NONE,
@@ -132,8 +135,8 @@ impl Wcs {
     /// [`Self::to_header_with`] for other forms. The cards describe an
     /// image, an image array in a table column or a pixel list, as the header
     /// did that the WCS was read from. To change that, set the column numbers
-    /// with [`WcsParams::set_image_array_column`](crate::WcsParams::set_image_array_column) or
-    /// [`WcsParams::set_pixel_list_columns`](crate::WcsParams::set_pixel_list_columns).
+    /// with [`WcsParams::set_image_array_column`] or
+    /// [`WcsParams::set_pixel_list_columns`].
     ///
     /// The cards contain only WCS keywords and a comment, without `NAXIS` and
     /// `END`. They differ from the original ones:
@@ -153,10 +156,10 @@ impl Wcs {
     /// - Lookup tables of `-TAB` axes are not part of the header.
     ///
     /// ```
-    /// use wcslib_rust::header::WriteOptions;
-    /// use wcslib_rust::{Wcs, WcsParams};
+    /// use wcslib::header::WriteOptions;
+    /// use wcslib::{Wcs, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
     /// params.set_crpix(&[128.5, 128.5])?;
@@ -176,9 +179,10 @@ impl Wcs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidArgument`] for text that does not fit on a card because it contains quotes, for
-    /// values that are infinite or NaN, and if only some axes have a column
-    /// number, and [`Error::Library`] for a failure in WCSLIB.
+    /// Returns [`Error::InvalidArgument`] for text that does not fit on a card
+    /// because it contains quotes, for values that are infinite or NaN, and if
+    /// only some axes have a column number, and [`Error::Library`] for a failure
+    /// in WCSLIB.
     #[doc(alias = "wcshdo")]
     pub fn to_header(&self) -> Result<Vec<[u8; 80]>, Error> {
         self.to_header_with(&WriteOptions::new())
@@ -221,18 +225,16 @@ impl Wcs {
         options: &WriteOptions,
         convert: impl FnOnce(&[u8]) -> T,
     ) -> Result<T, Error> {
-        let format = options.digits.map_or(Ok(0), |digits| {
-            // SAFETY: the shim accepts any integers.
-            match unsafe {
-                native::wcsr_header_write_format(digits.into(), options.exponent.into())
-            } {
-                0 => Err(Error::invalid(
-                    "significant_digits",
-                    "needs to be between 12 and 17",
-                )),
-                format => Ok(format),
-            }
-        })?;
+        let format =
+            options.digits.map_or(Ok(0), |digits| {
+                match native::wcsr_header_write_format(digits.into(), options.exponent.into()) {
+                    0 => Err(Error::invalid(
+                        "significant_digits",
+                        "needs to be between 12 and 17",
+                    )),
+                    format => Ok(format),
+                }
+            })?;
         let columns = self.pixel_list_columns();
         if self.image_array_column().is_none()
             && columns.iter().any(Option::is_some)
@@ -276,7 +278,7 @@ impl Wcs {
                 "keywords",
                 "have a text with quotes that is too long for a card",
             )),
-            _ => Err(ffi::wcs_error("wcshdo", status, error)),
+            _ => Err(WCS.error("wcshdo", status, &error).into()),
         };
         // SAFETY: cards is null or was allocated by WCSLIB.
         unsafe { native::wcsr_header_free(cards) };
@@ -319,7 +321,7 @@ mod native {
     pub const LONG_TEXT: c_int = -2;
 
     unsafe extern "C" {
-        pub fn wcsr_header_write_format(digits: c_int, exponent: c_int) -> c_int;
+        pub safe fn wcsr_header_write_format(digits: c_int, exponent: c_int) -> c_int;
         pub fn wcsr_header_write(
             wcs: *mut c_void,
             ctrl: c_int,
@@ -359,6 +361,7 @@ mod tests {
             ("DQ1     = 'TPD.FWD.1:                  INF'", true),
             ("CRPIX1  =                  1.0 / INF", false),
             ("WCSNAME = 'INF'", false),
+            ("WCSNAME = 'Limit: INF'", false),
             ("COMMENT INF", false),
         ] {
             assert_eq!(super::has_non_finite_value(&card(text)), expected, "{text}");

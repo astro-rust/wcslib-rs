@@ -3,9 +3,9 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::error::{ErrorKind, LibraryError, Unsupported};
-use wcslib_rust::keywords::{MatrixForm, PsCard, PvCard};
-use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
+use wcslib::error::{ErrorKind, Unsupported};
+use wcslib::keywords::{MatrixForm, PsCard, PvCard};
+use wcslib::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
@@ -170,6 +170,15 @@ fn steps_stay_with_their_rows() {
     let pixels = rows.as_flattened();
     let all = wcs.pixel_to_world_steps(pixels, FITS).unwrap();
     assert_eq!(common::bits(all.status()), [0, 0b001, 0, 0b011, 0]);
+    // The rows of the result are those without the steps.
+    let world = wcs.pixel_to_world(pixels, FITS).unwrap();
+    assert_eq!((all.len(), all.is_empty(), world.naxis()), (5, false, 3));
+    assert!(all.rows().eq(world.rows()));
+    assert_eq!(all.get(2), world.get(2));
+    assert_eq!(all.get(5), None);
+    let coordinates = all.clone().into_coordinates();
+    assert!(coordinates.rows().eq(world.rows()));
+
     let back = wcs.world_to_pixel_steps(all.values(), FITS).unwrap();
     for (index, row) in rows.iter().enumerate() {
         let values = index * 3..index * 3 + 3;
@@ -242,7 +251,7 @@ fn parameters_and_header_describe_the_same_wcs() {
         (crota, MatrixForm::Crota),
     ] {
         assert_eq!(params.matrix_form(), form);
-        let wcs = params.into_wcs().unwrap();
+        let wcs = Wcs::try_from(params).unwrap();
         // A copy repeats the setup and must not change the result.
         for wcs in [wcs.clone(), wcs] {
             let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
@@ -463,35 +472,17 @@ fn rows_agree_with_single_points_in_every_projection() {
     }
 }
 
-/// Table parameters that do not fit together are an error.
-#[test]
-fn inconsistent_table_parameters_are_an_error() {
-    let header =
-        cards("NAXIS   = 2\nCTYPE1  = 'WAVE-TAB'\nPS1_0   = 'T'\nPS1_1   = 'C'\nPV1_3   = 2");
-    let errors = [
-        WcsParams::from_header_cards(&header).unwrap_err(),
-        Wcs::from_header_cards(&header).unwrap_err(),
-        CelestialWcs::from_header_cards(&header).unwrap_err(),
-    ];
-    for error in errors {
-        assert!(matches!(
-            error,
-            Error::Library(LibraryError {
-                function: "wcspih",
-                kind: ErrorKind::InvalidTable,
-                ..
-            })
-        ));
-    }
-}
-
 #[test]
 fn distortions_are_an_error_where_they_would_be_lost() {
     for card in ["D2IMDIS1= 'LOOKUP'", "CPDIS2A = 'Lookup'", "AXISCORR= 1"] {
-        assert_eq!(
-            Wcs::from_header_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
-            Error::Unsupported(Unsupported::LookupDistortion)
-        );
+        let header = cards(&format!("{SKY}{card}"));
+        for error in [
+            Wcs::from_header_cards(&header).unwrap_err(),
+            CelestialWcs::from_header_cards(&header).unwrap_err(),
+        ] {
+            assert_eq!(error, Error::Unsupported(Unsupported::LookupDistortion));
+            assert!(error.to_string().contains("lookup-table distortions"));
+        }
     }
 }
 

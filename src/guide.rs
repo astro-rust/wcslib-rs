@@ -16,11 +16,11 @@
 //! `[longitude, latitude]` in degrees, also if the header has the latitude first.
 //!
 //! ```
-//! use wcslib_rust::{CelestialWcs, PixelOrigin};
+//! use wcslib::{CelestialWcs, PixelOrigin};
 //!
 //! # let text = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRPIX1  = 100.0", "CRPIX2  = 50.0",
 //! #     "CRVAL1  = 83.63", "CRVAL2  = 22.01", "CDELT1  = -0.01", "CDELT2  = 0.01"];
-//! # let bytes = wcslib_rust::header::cards(text)?.concat();
+//! # let bytes = wcslib::header::cards(text)?.concat();
 //! // `bytes` is the header as a FITS reader returns it, 80 bytes per card.
 //! let wcs = CelestialWcs::from_header_bytes(&bytes)?;
 //! let [ra, dec] = wcs.pixel_to_world_one([99.0, 49.0], PixelOrigin::ZeroBased)?;
@@ -28,7 +28,7 @@
 //!
 //! let [x, y] = wcs.world_to_pixel_one([ra, dec], PixelOrigin::ZeroBased)?;
 //! assert!((x - 99.0).abs() < 1e-9 && (y - 49.0).abs() < 1e-9);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Take the sky plane of a cube
@@ -37,7 +37,7 @@
 //! cube. It is an error if they depend on another axis.
 //!
 //! ```
-//! use wcslib_rust::{PixelOrigin, Wcs};
+//! use wcslib::{PixelOrigin, Wcs};
 //!
 //! let cube = Wcs::builder(3)
 //!     .ctype(["FREQ", "RA---TAN", "DEC--TAN"])
@@ -47,7 +47,7 @@
 //! let sky = cube.celestial()?;
 //! let [ra, dec] = sky.pixel_to_world_one([0.0, 0.0], PixelOrigin::OneBased)?;
 //! assert!((ra - 83.63).abs() < 1e-10 && (dec - 22.01).abs() < 1e-10);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Turn channels into frequencies
@@ -56,7 +56,7 @@
 //! spectral axes to SI units: [`cunit`](WcsParams::cunit) says `Hz`.
 //!
 //! ```
-//! use wcslib_rust::{PixelOrigin, Wcs};
+//! use wcslib::{PixelOrigin, Wcs};
 //!
 //! let cube = Wcs::builder(3)
 //!     .ctype(["RA---TAN", "DEC--TAN", "FREQ"])
@@ -70,7 +70,7 @@
 //! let frequency = spectrum.pixel_to_world(&channels, PixelOrigin::ZeroBased)?;
 //! assert_eq!(spectrum.cunit(), ["Hz"]);
 //! assert!((frequency.values()[3] - 1.403e9).abs() < 1e-3);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Express a spectral axis as a velocity
@@ -79,8 +79,8 @@
 //! chooses the algorithm, here `F2W` for channels of equal width in frequency.
 //!
 //! ```
-//! use wcslib_rust::spectral::SpectralVariable;
-//! use wcslib_rust::{PixelOrigin, Wcs};
+//! use wcslib::spectral::SpectralVariable;
+//! use wcslib::{PixelOrigin, Wcs};
 //!
 //! let mut spectrum = Wcs::builder(1)
 //!     .ctype(["FREQ"])
@@ -92,7 +92,7 @@
 //! assert_eq!(spectrum.ctype(), ["VOPT-F2W"]);
 //! let [velocity] = spectrum.pixel_to_world_one([0.0], PixelOrigin::OneBased)?;
 //! assert!((velocity - 85_663.0).abs() < 1.0); // m/s
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Build a WCS and write its header
@@ -101,7 +101,7 @@
 //! `build`. Use [`WcsParams`] for keywords that the builder does not have.
 //!
 //! ```
-//! use wcslib_rust::Wcs;
+//! use wcslib::Wcs;
 //!
 //! let wcs = Wcs::builder(2)
 //!     .ctype(["RA---TAN", "DEC--TAN"])
@@ -112,7 +112,7 @@
 //!     .build()?;
 //! let cards: Vec<[u8; 80]> = wcs.to_header()?;
 //! assert_eq!(Wcs::from_header_cards(&cards)?.crval(), wcs.crval());
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Repair a non-standard header
@@ -121,7 +121,7 @@
 //! ones use what WCSLIB can interpret and return a report.
 //!
 //! ```
-//! use wcslib_rust::{CelestialWcs, header};
+//! use wcslib::{CelestialWcs, header};
 //!
 //! let cards = header::cards([
 //!     "CTYPE1  = 'RA---TAN'",
@@ -138,7 +138,7 @@
 //! assert!(repairs.accepted[0].card.starts_with("RADECSYS"));
 //! assert!(repairs.rejected[0].card.starts_with("CRPIX01")); // had no effect
 //! assert!(repairs.fixes.is_changed()); // 'DEG' is now 'deg'
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! To choose each step, parse with [`WcsHeader`](crate::header::WcsHeader), then
@@ -158,7 +158,7 @@
 //! A header can describe its pixels several times. [`WcsHeader`](crate::header::WcsHeader) parses it once.
 //!
 //! ```
-//! use wcslib_rust::header::{self, ParseOptions, WcsHeader};
+//! use wcslib::header::{self, ParseOptions, WcsHeader};
 //!
 //! let cards = header::cards([
 //!     "CTYPE1  = 'RA---TAN'",
@@ -171,7 +171,7 @@
 //! assert_eq!(keys, " G"); // a space is the primary
 //! let galactic = header.celestial('G')?; // `wcs('G')` for other axes than the sky
 //! assert_eq!(galactic.longitude_ctype(), "GLON-TAN");
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Use an image with SIP or TPV
@@ -180,7 +180,7 @@
 //! both directions. [`distortion`](crate::distortion) lists the conventions.
 //!
 //! ```
-//! use wcslib_rust::{CelestialWcs, PixelOrigin, header};
+//! use wcslib::{CelestialWcs, PixelOrigin, header};
 //!
 //! let cards = header::cards([
 //!     "CTYPE1  = 'RA---TAN-SIP'",
@@ -198,7 +198,7 @@
 //! let sky = wcs.pixel_to_world_one([300.0, 200.0], PixelOrigin::ZeroBased)?;
 //! let [x, y] = wcs.world_to_pixel_one(sky, PixelOrigin::ZeroBased)?;
 //! assert!((x - 300.0).abs() < 1e-6 && (y - 200.0).abs() < 1e-6);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Load the tables of a `-TAB` axis
@@ -208,8 +208,8 @@
 //! `?` on any error.
 //!
 //! ```
-//! use wcslib_rust::tabular::TableData;
-//! use wcslib_rust::{PixelOrigin, WcsParams, header};
+//! use wcslib::tabular::TableData;
+//! use wcslib::{PixelOrigin, WcsParams, header};
 //!
 //! let cards = header::cards([
 //!     "CTYPE1  = 'WAVE-TAB'",
@@ -227,7 +227,7 @@
 //! let wcs = params.into_wcs()?;
 //! let [wavelength] = wcs.pixel_to_world_one([2.5], PixelOrigin::OneBased)?;
 //! assert!((wavelength - 6.0e-7).abs() < 1e-18);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Transform many positions
@@ -236,7 +236,7 @@
 //! NaN and its [`Status`] says why. The `_into` forms reuse your memory.
 //!
 //! ```
-//! use wcslib_rust::{PixelOrigin, Status, Wcs};
+//! use wcslib::{PixelOrigin, Status, Wcs};
 //!
 //! # let wcs = Wcs::builder(3).ctype(["RA---TAN", "DEC--TAN", "FREQ"]).crval([83.63, 22.01, 1.4e9]).build()?;
 //! // Three axes, so three values per row.
@@ -253,7 +253,7 @@
 //! let (mut output, mut status) = ([0.0; 6], [Status::VALID; 2]);
 //! wcs.pixel_to_world_into(&pixels, PixelOrigin::OneBased, &mut output, &mut status)?;
 //! assert_eq!(output[..3], world.values()[..3]);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! [`CelestialWcs`] has the same methods with `&[[f64; 2]]` for its rows.
@@ -264,7 +264,7 @@
 //! it during a transform. Give each thread a clone.
 //!
 //! ```
-//! use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+//! use wcslib::{CelestialWcs, PixelOrigin, Wcs};
 //!
 //! # let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).build()?;
 //! let wcs = CelestialWcs::try_from(wcs)?;
@@ -278,7 +278,7 @@
 //!     threads.into_iter().map(|thread| thread.join().unwrap()).collect()
 //! });
 //! assert_eq!(parts.len(), 4);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # See the intermediate steps
@@ -287,7 +287,7 @@
 //! projection and on the native sphere of the projection.
 //!
 //! ```
-//! use wcslib_rust::{PixelOrigin, Wcs};
+//! use wcslib::{PixelOrigin, Wcs};
 //!
 //! let wcs = Wcs::builder(2)
 //!     .ctype(["RA---TAN", "DEC--TAN"])
@@ -298,7 +298,7 @@
 //! assert_eq!(steps.intermediate(), [0.0, 1.0]); // degrees in the plane
 //! let [_phi, theta] = steps.native()[0];
 //! assert!((90.0 - theta - 1.0).abs() < 1e-3); // about 1 degree from the pole
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Select and reorder axes
@@ -307,8 +307,8 @@
 //! value says where each new axis comes from.
 //!
 //! ```
-//! use wcslib_rust::axis::AxisKind;
-//! use wcslib_rust::{AxisSelector, Wcs};
+//! use wcslib::axis::AxisKind;
+//! use wcslib::{AxisSelector, Wcs};
 //!
 //! let wcs = Wcs::builder(4)
 //!     .ctype(["STOKES", "FREQ", "GLON-CAR", "GLAT-CAR"])
@@ -317,7 +317,7 @@
 //! assert_eq!(cube.ctype(), ["GLON-CAR", "GLAT-CAR", "FREQ"]);
 //! assert_eq!(origin, [Some(2), Some(3), Some(1)]);
 //! assert_eq!(cube.axes()[2].kind, AxisKind::Spectral);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Replace the WCS of a header
@@ -326,8 +326,8 @@
 //! [`other_cards`](crate::header::WcsHeader::other_cards) has the cards that are not about coordinates.
 //!
 //! ```
-//! use wcslib_rust::header::{self, ParseOptions, WcsHeader};
-//! use wcslib_rust::AxisSelector;
+//! use wcslib::header::{self, ParseOptions, WcsHeader};
+//! use wcslib::AxisSelector;
 //!
 //! # let old = header::cards(["SIMPLE  = T", "OBJECT  = 'M1'", "CTYPE1  = 'DEC--TAN'", "CTYPE2  = 'RA---TAN'"])?;
 //! let header = WcsHeader::parse_cards(&old, &ParseOptions::default())?;
@@ -336,8 +336,8 @@
 //! let mut new = header.other_cards().to_vec();
 //! new.extend(wcs.to_header()?);
 //! # assert!(new.iter().any(|card| card.starts_with(b"OBJECT")));
-//! assert_eq!(wcslib_rust::Wcs::from_header_cards(&new)?.ctype(), ["RA---TAN", "DEC--TAN"]);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! assert_eq!(wcslib::Wcs::from_header_cards(&new)?.ctype(), ["RA---TAN", "DEC--TAN"]);
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! | A written header | |
@@ -352,8 +352,8 @@
 //! [`image`](crate::image) module has all such quantities.
 //!
 //! ```
-//! use wcslib_rust::image::ImageCorners;
-//! use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+//! use wcslib::image::ImageCorners;
+//! use wcslib::{CelestialWcs, PixelOrigin, Wcs};
 //!
 //! let wcs = Wcs::builder(2)
 //!     .ctype(["RA---TAN", "DEC--TAN"])
@@ -368,7 +368,7 @@
 //! let corners = wcs.footprint([1000, 500], ImageCorners::PixelEdges)?;
 //! let [ra, dec] = corners.values()[0]; // of the first pixel
 //! assert!(ra > 83.63 && dec < 22.01);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Cut-out and binned images
@@ -377,8 +377,8 @@
 //! per axis, in the order of the FITS axes. NumPy has the reverse order.
 //!
 //! ```
-//! use wcslib_rust::image::PixelSlice;
-//! use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+//! use wcslib::image::PixelSlice;
+//! use wcslib::{CelestialWcs, PixelOrigin, Wcs};
 //!
 //! # let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.63, 22.01]).cdelt([-0.01, 0.01]);
 //! # let wcs = CelestialWcs::try_from(wcs.build()?)?;
@@ -391,7 +391,7 @@
 //! // Sums of 2 x 2 pixels.
 //! let binned = wcs.slice(&[PixelSlice::new(0.0).step(2.0); 2])?;
 //! assert!((binned.pixel_scales()[0] - 0.02).abs() < 1e-12);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Compare two WCS
@@ -400,8 +400,8 @@
 //! does not compare distortions.
 //!
 //! ```
-//! use wcslib_rust::Wcs;
-//! use wcslib_rust::compare::{CompareOptions, CrpixComparison};
+//! use wcslib::Wcs;
+//! use wcslib::compare::{CompareOptions, CrpixComparison};
 //!
 //! let map = Wcs::builder(2).crpix([1.0, 1.0]).build()?;
 //! let tile = Wcs::builder(2).crpix([-511.0, 1.0]).build()?;
@@ -410,7 +410,7 @@
 //! // Tiles of one map differ by whole pixels.
 //! let tiling = CompareOptions::new().crpix(CrpixComparison::Tiling);
 //! assert!(map.compare(&tile, tiling, 0.0)?);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Read the WCS of an event list
@@ -420,8 +420,8 @@
 //! [`image_array_params`](crate::header::WcsHeader::image_array_params).
 //!
 //! ```
-//! use wcslib_rust::header::{Location, ParseOptions, WcsHeader};
-//! use wcslib_rust::{CelestialWcs, PixelOrigin, Status, header};
+//! use wcslib::header::{Location, ParseOptions, WcsHeader};
+//! use wcslib::{CelestialWcs, PixelOrigin, Status, header};
 //!
 //! let cards = header::cards([
 //!     "XTENSION= 'BINTABLE'",
@@ -441,7 +441,7 @@
 //! let (mut ra, mut dec, mut status) = ([0.0; 2], [0.0; 2], [Status::VALID; 2]);
 //! wcs.pixel_to_world_columns(&x, &y, PixelOrigin::OneBased, &mut ra, &mut dec, &mut status)?;
 //! assert!((ra[0] - 83.63).abs() < 1e-10 && (dec[0] - 22.01).abs() < 1e-10);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Convert units
@@ -450,7 +450,7 @@
 //! standard FITS units. [`translate`](crate::units::translate) corrects common other spellings first.
 //!
 //! ```
-//! use wcslib_rust::units::{self, AmbiguousUnits, Dimension};
+//! use wcslib::units::{self, AmbiguousUnits, Dimension};
 //!
 //! let to_si = units::conversion("km/s", "m/s")?;
 //! assert_eq!(to_si.apply(2.5), 2500.0);
@@ -459,7 +459,7 @@
 //! let unit = units::translate("KM/SEC", AmbiguousUnits::KEEP)?.unit;
 //! assert_eq!(unit, "km/s");
 //! assert_eq!(units::parse(&unit)?.exponent(Dimension::Time), -1.0);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Use a projection on its own
@@ -469,7 +469,7 @@
 //! the sky. Both work without a header.
 //!
 //! ```
-//! use wcslib_rust::projection::{Projection, ProjectionCode};
+//! use wcslib::projection::{Projection, ProjectionCode};
 //!
 //! // Conic equal area, standard parallels at 30 and 60 degrees.
 //! let projection = Projection::builder(ProjectionCode::Coe)
@@ -479,7 +479,7 @@
 //! let plane = projection.native_to_plane(&[[10.0, 50.0]])?;
 //! let native = projection.plane_to_native(plane.values())?;
 //! assert!((native.values()[0][1] - 50.0).abs() < 1e-10);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Measure a separation and position angle
@@ -488,7 +488,7 @@
 //! angles count from north through east.
 //!
 //! ```
-//! use wcslib_rust::sphere::{distance_and_position_angle, offset_by};
+//! use wcslib::sphere::{distance_and_position_angle, offset_by};
 //!
 //! let center = [83.63, 22.01];
 //! let row = distance_and_position_angle(center, &[[83.63, 23.01]])[0];
@@ -605,24 +605,22 @@
 //!
 //! # What is wrapped
 //!
-//! 205 of the 283 functions in WCSLIB's C headers are wrapped or used.
-//!
-//! | WCSLIB header | Module | Functions | In Astropy |
-//! | --- | --- | ---: | --- |
-//! | `wcs.h` | the [crate root](crate), [`axis`](mod@crate::axis), [`compare`](mod@crate::compare), [`keywords`](mod@crate::keywords), [`mixed`](mod@crate::mixed) | 15 of 23 | yes, without `wcsccs` |
-//! | `wcshdr.h` | [`header`](mod@crate::header) | 5 of 7 | yes |
-//! | `wcsfix.h` | [`fix`](mod@crate::fix) | 8 of 10 | yes, without `wcspcx` |
-//! | `wcsunits.h` | [`units`](mod@crate::units) | 3 of 6 | only to repair headers |
-//! | `lin.h` | [`linear`](mod@crate::linear) | 9 of 15 | the matrices |
-//! | `dis.h` | [`distortion`](mod@crate::distortion) | 11 of 17 | only in transforms |
-//! | `cel.h` | [`celestial`](mod@crate::celestial) | 6 of 9 | the parameters |
-//! | `prj.h` | [`projection`](mod@crate::projection) | 90 of 94 | yes |
-//! | `sph.h` | [`sphere`](mod@crate::sphere) | 4 of 4 | no |
-//! | `spc.h`, `spx.h` | [`spectral`](mod@crate::spectral) | 37 of 46 | only in transforms |
-//! | `log.h` | [`logarithmic`](mod@crate::logarithmic) | 2 of 2 | only in transforms |
-//! | `tab.h`, `wtbarr.h` | [`tabular`](mod@crate::tabular) | 9 of 12 | the parameters |
-//! | `fitshdr.h` | [`header::fits_records`](crate::header::fits_records) | 1 of 1 | no |
-//! | `wcserr.h`, `wcsprintf.h` | [`error`](mod@crate::error) | used inside | messages |
+//! | WCSLIB header | Module | In Astropy |
+//! | --- | --- | --- |
+//! | `wcs.h` | the [crate root](crate), [`axis`](mod@crate::axis), [`compare`](mod@crate::compare), [`keywords`](mod@crate::keywords), [`mixed`](mod@crate::mixed) | yes, without `wcsccs` |
+//! | `wcshdr.h` | [`header`](mod@crate::header) | yes |
+//! | `wcsfix.h` | [`fix`](mod@crate::fix) | yes, without `wcspcx` |
+//! | `wcsunits.h` | [`units`](mod@crate::units) | only to repair headers |
+//! | `lin.h` | [`linear`](mod@crate::linear) | the matrices |
+//! | `dis.h` | [`distortion`](mod@crate::distortion) | only in transforms |
+//! | `cel.h` | [`celestial`](mod@crate::celestial) | the parameters |
+//! | `prj.h` | [`projection`](mod@crate::projection) | yes |
+//! | `sph.h` | [`sphere`](mod@crate::sphere) | no |
+//! | `spc.h`, `spx.h` | [`spectral`](mod@crate::spectral) | only in transforms |
+//! | `log.h` | [`logarithmic`](mod@crate::logarithmic) | only in transforms |
+//! | `tab.h`, `wtbarr.h` | [`tabular`](mod@crate::tabular) | the parameters |
+//! | `fitshdr.h` | [`header::fits_records`](crate::header::fits_records) | no |
+//! | `wcserr.h`, `wcsprintf.h` | [`error`](mod@crate::error) | messages |
 //!
 //! Most functions that are left out are deprecated forms of others or belong to the
 //! C structs. Each module lists those of its header. The rest:
@@ -638,5 +636,5 @@
 //! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | Trigonometric functions in degrees, used inside WCSLIB |
 //! | PGSBOX, Fortran wrappers, utility programs | Not part of the C library |
 
-#[allow(unused_imports, reason = "for the links")]
+#[cfg(doc)]
 use crate::{CelestialWcs, Coordinates, Error, PixelOrigin, Status, Wcs, WcsParams};

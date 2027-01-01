@@ -1,0 +1,14 @@
+COMMENT HEALPix paper, H = 4
+CTYPE1  = 'RA---HPX'
+CTYPE2  = 'DEC--HPX'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+PC1_1   =                  0.9
+PC1_2   =                 -0.3
+PC2_1   =                 0.25
+PC2_2   =                  1.1
+CRVAL1  =               150.25
+CRVAL2  =                -35.5
+END

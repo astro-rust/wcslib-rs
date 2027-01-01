@@ -5,8 +5,8 @@
 use std::ffi::c_int;
 
 use crate::error::Error;
-use crate::ffi::ShimError;
-use crate::wcs::{Wcs, check_status};
+use crate::ffi::WCS;
+use crate::wcs::Wcs;
 
 /// How [`Wcs::compare`] treats the reference pixel `CRPIXj`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -62,15 +62,15 @@ impl Wcs {
     /// equal numbers.
     ///
     /// WCSLIB does not compare distortions. A lookup table with NaN, for
-    /// positions without coordinates, does not equal its own copy. If a header gives a parameter
-    /// `PVi_m` or `PSi_m` twice with different values, its WCS does not even
-    /// equal itself. The setters refuse such parameters.
+    /// positions without coordinates, does not equal its own copy. If a header
+    /// gives a parameter `PVi_m` or `PSi_m` twice with different values, its WCS
+    /// does not even equal itself. The setters refuse such parameters.
     ///
     /// ```
-    /// use wcslib_rust::compare::{CompareOptions, CrpixComparison};
-    /// use wcslib_rust::WcsParams;
+    /// use wcslib::compare::{CompareOptions, CrpixComparison};
+    /// use wcslib::WcsParams;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let map = WcsParams::new(2)?;
     /// let mut tile = map.clone();
     /// tile.set_crpix(&[-512.0, 0.0])?;
@@ -98,7 +98,7 @@ impl Wcs {
         }
         let mut equal = 0;
         // SAFETY: both structs are set up and only read.
-        let status = unsafe {
+        WCS.call("wcscompare", |_| unsafe {
             native::wcsr_ops_compare(
                 self.as_ptr(),
                 other.as_ptr(),
@@ -108,8 +108,7 @@ impl Wcs {
                 tolerance,
                 &mut equal,
             )
-        };
-        check_status("wcscompare", status, ShimError::new())?;
+        })?;
         Ok(equal != 0)
     }
 }

@@ -4,11 +4,11 @@
 mod common;
 
 use common::{cards, wcslib_test_text};
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer, IncompleteTriplet, SplitCdOptions};
-use wcslib_rust::keywords::PvCard;
-use wcslib_rust::units::AmbiguousUnits;
-use wcslib_rust::{Error, PixelOrigin, WcsParams};
+use wcslib::error::ErrorKind;
+use wcslib::fix::{FixOptions, FixOutcome, Fixer, IncompleteTriplet, SplitCdOptions};
+use wcslib::keywords::PvCard;
+use wcslib::units::AmbiguousUnits;
+use wcslib::{Error, PixelOrigin, WcsParams};
 
 fn parse(text: &str) -> WcsParams {
     WcsParams::from_header_cards(&cards(text)).unwrap()
@@ -219,6 +219,24 @@ fn units_and_cd_matrix() {
     assert_eq!(params.cunit(), ["km/S", ""]);
     assert!(params.fix_units(AmbiguousUnits::AS_TIME).is_changed());
     assert_eq!(params.cunit(), ["km/s", ""]);
+
+    // The whole repair has the same choice.
+    for (options, unit) in [
+        (FixOptions::new(), "km/S"),
+        (
+            FixOptions::new().ambiguous_units(AmbiguousUnits::AS_TIME),
+            "km/s",
+        ),
+    ] {
+        let mut params = parse("CTYPE1  = 'X       '\nCUNIT1  = 'KM/S    '");
+        let report = params.fix(&options).unwrap();
+        assert_eq!(params.cunit(), [unit]);
+        let changed: Vec<Fixer> = (&report)
+            .into_iter()
+            .filter_map(|(fixer, outcome)| outcome.is_changed().then_some(fixer))
+            .collect();
+        assert_eq!(changed, [Fixer::Unit]);
+    }
 
     // One option per letter.
     for (letter, unit, this) in [

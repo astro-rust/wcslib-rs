@@ -6,10 +6,10 @@
 //! [`into_wcs`](WcsParams::into_wcs). Astropy does the same in `WCS(header, fix=True)`.
 //!
 //! ```
-//! use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer};
-//! use wcslib_rust::WcsParams;
+//! use wcslib::fix::{FixOptions, FixOutcome, Fixer};
+//! use wcslib::WcsParams;
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let mut header = String::new();
 //! for card in [
 //!     "WCSAXES = 3",
@@ -81,12 +81,18 @@
 
 use std::ffi::c_int;
 use std::fmt;
+use std::iter::Zip;
 use std::ops::Index;
+use std::slice;
 
-use crate::error::{Error, ErrorKind, LibraryError};
-use crate::ffi::{self, ShimError};
+use crate::error::Error;
+#[cfg(doc)]
+use crate::error::ErrorKind;
+use crate::ffi::{ShimError, status_codes};
 use crate::params::{WcsParams, check_count};
 use crate::units::AmbiguousUnits;
+
+status_codes!(CODES, wcsr_fix_kind, wcsr_fix_text);
 
 /// A repair function of WCSLIB.
 ///
@@ -123,6 +129,7 @@ impl Fixer {
     ];
 
     /// The name of the WCSLIB function, for example `datfix`.
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Cd => "cdfix",
@@ -172,11 +179,13 @@ pub enum FixOutcome {
 
 impl FixOutcome {
     /// Whether the fixer succeeded and changed values.
+    #[must_use]
     pub fn is_changed(&self) -> bool {
         matches!(self, Self::Changed { .. })
     }
 
     /// The error of a failed fixer.
+    #[must_use]
     pub fn error(&self) -> Option<&Error> {
         match self {
             Self::Failed { error } => Some(error),
@@ -208,8 +217,9 @@ pub struct FixReport {
 
 impl FixReport {
     /// All outcomes in the order in which the fixers ran.
-    pub fn iter(&self) -> impl Iterator<Item = (Fixer, &FixOutcome)> {
-        Fixer::ALL.iter().copied().zip(&self.outcomes)
+    #[must_use]
+    pub fn iter(&self) -> FixReportIter<'_> {
+        FixReportIter(Fixer::ALL.iter().zip(&self.outcomes))
     }
 
     /// Whether any fixer succeeded and changed values.
@@ -229,12 +239,30 @@ impl FixReport {
 
 impl<'a> IntoIterator for &'a FixReport {
     type Item = (Fixer, &'a FixOutcome);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
+    type IntoIter = FixReportIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.iter().collect::<Vec<_>>().into_iter()
+        self.iter()
     }
 }
+
+/// Iterator over a [`FixReport`], made by [`FixReport::iter`].
+#[derive(Debug, Clone)]
+pub struct FixReportIter<'a>(Zip<slice::Iter<'a, Fixer>, slice::Iter<'a, FixOutcome>>);
+
+impl<'a> Iterator for FixReportIter<'a> {
+    type Item = (Fixer, &'a FixOutcome);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(&fixer, outcome)| (fixer, outcome))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for FixReportIter<'_> {}
 
 impl Index<Fixer> for FixReport {
     type Output = FixOutcome;
@@ -247,7 +275,7 @@ impl Index<Fixer> for FixReport {
 impl fmt::Display for FixReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut empty = true;
-        for (fixer, outcome) in self.iter() {
+        for (fixer, outcome) in self {
             if matches!(
                 outcome,
                 FixOutcome::Changed { .. } | FixOutcome::Failed { .. }
@@ -269,8 +297,8 @@ impl fmt::Display for FixReport {
 /// Options of [`WcsParams::fix`].
 ///
 /// ```
-/// use wcslib_rust::fix::FixOptions;
-/// use wcslib_rust::units::AmbiguousUnits;
+/// use wcslib::fix::FixOptions;
+/// use wcslib::units::AmbiguousUnits;
 ///
 /// let options = FixOptions::new()
 ///     .ambiguous_units(AmbiguousUnits::AS_TIME)
@@ -507,10 +535,10 @@ impl WcsParams {
     /// an error they stay as they were.
     ///
     /// ```
-    /// use wcslib_rust::fix::SplitCdOptions;
-    /// use wcslib_rust::WcsParams;
+    /// use wcslib::fix::SplitCdOptions;
+    /// use wcslib::WcsParams;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let (sin, cos) = 30_f64.to_radians().sin_cos();
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
@@ -542,21 +570,17 @@ impl WcsParams {
         let mut copy = self.try_clone()?;
         let mut angles = [0.0; 2];
         let mut celestial = 0;
-        let mut error = ShimError::new();
-        // SAFETY: copy owns an initialized struct, the others are local.
-        let status = unsafe {
+        // SAFETY: copy owns an initialized struct. angles has two elements.
+        CODES.call("wcspcx", |error| unsafe {
             native::wcsr_split_cd(
                 copy.as_mut_ptr(),
                 options.recompose_pc.into(),
                 options.permute_axes.into(),
                 angles.as_mut_ptr(),
                 &mut celestial,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(library_error("wcspcx", status, error).into());
-        }
+        })?;
         *self = copy;
         Ok((celestial != 0).then_some(angles))
     }
@@ -599,42 +623,29 @@ impl WcsParams {
                 &mut error,
             )
         };
-        // SAFETY: the shim returns a constant.
-        if status == unsafe { native::wcsr_fix_no_change() } {
-            FixOutcome::NoChange
-        } else if status == 0 {
+        if status == native::wcsr_fix_no_change() {
+            return FixOutcome::NoChange;
+        }
+        let report = CODES.error(fixer.name(), status, &error);
+        if status == 0 {
             FixOutcome::Changed {
-                message: library_error(fixer.name(), status, error).message,
+                message: report.message,
             }
         } else {
             FixOutcome::Failed {
-                error: library_error(fixer.name(), status, error).into(),
+                error: report.into(),
             }
         }
     }
 }
 
-/// The message and kind of a status of `wcsfix.h`.
-fn library_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
-    // SAFETY: the shim accepts any integer and returns a static string.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_fix_kind(status)),
-            ffi::status_text(native::wcsr_fix_text(status)),
-        )
-    };
-    error.into_library_error(function, kind, status, &text)
-}
-
 mod native {
-    use std::ffi::{c_char, c_double, c_int, c_void};
+    use std::ffi::{c_double, c_int, c_void};
 
     use crate::ffi::ShimError;
 
     unsafe extern "C" {
-        pub fn wcsr_fix_kind(status: c_int) -> c_int;
-        pub fn wcsr_fix_text(status: c_int) -> *const c_char;
-        pub fn wcsr_fix_no_change() -> c_int;
+        pub safe fn wcsr_fix_no_change() -> c_int;
         pub fn wcsr_fix(
             wcs: *mut c_void,
             fixer: c_int,
@@ -668,7 +679,7 @@ mod tests {
         params.set_ctype(&["RA---GLS", "DEC--GLS"]).unwrap();
         assert!(params.fix_projection().is_changed());
         // SAFETY: params owns an initialized struct.
-        let (_, text) = ffi::capture(|| unsafe { wcsprt(params.as_ptr()) }).unwrap();
+        let (_, text) = crate::ffi::capture(|| unsafe { wcsprt(params.as_ptr()) }).unwrap();
         assert!(text.contains("UNINITIALIZED"), "{text}");
     }
 }

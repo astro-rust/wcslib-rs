@@ -5,31 +5,47 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call: # by release.yml
 
 permissions:
   contents: read
 
+# The names of the jobs are required checks in .github/rulesets/main.json.
 jobs:
   native:
-    name: Native (${{ matrix.runner }})
+    name: Native (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15, windows-2022]
+        include:
+          - name: Linux x86-64
+            runner: ubuntu-24.04
+          # `char` is unsigned here.
+          - name: Linux ARM64
+            runner: ubuntu-24.04-arm
+          - name: macOS ARM64
+            runner: macos-15
+          - name: Windows MSVC
+            runner: windows-2022
+          - name: Windows GNU
+            runner: windows-2022
+            toolchain: stable-x86_64-pc-windows-gnu
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain || 'stable' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install ${{ matrix.toolchain || 'stable' }} --profile minimal
       # With the examples of the documentation.
-      - run: cargo +stable test --locked --workspace
-      - run: cargo +stable run --locked --example pixel_to_sky
-      - run: cargo +stable run --locked --example build_wcs
-      - run: cargo +stable run --locked --example repair_header
-      - run: cargo +stable run --locked --example throughput -- 1000
+      - run: cargo test --locked --workspace
+      - run: cargo run --locked --example pixel_to_sky
+      - run: cargo run --locked --example build_wcs
+      - run: cargo run --locked --example repair_header
+      - run: cargo run --locked --example throughput -- 1000
 
   checks:
     name: Lint, docs and packages
@@ -62,7 +78,33 @@ jobs:
       - run: uv run --locked python scripts/check-readme.py
       - run: uv run --locked python scripts/check-shim.py
       - run: uv run --locked cargo test --locked --test 'astropy*' -- --ignored
+      - run: uv run --locked python validation/compare.py
       - run: uv run --locked python scripts/check-package.py
+
+  system:
+    name: System library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      WCSLIB_SYSTEM_HAS_FIXES: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      # As in the README.
+      - working-directory: wcslib-src/wcslib
+        run: |
+          touch configure
+          ./configure --prefix="$RUNNER_TEMP/wcslib" --disable-fortran --disable-flex \
+              --without-pgplot --without-cfitsio
+          make && make install
+      - run: cargo test --locked --no-default-features
+        env:
+          PKG_CONFIG_PATH: ${{ runner.temp }}/wcslib/lib/pkgconfig
+          LD_LIBRARY_PATH: ${{ runner.temp }}/wcslib/lib
 
   sanitizers:
     name: Sanitizers

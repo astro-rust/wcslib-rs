@@ -22,10 +22,10 @@
 //! columns of a FITS table.
 //!
 //! ```
-//! use wcslib_rust::keywords::TimeKeywords;
-//! use wcslib_rust::WcsParams;
+//! use wcslib::keywords::TimeKeywords;
+//! use wcslib::WcsParams;
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let mut params = WcsParams::new(2)?;
 //! params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
 //! params.set_cname(&["Right ascension", "Declination"])?;
@@ -53,7 +53,7 @@
 use std::ffi::{c_char, c_int};
 
 use crate::error::Error;
-use crate::ffi::{self, FIELD, ShimError};
+use crate::ffi::{self, FIELD, WCS};
 use crate::params::{Keyword, WcsParams, axis_texts, check_count, check_stored, keyword, slice};
 
 /// The form in which the linear transformation is given.
@@ -103,6 +103,7 @@ macro_rules! axis_optional_doubles {
         $(#[$doc])*
         ///
         /// One element per axis, `None` if the value is not given.
+        #[must_use]
         pub fn $get(&self) -> Vec<Option<f64>> {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const f64;
@@ -215,12 +216,18 @@ macro_rules! keyword_group {
                 }
             }
 
-            /// Write all values, or none if one is invalid.
-            fn write(&self, params: &mut WcsParams) -> Result<(), Error> {
+            /// Write all values, or none if one is invalid. `prepare` runs
+            /// between the checks and the first change.
+            fn write(
+                &self,
+                params: &mut WcsParams,
+                prepare: impl FnOnce(&mut WcsParams) -> Result<(), Error>,
+            ) -> Result<(), Error> {
                 unsafe extern "C" {
                     $(fn $c_set(wcs: *mut std::ffi::c_void, value: <$type as Value>::Raw);)*
                 }
                 $(let $field = self.$field.check(keyword!($field))?;)*
+                prepare(params)?;
                 // SAFETY: params owns a valid struct, borrowed exclusively.
                 // Text arguments point to the FIELD characters that the shim
                 // copies.
@@ -490,6 +497,7 @@ impl WcsParams {
     /// Number of the binary-table column with the image arrays that this WCS
     /// describes, counted from 1.
     #[doc(alias = "colnum")]
+    #[must_use]
     pub fn image_array_column(&self) -> Option<usize> {
         // SAFETY: self owns a valid struct.
         column(unsafe { native::wcsr_get_colnum(self.as_ptr()) })
@@ -537,6 +545,7 @@ impl WcsParams {
     }
 
     /// Read the time keywords.
+    #[must_use]
     pub fn time_keywords(&self) -> TimeKeywords {
         TimeKeywords::read(self)
     }
@@ -545,13 +554,15 @@ impl WcsParams {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidArgument`] and changes nothing if a text is
-    /// longer than 68 characters or not printable ASCII.
+    /// Returns [`Error::InvalidArgument`] and changes nothing if a number is NaN
+    /// or infinite, or a text is longer than 68 characters or not printable
+    /// ASCII.
     pub fn set_time_keywords(&mut self, keywords: &TimeKeywords) -> Result<(), Error> {
-        keywords.write(self)
+        keywords.write(self, |_| Ok(()))
     }
 
     /// Read the position of the observer.
+    #[must_use]
     pub fn observer_keywords(&self) -> ObserverKeywords {
         ObserverKeywords::read(self)
     }
@@ -562,10 +573,11 @@ impl WcsParams {
     ///
     /// As for [`Self::set_time_keywords`].
     pub fn set_observer_keywords(&mut self, keywords: &ObserverKeywords) -> Result<(), Error> {
-        keywords.write(self)
+        keywords.write(self, |_| Ok(()))
     }
 
     /// Read the velocities and frames that belong to a spectral axis.
+    #[must_use]
     pub fn spectral_frame_keywords(&self) -> SpectralFrameKeywords {
         SpectralFrameKeywords::read(self)
     }
@@ -579,11 +591,12 @@ impl WcsParams {
         &mut self,
         keywords: &SpectralFrameKeywords,
     ) -> Result<(), Error> {
-        keywords.write(self)
+        keywords.write(self, |_| Ok(()))
     }
 
     /// Read the keywords for the Sun and bodies in the Solar System.
     #[doc(alias = "aux")]
+    #[must_use]
     pub fn aux_keywords(&self) -> AuxKeywords {
         AuxKeywords::read(self)
     }
@@ -593,7 +606,8 @@ impl WcsParams {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Library`] if WCSLIB cannot allocate.
+    /// Returns [`Error::InvalidArgument`] and changes nothing if a number is NaN
+    /// or infinite, and [`Error::Library`] if WCSLIB cannot allocate.
     #[doc(alias = "wcsauxi")]
     pub fn set_aux_keywords(&mut self, keywords: &AuxKeywords) -> Result<(), Error> {
         if *keywords == AuxKeywords::default() {
@@ -601,13 +615,12 @@ impl WcsParams {
             unsafe { native::wcsr_detach_aux(self.as_mut_ptr()) };
             return Ok(());
         }
-        let mut error = ShimError::new();
-        // SAFETY: self owns a valid struct, error is a local value.
-        let status = unsafe { native::wcsr_attach_aux(self.as_mut_ptr(), &mut error) };
-        if status != 0 {
-            return Err(ffi::wcs_error("wcsauxi", status, error));
-        }
-        keywords.write(self)
+        keywords.write(self, |params| {
+            // SAFETY: params owns a valid struct, borrowed exclusively.
+            WCS.call("wcsauxi", |error| unsafe {
+                native::wcsr_attach_aux(params.as_mut_ptr(), error)
+            })
+        })
     }
 }
 

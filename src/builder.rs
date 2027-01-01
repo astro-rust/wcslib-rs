@@ -25,9 +25,9 @@ impl Wcs {
     /// Describe a WCS with `naxis` axes by its keyword values.
     ///
     /// ```
-    /// use wcslib_rust::{PixelOrigin, Wcs};
+    /// use wcslib::{PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2)
     ///     .ctype(["RA---TAN", "DEC--TAN"])
     ///     .crpix([512.5, 512.5])
@@ -195,7 +195,8 @@ impl WcsBuilder {
     ///
     /// Returns the first error of an earlier call, which is
     /// [`Error::InvalidArgument`] for a wrong number of axes or values, for
-    /// values that are not finite and for invalid text, or an error of [`WcsParams::into_wcs`].
+    /// values that are not finite and for invalid text, or an error of
+    /// [`WcsParams::into_wcs`].
     pub fn build(self) -> Result<Wcs, Error> {
         self.into_params()?.into_wcs()
     }

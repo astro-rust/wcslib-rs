@@ -9,6 +9,7 @@
 // C macro (wcsr.h)      Rust macro         getter, setter
 // WCSR_DOUBLE           double!            f64, f64
 // WCSR_DOUBLE           optional_double!   Option<f64>, Option<f64> (UNDEFINED)
+// WCSR_DOUBLE           rest_value!        Option<f64>, Option<f64> (zero)
 // WCSR_AXIS_DOUBLES     axis_doubles!      &[f64], &[f64] of naxis values
 // WCSR_TEXT             text!              &str, &str
 // WCSR_AXIS_TEXTS       axis_texts!        Vec<&str>, &[impl AsRef<str>]
@@ -19,17 +20,18 @@
 use std::collections::HashSet;
 use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
-use std::ptr::{self, NonNull};
+use std::ptr::NonNull;
 
 use crate::alternate::Alternate;
 use crate::error::Error;
-use crate::ffi::{self, FIELD, ShimError};
+use crate::ffi::{self, FIELD, WCS};
 use crate::keywords::{MatrixForm, PsCard, PvCard};
 use crate::wcs::Wcs;
 
 macro_rules! double {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
         $(#[$doc])*
+        #[must_use]
         pub fn $get(&self) -> f64 {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> f64;
@@ -61,6 +63,7 @@ macro_rules! optional_double {
         $(#[$doc])*
         ///
         /// `None` if the value is not given.
+        #[must_use]
         pub fn $get(&self) -> Option<f64> {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> f64;
@@ -88,9 +91,46 @@ macro_rules! optional_double {
     };
 }
 
+macro_rules! rest_value {
+    ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
+        $(#[$doc])*
+        ///
+        /// `None` if the value is not given, for which WCSLIB has zero.
+        #[must_use]
+        pub fn $get(&self) -> Option<f64> {
+            unsafe extern "C" {
+                fn $c_get(wcs: *const std::ffi::c_void) -> f64;
+            }
+            // SAFETY: self owns a valid struct.
+            Some(unsafe { $c_get(self.as_ptr()) }).filter(|&value| value != 0.0)
+        }
+
+        #[doc = concat!("Set or remove the value of [`Self::", stringify!($get), "`].")]
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error::InvalidArgument`](crate::Error::InvalidArgument)
+        /// unless the value is positive and finite.
+        pub fn $set(&mut self, value: Option<f64>) -> Result<(), crate::Error> {
+            unsafe extern "C" {
+                fn $c_set(wcs: *mut std::ffi::c_void, value: f64);
+            }
+            crate::params::check(
+                value.is_none_or(|value| value > 0.0 && value.is_finite()),
+                stringify!($get),
+                "must be positive and finite",
+            )?;
+            // SAFETY: self owns a valid struct, borrowed exclusively.
+            unsafe { $c_set(self.as_mut_ptr(), value.unwrap_or(0.0)) };
+            Ok(())
+        }
+    };
+}
+
 macro_rules! axis_doubles {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
         $(#[$doc])*
+        #[must_use]
         pub fn $get(&self) -> &[f64] {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const f64;
@@ -124,6 +164,7 @@ macro_rules! text {
         $(#[$doc])*
         ///
         /// Empty if the value is not given.
+        #[must_use]
         pub fn $get(&self) -> &str {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const std::ffi::c_char;
@@ -157,6 +198,7 @@ macro_rules! axis_texts {
         $(#[$doc])*
         ///
         /// Empty text means that the value is not given.
+        #[must_use]
         pub fn $get(&self) -> Vec<&str> {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const std::ffi::c_char;
@@ -277,9 +319,9 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// [`Wcs::builder`] is shorter for a new WCS with the common keywords.
 ///
 /// ```
-/// use wcslib_rust::{PixelOrigin, WcsParams};
+/// use wcslib::{PixelOrigin, WcsParams};
 ///
-/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// # fn main() -> Result<(), wcslib::Error> {
 /// let mut params = WcsParams::new(2)?;
 /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
 /// params.set_crpix(&[1.0, 1.0])?;
@@ -315,20 +357,18 @@ impl WcsParams {
     #[doc(alias = "wcsinit")]
     pub fn new(naxis: usize) -> Result<Self, Error> {
         ffi::init()?;
-        // SAFETY: the shim returns a constant.
-        let limit = unsafe { native::wcsr_max_axes() };
         let count = c_int::try_from(naxis)
             .ok()
-            .filter(|count| (1..=limit).contains(count))
+            .filter(|count| (1..=ffi::max_axes()).contains(count))
             .ok_or(Error::invalid(
                 "naxis",
                 "is outside the range of WCSLIB, 1 to 31",
             ))?;
-        let mut output = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: both pointers refer to local values.
-        let status = unsafe { native::wcsr_new(count, &mut output, &mut error) };
-        Self::adopt("wcsinit", status, output, error)
+        // SAFETY: the number of axes is in range.
+        let native = WCS.construct("wcsinit", |output, error| unsafe {
+            native::wcsr_new(count, output, error)
+        })?;
+        Ok(Self { native })
     }
 
     /// Deep copy of a struct, which the caller keeps. Wraps `wcssub`.
@@ -337,26 +377,11 @@ impl WcsParams {
     ///
     /// `source` must point to an initialized `struct wcsprm`.
     pub(crate) unsafe fn copy_from_ptr(source: *const c_void) -> Result<Self, Error> {
-        let mut output = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: the caller guarantees source, the others are local values.
-        let status = unsafe { native::wcsr_copy(source, &mut output, &mut error) };
-        Self::adopt("wcssub", status, output, error)
-    }
-
-    fn adopt(
-        function: &'static str,
-        status: c_int,
-        output: *mut c_void,
-        error: ShimError,
-    ) -> Result<Self, Error> {
-        match status {
-            0 => NonNull::new(output)
-                .map(|native| Self { native })
-                .ok_or(Error::Allocation),
-            native::NO_MEMORY => Err(Error::Allocation),
-            _ => Err(ffi::wcs_error(function, status, error)),
-        }
+        // SAFETY: guaranteed by the caller.
+        let native = WCS.construct("wcssub", |output, error| unsafe {
+            native::wcsr_copy(source, output, error)
+        })?;
+        Ok(Self { native })
     }
 
     /// Take ownership of a struct allocated by the shim.
@@ -407,12 +432,10 @@ impl WcsParams {
     #[doc(alias = "wcsset")]
     pub fn into_wcs(mut self) -> Result<Wcs, Error> {
         self.check_conventions()?;
-        let mut error = ShimError::new();
-        // SAFETY: self owns an initialized struct, error is a local value.
-        let status = unsafe { native::wcsr_set(self.as_mut_ptr(), &mut error) };
-        if status != 0 {
-            return Err(ffi::wcs_error("wcsset", status, error));
-        }
+        // SAFETY: self owns an initialized struct.
+        WCS.call("wcsset", |error| unsafe {
+            native::wcsr_set(self.as_mut_ptr(), error)
+        })?;
         Ok(Wcs::from_set_params(self))
     }
 
@@ -431,6 +454,7 @@ impl WcsParams {
 
     /// Number of pixel and world axes.
     #[doc(alias = "WCSAXES")]
+    #[must_use]
     pub fn naxis(&self) -> usize {
         // SAFETY: self owns an initialized struct.
         let naxis = unsafe { native::wcsr_get_naxis(self.as_ptr()) };
@@ -509,62 +533,28 @@ impl WcsParams {
         wcsr_get_latpole,
         wcsr_set_latpole
     );
-    /// Rest frequency in Hz, `RESTFRQ`.
-    ///
-    /// `None` if the value is not given, for which WCSLIB has zero.
-    #[doc(alias = "RESTFRQ")]
-    pub fn restfrq(&self) -> Option<f64> {
-        // SAFETY: self owns a valid struct.
-        Some(unsafe { native::wcsr_get_restfrq(self.as_ptr()) }).filter(|&value| value != 0.0)
-    }
-
-    /// Set or remove the value of [`Self::restfrq`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidArgument`] unless the value is positive and
-    /// finite.
-    pub fn set_restfrq(&mut self, value: Option<f64>) -> Result<(), Error> {
-        check(
-            value.is_none_or(|value| value > 0.0 && value.is_finite()),
-            "restfrq",
-            "must be positive and finite",
-        )?;
-        // SAFETY: self owns a valid struct, borrowed exclusively.
-        unsafe { native::wcsr_set_restfrq(self.as_mut_ptr(), value.unwrap_or(0.0)) };
-        Ok(())
-    }
-
-    /// Rest wavelength in vacuum in m, `RESTWAV`.
-    ///
-    /// `None` if the value is not given, for which WCSLIB has zero.
-    #[doc(alias = "RESTWAV")]
-    pub fn restwav(&self) -> Option<f64> {
-        // SAFETY: self owns a valid struct.
-        Some(unsafe { native::wcsr_get_restwav(self.as_ptr()) }).filter(|&value| value != 0.0)
-    }
-
-    /// Set or remove the value of [`Self::restwav`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidArgument`] unless the value is positive and
-    /// finite.
-    pub fn set_restwav(&mut self, value: Option<f64>) -> Result<(), Error> {
-        check(
-            value.is_none_or(|value| value > 0.0 && value.is_finite()),
-            "restwav",
-            "must be positive and finite",
-        )?;
-        // SAFETY: self owns a valid struct, borrowed exclusively.
-        unsafe { native::wcsr_set_restwav(self.as_mut_ptr(), value.unwrap_or(0.0)) };
-        Ok(())
-    }
+    rest_value!(
+        /// Rest frequency in Hz, `RESTFRQ`.
+        #[doc(alias = "RESTFRQ")]
+        restfrq,
+        set_restfrq,
+        wcsr_get_restfrq,
+        wcsr_set_restfrq
+    );
+    rest_value!(
+        /// Rest wavelength in vacuum in m, `RESTWAV`.
+        #[doc(alias = "RESTWAV")]
+        restwav,
+        set_restwav,
+        wcsr_get_restwav,
+        wcsr_set_restwav
+    );
 
     /// AIPS velocity code `VELREF`.
     ///
     /// `None` if the value is not given, for which WCSLIB has zero.
     #[doc(alias = "VELREF")]
+    #[must_use]
     pub fn velref(&self) -> Option<i32> {
         // SAFETY: self owns an initialized struct.
         Some(unsafe { native::wcsr_get_velref(self.as_ptr()) }).filter(|&value| value != 0)
@@ -573,7 +563,8 @@ impl WcsParams {
     /// Set or remove the value of [`Self::velref`].
     ///
     /// The code is a reference frame from 1 to 7, plus 256 for a radio
-    /// velocity. 256 alone is a radio velocity without a frame. See `spcaips` in `spc.h`.
+    /// velocity. 256 alone is a radio velocity without a frame. See
+    /// [`translate_aips`](crate::spectral::translate_aips) for the frames.
     ///
     /// # Errors
     ///
@@ -625,6 +616,7 @@ impl WcsParams {
 
     /// Key of the representation that the values belong to.
     #[doc(alias = "alt")]
+    #[must_use]
     pub fn alternate(&self) -> Alternate {
         // SAFETY: self owns an initialized struct.
         Alternate::from_native(unsafe { native::wcsr_get_alt(self.as_ptr()) })
@@ -648,6 +640,7 @@ impl WcsParams {
 
     /// The form that [`Self::into_wcs`] uses for the linear transformation.
     #[doc(alias = "altlin")]
+    #[must_use]
     pub fn matrix_form(&self) -> MatrixForm {
         let altlin = self.altlin();
         if altlin & native::PC != 0 {
@@ -666,11 +659,20 @@ impl WcsParams {
         unsafe { native::wcsr_get_altlin(self.as_ptr()) }
     }
 
+    /// Use this form of the linear transformation, whose setter returned `status`.
+    fn use_form(&mut self, status: c_int, altlin: c_int) -> Result<(), Error> {
+        check_stored(status)?;
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_set_altlin(self.as_mut_ptr(), altlin) };
+        Ok(())
+    }
+
     /// The matrix `PCi_j` in row-major order, `naxis * naxis` values.
     ///
     /// Before [`Self::into_wcs`] it is the unit matrix if the header uses another
     /// form. Afterwards it is the matrix in use.
     #[doc(alias = "PC")]
+    #[must_use]
     pub fn pc(&self) -> &[f64] {
         // SAFETY: the member holds naxis * naxis values, unchanged while
         // self is borrowed.
@@ -684,18 +686,16 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// finite values.
     pub fn set_pc(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        let keyword = keyword!(pc);
-        keyword.check_matrix(matrix.len(), self.naxis())?;
-        keyword.check_finite(matrix)?;
+        keyword!(pc).check_matrix(matrix.len(), self.naxis())?;
+        keyword!(pc).check_finite(matrix)?;
         // SAFETY: matrix has the values that the shim copies.
-        check_stored(unsafe { native::wcsr_set_pc(self.as_mut_ptr(), matrix.as_ptr()) })?;
-        // SAFETY: self owns an initialized struct.
-        unsafe { native::wcsr_set_altlin(self.as_mut_ptr(), native::PC) };
-        Ok(())
+        let status = unsafe { native::wcsr_set_pc(self.as_mut_ptr(), matrix.as_ptr()) };
+        self.use_form(status, native::PC)
     }
 
     /// The matrix `CDi_j` in row-major order, if given.
     #[doc(alias = "CD")]
+    #[must_use]
     pub fn cd(&self) -> Option<&[f64]> {
         // SAFETY: as in pc.
         let cd = unsafe { slice(native::wcsr_get_cd(self.as_ptr()), self.naxis().pow(2)) };
@@ -709,20 +709,18 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// finite values.
     pub fn set_cd(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        let keyword = keyword!(cd);
-        keyword.check_matrix(matrix.len(), self.naxis())?;
-        keyword.check_finite(matrix)?;
+        keyword!(cd).check_matrix(matrix.len(), self.naxis())?;
+        keyword!(cd).check_finite(matrix)?;
         // SAFETY: matrix has the values that the shim copies.
-        check_stored(unsafe { native::wcsr_set_cd(self.as_mut_ptr(), matrix.as_ptr()) })?;
-        // SAFETY: self owns an initialized struct.
-        unsafe { native::wcsr_set_altlin(self.as_mut_ptr(), native::CD) };
-        Ok(())
+        let status = unsafe { native::wcsr_set_cd(self.as_mut_ptr(), matrix.as_ptr()) };
+        self.use_form(status, native::CD)
     }
 
     /// The rotation angles `CROTAi` in degrees, if given.
     ///
     /// WCSLIB uses only the angle of the latitude axis.
     #[doc(alias = "CROTA")]
+    #[must_use]
     pub fn crota(&self) -> Option<&[f64]> {
         // SAFETY: the member is null or holds naxis values, unchanged while
         // self is borrowed.
@@ -740,14 +738,31 @@ impl WcsParams {
         keyword!(crota).check_count(angles.len(), self.naxis())?;
         keyword!(crota).check_finite(angles)?;
         // SAFETY: angles has the values that the shim copies.
-        check_stored(unsafe { native::wcsr_set_crota(self.as_mut_ptr(), angles.as_ptr()) })?;
-        // SAFETY: self owns an initialized struct.
-        unsafe { native::wcsr_set_altlin(self.as_mut_ptr(), native::CROTA) };
-        Ok(())
+        let status = unsafe { native::wcsr_set_crota(self.as_mut_ptr(), angles.as_ptr()) };
+        self.use_form(status, native::CROTA)
     }
 
     /// The parameters `PVi_m`.
+    ///
+    /// ```
+    /// use wcslib::WcsParams;
+    /// use wcslib::keywords::PvCard;
+    ///
+    /// # fn main() -> Result<(), wcslib::Error> {
+    /// let mut params = WcsParams::new(2)?;
+    /// params.set_ctype(&["RA---COE", "DEC--COE"])?;
+    /// // Conic with its standard parallels at 30 and 60 degrees.
+    /// let parallels = [
+    ///     PvCard { fits_axis: 2, index: 1, value: 45.0 },
+    ///     PvCard { fits_axis: 2, index: 2, value: 15.0 },
+    /// ];
+    /// params.set_pv(&parallels)?;
+    /// assert_eq!(params.pv(), parallels);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[doc(alias = "PV")]
+    #[must_use]
     pub fn pv(&self) -> Vec<PvCard> {
         // SAFETY: self owns an initialized struct.
         let count = unsafe { native::wcsr_get_npv(self.as_ptr()) };
@@ -813,6 +828,7 @@ impl WcsParams {
 
     /// The parameters `PSi_m`.
     #[doc(alias = "PS")]
+    #[must_use]
     pub fn ps(&self) -> Vec<PsCard> {
         // SAFETY: self owns an initialized struct.
         let count = unsafe { native::wcsr_get_nps(self.as_ptr()) };
@@ -947,16 +963,12 @@ mod native {
 
     use crate::ffi::ShimError;
 
-    /// Status of the shim if it could not allocate.
-    pub const NO_MEMORY: c_int = -1;
-
     // Bits of altlin, fixed by the documentation in wcs.h.
     pub const PC: c_int = 1;
     pub const CD: c_int = 2;
     pub const CROTA: c_int = 4;
 
     unsafe extern "C" {
-        pub fn wcsr_max_axes() -> c_int;
         pub fn wcsr_new(naxis: c_int, output: *mut *mut c_void, error: *mut ShimError) -> c_int;
         pub fn wcsr_copy(
             source: *const c_void,
@@ -979,10 +991,6 @@ mod native {
         pub fn wcsr_set_cd(wcs: *mut c_void, values: *const c_double) -> c_int;
         pub fn wcsr_get_crota(wcs: *const c_void) -> *const c_double;
         pub fn wcsr_set_crota(wcs: *mut c_void, values: *const c_double) -> c_int;
-        pub fn wcsr_get_restfrq(wcs: *const c_void) -> c_double;
-        pub fn wcsr_set_restfrq(wcs: *mut c_void, value: c_double);
-        pub fn wcsr_get_restwav(wcs: *const c_void) -> c_double;
-        pub fn wcsr_set_restwav(wcs: *mut c_void, value: c_double);
         pub fn wcsr_get_velref(wcs: *const c_void) -> c_int;
         pub fn wcsr_set_velref(wcs: *mut c_void, value: c_int);
         pub fn wcsr_get_npv(wcs: *const c_void) -> c_int;

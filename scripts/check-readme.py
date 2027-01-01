@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = "https://docs.rs/wcslib_rust/latest/"
+DOCS = "https://docs.rs/wcslib/latest/"
 LINK = r"^(?://! )?\[([^\]]+)\]: (\S+)$"
 
 
@@ -40,7 +40,7 @@ def main() -> None:
         problems.append(f"only in README.md or src/lib.rs: {sorted(different)}")
 
     commit = output("git", "ls-tree", "HEAD", "wcslib-src/wcslib").split()[2]
-    for name in ("README.md", "wcslib-src/README.md"):
+    for name in ("README.md", "wcslib-src/README.md", "docs/wcslib-fixes.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         if set(re.findall(r"\b[0-9a-f]{40}\b", text)) != {commit}:
             problems.append(f"{name} does not name the WCSLIB commit {commit}")

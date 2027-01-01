@@ -31,6 +31,7 @@ impl Repairs {
     ///
     /// Many standard headers are not: a fixer also derives `MJD-OBS` from
     /// `DATE-OBS`.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.accepted.is_empty() && self.rejected.is_empty() && self.fixes_are_empty()
     }
@@ -67,9 +68,9 @@ macro_rules! lenient_constructors {
         /// See [`Self::from_header_cards_lenient`].
         ///
         /// ```
-        #[doc = concat!("use wcslib_rust::", $type, ";")]
+        #[doc = concat!("use wcslib::", $type, ";")]
         ///
-        /// # fn main() -> Result<(), wcslib_rust::Error> {
+        /// # fn main() -> Result<(), wcslib::Error> {
         /// let header: String = [
         ///     "CTYPE1  = 'RA---TAN'",
         ///     "CTYPE2  = 'DEC--TAN'",
@@ -123,9 +124,9 @@ macro_rules! lenient_constructors {
         /// with [`WcsHeader`](crate::header::WcsHeader).
         ///
         /// ```
-        #[doc = concat!("use wcslib_rust::{", $type, ", header};")]
+        #[doc = concat!("use wcslib::{", $type, ", header};")]
         ///
-        /// # fn main() -> Result<(), wcslib_rust::Error> {
+        /// # fn main() -> Result<(), wcslib::Error> {
         /// let text = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\nPC001001= -1.0";
         /// let cards = header::cards(text.lines())?;
         #[doc = concat!("let (_wcs, repairs) = ", $type, "::from_header_cards_lenient(&cards)?;")]

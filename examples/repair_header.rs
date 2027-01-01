@@ -2,7 +2,7 @@
 //!
 //! Pass the path of a text file with one card per line to check your own header.
 
-use wcslib_rust::{Wcs, header};
+use wcslib::{Wcs, header};
 
 const HEADER: &str = "\
 CTYPE1  = 'RA---GLS'

@@ -12,9 +12,9 @@
 //! - [`Wcs::translate_spectral`]: express the spectral axis of a WCS in another variable.
 //!
 //! ```
-//! use wcslib_rust::spectral::{RestValue, Spectral, SpectralType, SpectralVariable, convert};
+//! use wcslib::spectral::{RestValue, Spectral, SpectralType, SpectralVariable, convert};
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! // The rest wavelength of the 21 cm line
 //! let line = 1.42040575e9;
 //! let wavelength = convert(
@@ -50,8 +50,8 @@
 //!
 //! - the input is not finite,
 //! - WCSLIB rejects it, such as a frequency of zero converted to a wavelength,
-//! - the result is not finite, such as the frequency of a relativistic
-//!   velocity above c.
+//!   or a relativistic velocity above c converted to a frequency,
+//! - the result is not finite.
 //!
 //! There is no check for physical meaning, as in WCSLIB. Negative frequencies
 //! and wavelengths are converted like positive ones. So are values that imply
@@ -82,16 +82,18 @@
 //! `spcperr` and `spxperr` print what `Debug` and [`Error`] show. `spctyp`,
 //! `spcspx`, `spcxps` and `spctrn` are deprecated forms of wrapped functions.
 
-use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
 use std::fmt;
 use std::ptr::{self, NonNull};
 use std::str::FromStr;
 
 use crate::coordinates::{Coordinates, Status};
-use crate::error::{Error, ErrorKind, LibraryError};
-use crate::ffi::{self, ShimError};
+use crate::error::{Error, ErrorKind};
+use crate::ffi::{self, ShimError, status_codes};
 use crate::wcs::Wcs;
+
+status_codes!(SPX, wcsr_spx_kind, wcsr_spx_text);
+status_codes!(SPC, wcsr_spc_kind, wcsr_spc_text);
 
 /// Speed of light in m/s, as in WCSLIB.
 const C: f64 = 299_792_458.0;
@@ -215,13 +217,12 @@ impl fmt::Display for SpectralVariable {
 }
 
 /// Reads the four-letter FITS code.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidArgument`] for an unknown code.
 impl FromStr for SpectralVariable {
     type Err = Error;
 
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] for an unknown code.
     fn from_str(code: &str) -> Result<Self, Error> {
         Self::from_code(code).ok_or(Error::invalid("code", "is not a spectral variable"))
     }
@@ -297,10 +298,7 @@ pub(crate) fn transform(
     mut call: impl FnMut(&[f64], &mut [f64], &mut [u32]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if output.len() != input.len() || status.len() != input.len() {
-        return Err(Error::invalid(
-            "output",
-            "does not match the length of the input",
-        ));
+        return Err(Error::OUTPUT_LENGTH);
     }
     if input.is_empty() {
         return call(input, output, &mut []);
@@ -325,13 +323,7 @@ pub(crate) fn transform(
             call(&buffer[..input.len()], output, stat)?;
         }
         for (((input, output), status), &stat) in input.iter().zip(output).zip(status).zip(&*stat) {
-            *status = Status::of_input(&[*input]);
-            if status.is_valid() {
-                *status = Status::from_wcslib(u32::from(stat != 0));
-            }
-            if status.is_valid() {
-                *status = Status::of_output(&[*output]);
-            }
+            *status = Status::of_row(&[*input], u32::from(stat != 0), &[*output]);
             if !status.is_valid() {
                 *output = f64::NAN;
             }
@@ -402,7 +394,7 @@ fn direct(from: SpectralVariable, to: SpectralVariable) -> Option<usize> {
 /// [`SpectralVariable::is_velocity`]) needs a rest value. Others ignore it.
 ///
 /// ```
-/// use wcslib_rust::spectral::{RestValue, SpectralVariable, convert};
+/// use wcslib::spectral::{RestValue, SpectralVariable, convert};
 ///
 /// // Redshift of the H-alpha line (656.46 nm in vacuum) seen at 700 nm
 /// let redshift = convert(
@@ -412,7 +404,7 @@ fn direct(from: SpectralVariable, to: SpectralVariable) -> Option<usize> {
 ///     &[700.0e-9],
 /// )?;
 /// assert!((redshift.values()[0] - 0.06632).abs() < 1e-5);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 ///
 /// # Errors
@@ -557,16 +549,13 @@ impl Step {
                 stat.as_mut_ptr().cast(),
             )
         };
-        if status == 0 {
-            return Ok(());
-        }
-        // SAFETY: the shim accepts any status.
-        if ErrorKind::from_shim(unsafe { native::wcsr_spx_kind(status) }) == ErrorKind::InvalidWorld
-        {
+        // The status of each element tells which ones are invalid.
+        if status == 0 || SPX.kind(status) == ErrorKind::InvalidWorld {
             return Ok(());
         }
         let (_, _, functions) = PAIRS[self.converter / 2];
-        Err(spx_error(functions[self.converter % 2], status, ShimError::new()).into())
+        let function = functions[self.converter % 2];
+        Err(SPX.error(function, status, &ShimError::new()).into())
     }
 }
 
@@ -575,7 +564,7 @@ impl Step {
 /// Wraps `struct spxprm`.
 ///
 /// ```
-/// use wcslib_rust::spectral::{RestValue, SpectralVariable, SpectralVariables};
+/// use wcslib::spectral::{RestValue, SpectralVariable, SpectralVariables};
 ///
 /// let point = SpectralVariables::new(
 ///     SpectralVariable::Velocity,
@@ -590,7 +579,7 @@ impl Step {
 ///         .derivative(SpectralVariable::Frequency, SpectralVariable::Velocity)
 ///         .unwrap();
 /// assert!((width + 4731.0).abs() < 5.0);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[doc(alias = "spxprm")]
 #[derive(Debug, Clone, PartialEq)]
@@ -632,10 +621,9 @@ impl SpectralVariables {
             derivatives: [0.0; 26],
         };
         let mut available = [0; 2];
-        let mut error = ShimError::new();
         // SAFETY: code is NUL-terminated and the arrays have the sizes that
         // the shim declares.
-        let status = unsafe {
+        SPX.call("specx", |error| unsafe {
             native::wcsr_specx(
                 code.as_ptr(),
                 value,
@@ -645,12 +633,9 @@ impl SpectralVariables {
                 available.as_mut_ptr(),
                 output.values.as_mut_ptr(),
                 output.derivatives.as_mut_ptr(),
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spx_error("specx", status, error).into());
-        }
+        })?;
         if output.values.iter().any(|value| !value.is_finite()) {
             return Err(Error::invalid(
                 "value",
@@ -754,7 +739,8 @@ pub enum SpectralAlgorithm {
 }
 
 impl SpectralAlgorithm {
-    const ALL: [Self; 17] = [
+    /// All algorithms.
+    pub const ALL: &'static [Self] = &[
         Self::Linear,
         Self::F2W,
         Self::F2A,
@@ -802,7 +788,8 @@ impl SpectralAlgorithm {
     #[must_use]
     pub fn from_code(code: &str) -> Option<Self> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|algorithm| algorithm.code() == code)
     }
 
@@ -819,7 +806,7 @@ impl SpectralAlgorithm {
 /// [`SpectralType::new`]. `Display` prints the `CTYPE`.
 ///
 /// ```
-/// use wcslib_rust::spectral::{SpectralAlgorithm, SpectralType, SpectralVariable};
+/// use wcslib::spectral::{SpectralAlgorithm, SpectralType, SpectralVariable};
 ///
 /// let ctype: SpectralType = "ZOPT-F2W".parse()?;
 /// assert_eq!(ctype.variable(), SpectralVariable::Redshift);
@@ -828,7 +815,7 @@ impl SpectralAlgorithm {
 /// assert_eq!(ctype.linear_in(), Some(SpectralVariable::Frequency));
 /// assert!(ctype.requires_rest());
 /// assert_eq!(ctype.to_string(), "ZOPT-F2W");
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SpectralType {
@@ -898,12 +885,12 @@ impl SpectralType {
     /// linear variable. [`SpectralType::reference_from_linear`] is the inverse.
     ///
     /// ```
-    /// use wcslib_rust::spectral::{RestValue, SpectralType};
+    /// use wcslib::spectral::{RestValue, SpectralType};
     ///
     /// let ctype: SpectralType = "WAVE-F2W".parse()?;
     /// let frequency = ctype.reference_to_linear(0.2, RestValue::None)?;
     /// assert!((frequency.value - 1.49896229e9).abs() < 1e-3);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     ///
     /// # Errors
@@ -959,9 +946,8 @@ impl SpectralType {
             value: 0.0,
             derivative: 0.0,
         };
-        let mut error = ShimError::new();
         // SAFETY: ctype is NUL-terminated, the others are local values.
-        let status = unsafe {
+        SPC.call(function, |error| unsafe {
             call(
                 ctype.as_ptr(),
                 input,
@@ -969,12 +955,9 @@ impl SpectralType {
                 restwav,
                 &mut output.value,
                 &mut output.derivative,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spc_error(function, status, error).into());
-        }
+        })?;
         if !output.value.is_finite() || !output.derivative.is_normal() {
             return Err(NO_COUNTERPART);
         }
@@ -1018,15 +1001,14 @@ impl fmt::Display for SpectralType {
 /// Trailing blanks are ignored. A code such as `F2F` in `FREQ-F2F` means a
 /// linear axis and is dropped. The form `FREQ-F2?`, in which WCSLIB functions
 /// accept an open last letter, is an error.
-///
-/// # Errors
-///
-/// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] for an
-/// unknown variable or an algorithm that does not fit it, and
-/// [`Error::InvalidArgument`] for an unknown algorithm code.
 impl FromStr for SpectralType {
     type Err = Error;
 
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] for an
+    /// unknown variable or an algorithm that does not fit it, and
+    /// [`Error::InvalidArgument`] for an unknown algorithm code.
     #[doc(alias = "spctype")]
     #[doc(alias = "spctyp")]
     fn from_str(text: &str) -> Result<Self, Error> {
@@ -1034,9 +1016,8 @@ impl FromStr for SpectralType {
         let text = text.trim_end_matches(' ');
         let unknown = Error::invalid("code", "has an unknown spectral algorithm");
         let algorithm = match text.get(4..) {
-            None | Some("") => Some(SpectralAlgorithm::Linear),
-            // WCSLIB checks that the letter fits the variable.
-            Some("-F2F" | "-W2W" | "-A2A" | "-V2V") => Some(SpectralAlgorithm::Linear),
+            // For the last four, WCSLIB checks that the letter fits the variable.
+            None | Some("" | "-F2F" | "-W2W" | "-A2A" | "-V2V") => Some(SpectralAlgorithm::Linear),
             Some(code) => code
                 .strip_prefix('-')
                 .and_then(SpectralAlgorithm::from_code)
@@ -1049,10 +1030,9 @@ impl FromStr for SpectralType {
         let mut unit = [0; 8];
         let mut linear = 0;
         let mut rest = 0;
-        let mut error = ShimError::new();
         // SAFETY: ctype is NUL-terminated and the arrays have the sizes that
         // the shim declares.
-        let status = unsafe {
+        SPC.call("spctype", |error| unsafe {
             native::wcsr_spctype(
                 ctype.as_ptr(),
                 code.as_mut_ptr(),
@@ -1060,12 +1040,9 @@ impl FromStr for SpectralType {
                 unit.as_mut_ptr(),
                 &mut linear,
                 &mut rest,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spc_error("spctype", status, error).into());
-        }
+        })?;
         Ok(Self {
             variable: SpectralVariable::from_code(&ffi::string_from_field(&code)).ok_or(
                 Error::invalid("code", "has a spectral variable that is not supported"),
@@ -1134,7 +1111,7 @@ impl SpectralAxis {
     /// a wave variable and a velocity variable.
     ///
     /// ```
-    /// use wcslib_rust::spectral::{RestValue, SpectralAxis, SpectralVariable};
+    /// use wcslib::spectral::{RestValue, SpectralAxis, SpectralVariable};
     ///
     /// let axis = SpectralAxis {
     ///     spectral_type: "FREQ".parse()?,
@@ -1146,7 +1123,7 @@ impl SpectralAxis {
     /// assert_eq!(velocity.spectral_type.to_string(), "VOPT-F2W");
     /// assert!((velocity.crval - 4.3696e6).abs() < 1e3);
     /// assert!(velocity.cdelt < 0.0);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     ///
     /// # Errors
@@ -1173,10 +1150,9 @@ impl SpectralAxis {
         }
         let source = self.spectral_type.field()?;
         let (mut crval, mut cdelt) = (0.0, 0.0);
-        let mut error = ShimError::new();
         // SAFETY: both types are NUL-terminated arrays of nine characters,
         // the others are local values.
-        let status = unsafe {
+        SPC.call("spctrne", |error| unsafe {
             native::wcsr_spctrne(
                 source.as_ptr(),
                 self.crval,
@@ -1186,12 +1162,9 @@ impl SpectralAxis {
                 target.as_mut_ptr(),
                 &mut crval,
                 &mut cdelt,
-                &mut error,
+                error,
             )
-        };
-        if status != 0 {
-            return Err(spc_error("spctrne", status, error).into());
-        }
+        })?;
         if !crval.is_finite() || !cdelt.is_finite() || cdelt == 0.0 {
             return Err(NO_COUNTERPART);
         }
@@ -1234,13 +1207,13 @@ pub struct AipsTranslation {
 /// `ctype`. Returns `None` if there is nothing to translate.
 ///
 /// ```
-/// use wcslib_rust::spectral::translate_aips;
+/// use wcslib::spectral::translate_aips;
 ///
 /// let velocity = translate_aips("VELO-LSR", 257)?.unwrap();
 /// assert_eq!(velocity.spectral_type.to_string(), "VRAD");
 /// assert_eq!(velocity.specsys.as_deref(), Some("LSRK"));
 /// assert_eq!(translate_aips("VOPT-F2W", 0)?, None);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 ///
 /// # Errors
@@ -1263,17 +1236,15 @@ pub fn translate_aips(ctype: &str, velref: i32) -> Result<Option<AipsTranslation
             specsys.as_mut_ptr(),
         )
     };
-    match status {
-        native::NO_CHANGE => Ok(None),
-        0 => {
-            let specsys = ffi::string_from_field(&specsys);
-            Ok(Some(AipsTranslation {
-                spectral_type: ffi::string_from_field(&output).parse()?,
-                specsys: (!specsys.is_empty()).then_some(specsys),
-            }))
-        }
-        _ => Err(spc_error("spcaips", status, ShimError::new()).into()),
+    if status == native::NO_CHANGE {
+        return Ok(None);
     }
+    SPC.check("spcaips", status, &ShimError::new())?;
+    let specsys = ffi::string_from_field(&specsys);
+    Ok(Some(AipsTranslation {
+        spectral_type: ffi::string_from_field(&output).parse()?,
+        specsys: (!specsys.is_empty()).then_some(specsys),
+    }))
 }
 
 /// Parameters of a grism axis (`GRI` and `GRA`), the keyvalues `PVi_0` to
@@ -1320,7 +1291,7 @@ impl Default for GrismParameters {
 /// `CDELT * (pixel - CRPIX)`, and the spectral variable of its type.
 ///
 /// ```
-/// use wcslib_rust::spectral::{GrismParameters, RestValue, Spectral};
+/// use wcslib::spectral::{GrismParameters, RestValue, Spectral};
 ///
 /// // The grism spectrograph of Figure 5 in WCS Paper III
 /// let grism = GrismParameters {
@@ -1337,9 +1308,10 @@ impl Default for GrismParameters {
 /// assert!(wavelength.all_valid());
 /// // A linear axis would give 512.0 nm.
 /// assert!((wavelength.values()[0] - 529.834e-9).abs() < 1e-12);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[doc(alias = "spcprm")]
+#[expect(clippy::struct_field_names, reason = "named as its getter")]
 pub struct Spectral {
     native: NonNull<native::Spcprm>,
     spectral_type: SpectralType,
@@ -1418,11 +1390,9 @@ impl Spectral {
         }
         let variable = ffi::field_from_str::<5>("spectral_type", spectral_type.variable.code())?;
         let algorithm = ffi::field_from_str::<4>("spectral_type", spectral_type.algorithm.code())?;
-        let mut native = ptr::null_mut();
-        let mut error = ShimError::new();
         // SAFETY: both codes are NUL-terminated arrays of the declared sizes,
         // pv is null or points to seven values that outlive the call.
-        let status = unsafe {
+        let native = SPC.construct("spcset", |output, error| unsafe {
             native::wcsr_spc_new(
                 variable.as_ptr(),
                 algorithm.as_ptr(),
@@ -1430,15 +1400,12 @@ impl Spectral {
                 restfrq,
                 restwav,
                 pv.as_ref().map_or(ptr::null(), |pv| pv.as_ptr()),
-                &mut native,
-                &mut error,
+                output,
+                error,
             )
-        };
-        if status != 0 && status != native::NO_MEMORY {
-            return Err(spc_error("spcset", status, error).into());
-        }
+        })?;
         let axis = Self {
-            native: NonNull::new(native).ok_or(Error::Allocation)?,
+            native,
             spectral_type,
             crval,
             rest,
@@ -1571,31 +1538,45 @@ impl Spectral {
             if status == 0 {
                 return Ok(());
             }
-            // SAFETY: the shim accepts any status.
-            match ErrorKind::from_shim(unsafe { native::wcsr_spc_kind(status) }) {
+            match SPC.kind(status) {
                 // The status of each element tells which ones are invalid.
                 ErrorKind::InvalidPixel | ErrorKind::InvalidWorld => Ok(()),
-                _ => Err(spc_error(function, status, error).into()),
+                _ => SPC.check(function, status, &error),
             }
         };
         invalidate_on_error(output, status, |output, status| {
             transform(input, output, status, call)
         })
     }
+
+    /// Copy the spectral axis, ready for use.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns a struct that is set up. The copy shares no memory
+        // with it.
+        let copy = unsafe { native::wcsr_spc_copy(self.native.as_ptr()) };
+        Ok(Self {
+            native: NonNull::new(copy).ok_or(Error::Allocation)?,
+            spectral_type: self.spectral_type.clone(),
+            ..*self
+        })
+    }
 }
 
 impl Clone for Spectral {
+    /// Deep copy, see [`Spectral::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
     fn clone(&self) -> Self {
-        // SAFETY: self owns a set-up struct, which the call only reads.
-        let copy = unsafe { native::wcsr_spc_copy(self.native.as_ptr()) };
-        let Some(native) = NonNull::new(copy) else {
-            handle_alloc_error(Layout::new::<[f64; 32]>())
-        };
-        Self {
-            native,
-            spectral_type: self.spectral_type.clone(),
-            ..*self
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the spectral axis: {error}"))
     }
 }
 
@@ -1614,7 +1595,7 @@ impl fmt::Debug for Spectral {
             .field("crval", &self.crval)
             .field("rest", &self.rest)
             .field("grism", &self.grism)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -1649,10 +1630,10 @@ impl Wcs {
     /// the axis. They still describe the old variable.
     ///
     /// ```
-    /// use wcslib_rust::spectral::SpectralVariable;
-    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    /// use wcslib::spectral::SpectralVariable;
+    /// use wcslib::{PixelOrigin, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(1)?;
     /// params.set_ctype(&["FREQ"])?;
     /// params.set_crval(&[1.42e9])?;
@@ -1690,28 +1671,6 @@ impl Wcs {
     }
 }
 
-fn spx_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
-    // SAFETY: the shim accepts any status and returns a static text.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_spx_kind(status)),
-            ffi::status_text(native::wcsr_spx_text(status)),
-        )
-    };
-    error.into_library_error(function, kind, status, &text)
-}
-
-fn spc_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {
-    // SAFETY: the shim accepts any status and returns a static text.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_spc_kind(status)),
-            ffi::status_text(native::wcsr_spc_text(status)),
-        )
-    };
-    error.into_library_error(function, kind, status, &text)
-}
-
 mod native {
     use std::ffi::{c_char, c_double, c_int, c_void};
 
@@ -1725,8 +1684,6 @@ mod native {
 
     /// `SPCERR_NO_CHANGE`, returned by `wcsr_spcaips`.
     pub const NO_CHANGE: c_int = -1;
-    /// `WCSR_SPC_NO_MEMORY`, returned by `wcsr_spc_new`.
-    pub const NO_MEMORY: c_int = -2;
 
     pub type Transform = unsafe extern "C" fn(
         spc: *mut Spcprm,
@@ -1753,10 +1710,6 @@ mod native {
             ctype: *mut c_char,
             error: *mut ShimError,
         ) -> c_int;
-        pub fn wcsr_spx_text(status: c_int) -> *const c_char;
-        pub fn wcsr_spc_text(status: c_int) -> *const c_char;
-        pub fn wcsr_spx_kind(status: c_int) -> c_int;
-        pub fn wcsr_spc_kind(status: c_int) -> c_int;
         pub fn wcsr_specx(
             variable: *const c_char,
             value: c_double,

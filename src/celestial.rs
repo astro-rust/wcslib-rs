@@ -11,8 +11,8 @@
 //! coordinates of the projection.
 //!
 //! ```
-//! use wcslib_rust::celestial::Celestial;
-//! use wcslib_rust::projection::ProjectionCode;
+//! use wcslib::celestial::Celestial;
+//! use wcslib::projection::ProjectionCode;
 //!
 //! // A gnomonic projection centred on right ascension 83.6, declination 22.
 //! let celestial = Celestial::new(ProjectionCode::Tan, [83.6, 22.0])?;
@@ -22,7 +22,7 @@
 //! assert!(points.all_valid());
 //! assert!((points.values()[0][0] - 83.6).abs() < 1e-12);
 //! assert!((points.values()[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Not included
@@ -30,20 +30,23 @@
 //! `celsize` and `celenq` report internal state of the C struct. `celperr` prints
 //! what [`Error`] shows.
 
-use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
 use crate::coordinates::{PointSteps, Status};
-use crate::error::{Error, ErrorKind};
-use crate::ffi::{self, FIELD, ShimError};
+use crate::error::Error;
+#[cfg(doc)]
+use crate::error::ErrorKind;
+use crate::ffi::{self, FIELD, ShimError, status_codes};
 use crate::projection::{
     BoundsChecks, CHUNK, Projection, ProjectionBuilder, ProjectionCode, check_fiducial_point,
     finite_points, point_status,
 };
 use crate::sphere::EulerAngles;
 use crate::wcs::Wcs;
+
+status_codes!(CODES, wcsr_cel_kind, wcsr_cel_text);
 
 /// A rotation from one celestial coordinate system to another, for
 /// [`Wcs::change_celestial_system`].
@@ -134,6 +137,7 @@ pub struct CelestialBuilder {
 impl CelestialBuilder {
     /// Start with a projection and the celestial `[longitude, latitude]` of
     /// its fiducial point, the FITS keywords `CRVAL`.
+    #[must_use]
     pub fn new(projection: ProjectionBuilder, reference: [f64; 2]) -> Self {
         Self {
             projection,
@@ -151,6 +155,7 @@ impl CelestialBuilder {
     /// The default is φ₀ if the fiducial point has a celestial latitude of at
     /// least θ₀, otherwise φ₀ + 180. WCSLIB also reads the value 999 as a
     /// request for the default.
+    #[must_use]
     pub fn lonpole(mut self, longitude: f64) -> Self {
         self.lonpole = Some(longitude);
         self
@@ -160,6 +165,7 @@ impl CelestialBuilder {
     ///
     /// It matters only if the other values leave a choice, see
     /// [`Celestial::latpole_use`]. The default is 90.
+    #[must_use]
     pub fn latpole(mut self, latitude: f64) -> Self {
         self.latpole = Some(latitude);
         self
@@ -167,6 +173,7 @@ impl CelestialBuilder {
 
     /// Set the native longitude φ₀ of the fiducial point, `PVi_1` of the
     /// longitude axis. The default depends on the projection.
+    #[must_use]
     pub fn phi0(mut self, longitude: f64) -> Self {
         self.phi0 = Some(longitude);
         self
@@ -174,6 +181,7 @@ impl CelestialBuilder {
 
     /// Set the native latitude θ₀ of the fiducial point, `PVi_2` of the
     /// longitude axis. The default depends on the projection.
+    #[must_use]
     pub fn theta0(mut self, latitude: f64) -> Self {
         self.theta0 = Some(latitude);
         self
@@ -184,6 +192,7 @@ impl CelestialBuilder {
     ///
     /// The shift needs both [`phi0`](Self::phi0) and
     /// [`theta0`](Self::theta0), or neither.
+    #[must_use]
     pub fn offset(mut self) -> Self {
         self.offset = true;
         self
@@ -204,17 +213,13 @@ impl CelestialBuilder {
         ffi::init()?;
         let projection = self.projection.settings()?;
         let settings = self.settings()?;
-        let mut status = 0;
-        let mut error = ShimError::new();
-        // SAFETY: the settings and outputs are valid for the call.
-        let native =
-            unsafe { native::wcsr_cel_new(&projection, &settings, &mut status, &mut error) };
-        match NonNull::new(native) {
-            // SAFETY: the shim returned an owned transformation that is set up.
-            Some(native) => Ok(unsafe { Celestial::from_native(native) }),
-            None if status == 0 => Err(Error::Allocation),
-            None => Err(library_error("celset", status, error)),
-        }
+        // SAFETY: the settings have the layout and the checked values that the
+        // shim expects.
+        let native = CODES.construct("celset", |output, error| unsafe {
+            native::wcsr_cel_new(&projection, &settings, output, error)
+        })?;
+        // SAFETY: the shim returned an owned transformation that is set up.
+        Ok(unsafe { Celestial::from_native(native) })
     }
 
     fn settings(&self) -> Result<Settings, Error> {
@@ -301,18 +306,21 @@ impl Celestial {
     }
 
     /// Choose parameters and options. Same as [`CelestialBuilder::new`].
+    #[must_use]
     pub fn builder(projection: ProjectionBuilder, reference: [f64; 2]) -> CelestialBuilder {
         CelestialBuilder::new(projection, reference)
     }
 
     /// Celestial `[longitude, latitude]` of the fiducial point.
     #[doc(alias = "ref")]
+    #[must_use]
     pub fn reference(&self) -> [f64; 2] {
         [self.info.reference[0], self.info.reference[1]]
     }
 
     /// Native longitude of the celestial pole, with the default filled in.
     #[doc(alias = "ref")]
+    #[must_use]
     pub fn lonpole(&self) -> f64 {
         self.info.reference[2]
     }
@@ -322,12 +330,14 @@ impl Celestial {
     /// This is the computed value. It can differ from the one that was set,
     /// see [`Self::latpole_use`].
     #[doc(alias = "ref")]
+    #[must_use]
     pub fn latpole(&self) -> f64 {
         self.info.reference[3]
     }
 
     /// How WCSLIB used the given `LATPOLE`.
     #[doc(alias = "latpreq")]
+    #[must_use]
     pub fn latpole_use(&self) -> LatpoleUse {
         match self.info.latpreq {
             1 => LatpoleUse::Disambiguation,
@@ -339,18 +349,21 @@ impl Celestial {
     /// Native `[phi, theta]` of the fiducial point.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
+    #[must_use]
     pub fn fiducial_point(&self) -> [f64; 2] {
         [self.info.phi0, self.info.theta0]
     }
 
     /// Whether the plane is shifted to put the fiducial point on its origin.
     #[doc(alias = "offset")]
+    #[must_use]
     pub fn has_offset(&self) -> bool {
         self.info.offset != 0
     }
 
     /// The rotation between native and celestial coordinates.
     #[doc(alias = "euler")]
+    #[must_use]
     pub fn euler_angles(&self) -> EulerAngles {
         EulerAngles::from_raw(self.info.euler)
     }
@@ -358,6 +371,7 @@ impl Celestial {
     /// Whether the rotation keeps the magnitude of the latitude, because the
     /// native and celestial axes coincide.
     #[doc(alias = "isolat")]
+    #[must_use]
     pub fn preserves_latitude(&self) -> bool {
         self.info.isolat != 0
     }
@@ -458,10 +472,7 @@ impl Celestial {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if [output.len(), native.len(), status.len()] != [input.len(); 3] {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let mut points = [[0.0; 2]; CHUNK];
         let mut phi = [0.0; CHUNK];
@@ -474,10 +485,11 @@ impl Celestial {
         {
             let mut stat = [0; CHUNK];
             finite_points(input, &mut points);
-            let mut error = ShimError::new();
+            let function = if to_sky { "celx2s" } else { "cels2x" };
             // SAFETY: the transformation is valid, and no other thread can use
-            // it because this type is not Sync. All arrays hold at least input.len() <= CHUNK points.
-            let failure = unsafe {
+            // it because this type is not Sync. All arrays hold at least
+            // input.len() <= CHUNK points.
+            CODES.call(function, |error| unsafe {
                 native::wcsr_cel_transform(
                     self.native.as_ptr(),
                     c_int::from(to_sky),
@@ -487,13 +499,9 @@ impl Celestial {
                     theta.as_mut_ptr(),
                     output.as_mut_ptr().cast(),
                     stat.as_mut_ptr(),
-                    &mut error,
+                    error,
                 )
-            };
-            if failure != 0 {
-                let function = if to_sky { "celx2s" } else { "cels2x" };
-                return Err(library_error(function, failure, error));
-            }
+            })?;
             for (i, input) in input.iter().enumerate() {
                 status[i] = point_status(input, &output[i], stat[i]);
                 if !to_sky && status[i].is_valid() && input[1].abs() > 90.0 {
@@ -523,20 +531,34 @@ impl Celestial {
         let (_, text) = ffi::describe(|| unsafe { native::wcsr_cel_print(self.native.as_ptr()) })?;
         Ok(text)
     }
+
+    /// Copy the celestial transformation, ready for use.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns a struct that is set up. The copy shares no memory
+        // with it.
+        let copy = unsafe { native::wcsr_cel_copy(self.native.as_ptr()) };
+        Ok(Self {
+            native: NonNull::new(copy).ok_or(Error::Allocation)?,
+            info: self.info,
+        })
+    }
 }
 
 impl Clone for Celestial {
+    /// Deep copy, see [`Celestial::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
     fn clone(&self) -> Self {
-        // SAFETY: the transformation is valid. The copy shares no memory
-        // with it.
-        let native = unsafe { native::wcsr_cel_copy(self.native.as_ptr()) };
-        let Some(native) = NonNull::new(native) else {
-            handle_alloc_error(Layout::new::<Info>());
-        };
-        Self {
-            native,
-            info: self.info,
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the celestial transformation: {error}"))
     }
 }
 
@@ -575,10 +597,10 @@ impl Wcs {
     /// [`WcsParams::set_pv`](crate::WcsParams::set_pv).
     ///
     /// ```
-    /// use wcslib_rust::projection::ProjectionCode;
-    /// use wcslib_rust::Wcs;
+    /// use wcslib::projection::ProjectionCode;
+    /// use wcslib::Wcs;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2)
     ///     .ctype(["RA---SIN", "DEC--SIN"])
     ///     .crval([83.0, 22.0])
@@ -618,10 +640,10 @@ impl Wcs {
     /// are not updated.
     ///
     /// ```
-    /// use wcslib_rust::celestial::CelestialRotation;
-    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    /// use wcslib::celestial::CelestialRotation;
+    /// use wcslib::{PixelOrigin, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
     /// params.set_crval(&[266.405, -28.936])?; // Center of the Galaxy, J2000
@@ -702,19 +724,6 @@ impl Wcs {
     }
 }
 
-fn library_error(function: &'static str, status: c_int, error: ShimError) -> Error {
-    // SAFETY: both functions accept any status and the text is static.
-    let (kind, text) = unsafe {
-        (
-            ErrorKind::from_shim(native::wcsr_cel_kind(status)),
-            ffi::status_text(native::wcsr_cel_text(status)),
-        )
-    };
-    error
-        .into_library_error(function, kind, status, &text)
-        .into()
-}
-
 /// Mirrors `struct wcsr_cel_settings` in `celestial.c`.
 #[repr(C)]
 pub(crate) struct Settings {
@@ -774,14 +783,12 @@ pub(crate) mod native {
             equinox: c_double,
             error: *mut ShimError,
         ) -> c_int;
-        pub fn wcsr_cel_text(status: c_int) -> *const c_char;
-        pub fn wcsr_cel_kind(status: c_int) -> c_int;
         pub fn wcsr_cel_new(
             projection: *const projection::Settings,
             settings: *const Settings,
-            status: *mut c_int,
+            output: *mut *mut Celestial,
             error: *mut ShimError,
-        ) -> *mut Celestial;
+        ) -> c_int;
         pub fn wcsr_cel_copy(celestial: *const Celestial) -> *mut Celestial;
         pub fn wcsr_cel_free(celestial: *mut Celestial);
         pub fn wcsr_cel_projection(

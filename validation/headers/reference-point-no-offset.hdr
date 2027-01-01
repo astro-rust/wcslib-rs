@@ -1,0 +1,19 @@
+COMMENT Paper II, 2.5, PV1_0 = 0
+CTYPE1  = 'RA---ZEA'
+CTYPE2  = 'DEC--ZEA'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+PC1_1   =                  0.9
+PC1_2   =                 -0.3
+PC2_1   =                 0.25
+PC2_2   =                  1.1
+CRVAL1  =               150.25
+CRVAL2  =                 70.0
+PV1_0   =                  0.0
+PV1_1   =                 30.0
+PV1_2   =                 60.0
+PV1_3   =                 50.0
+PV1_4   =                  0.0
+END

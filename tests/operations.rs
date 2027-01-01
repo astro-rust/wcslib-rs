@@ -4,14 +4,14 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::axis::{AxisAlgorithm, AxisKind};
-use wcslib_rust::celestial::CelestialRotation;
-use wcslib_rust::compare::{CompareOptions, CrpixComparison};
-use wcslib_rust::error::{CoordinateError, ErrorKind};
-use wcslib_rust::keywords::PvCard;
-use wcslib_rust::projection::BoundsChecks;
-use wcslib_rust::spectral::{SpectralType, SpectralVariable};
-use wcslib_rust::{AxisSelector, Error, PixelOrigin, Wcs, WcsParams};
+use wcslib::axis::{AxisAlgorithm, AxisKind};
+use wcslib::celestial::CelestialRotation;
+use wcslib::compare::{CompareOptions, CrpixComparison};
+use wcslib::error::{ErrorKind, Unsupported};
+use wcslib::keywords::PvCard;
+use wcslib::projection::BoundsChecks;
+use wcslib::spectral::{SpectralType, SpectralVariable};
+use wcslib::{AxisSelector, Error, PixelOrigin, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 const C: f64 = 299_792_458.0;
@@ -197,6 +197,19 @@ fn celestial_is_the_sky_plane_of_a_cube() {
 
     let (rest, _) = cube.select_axes(&[AxisSelector::Spectral]).unwrap();
     assert!(matches!(rest.celestial(), Err(Error::Unsupported(_))));
+    assert_eq!((rest.time_axis(), rest.cubeface_axis()), (None, None));
+    assert_eq!(
+        sky.as_wcs().spectral().err(),
+        Some(Error::Unsupported(Unsupported::NoSpectralAxis))
+    );
+    let linear = Wcs::builder(2).ctype(["RA", "DEC"]).build().unwrap();
+    for mut wcs in [rest, linear] {
+        assert_eq!(
+            wcs.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC),
+            Err(Error::Unsupported(Unsupported::NoProjection))
+        );
+    }
+    assert_eq!(Wcs::from(sky).naxis(), 2);
 }
 
 /// The printout names a source file, but not where it was built.
@@ -341,6 +354,10 @@ fn axes_of_a_quad_cube_with_names() {
                   CTYPE4  = 'WAVE-LOG'\nCTYPE5  = 'STOKES'\nCTYPE6  = 'UTC'\nCTYPE7  = 'DOSE'\n\
                   CUNIT4  = 'nm'\nCRVAL4  = 500.0\nCNAME4  = 'Wavelength'\n";
     let wcs = Wcs::from_header_cards(&cards(header)).unwrap();
+    assert_eq!(
+        [wcs.cubeface_axis(), wcs.spectral_axis(), wcs.time_axis()],
+        [Some(2), Some(3), Some(5)]
+    );
     let axes = wcs.axes();
     let kinds: Vec<_> = axes
         .iter()
@@ -535,9 +552,26 @@ fn change_of_celestial_system_keeps_the_sky() {
         axes: ["FOO", "BAR"],
         ..rotation
     };
-    for axes in [["GLAT", "GLON"], ["DEC", "RA"], ["HPLT", "HPLN"]] {
-        let swapped = CelestialRotation { axes, ..rotation };
-        let error = wcs.change_celestial_system(&swapped).unwrap_err();
+    let refused = [
+        ["GLAT", "GLON"],
+        ["DEC", "RA"],
+        ["HPLT", "HPLN"],
+        ["", "GLAT"],
+    ]
+    .map(|axes| CelestialRotation { axes, ..rotation })
+    .into_iter()
+    .chain([
+        CelestialRotation {
+            pole_latitude: 91.0,
+            ..rotation
+        },
+        CelestialRotation {
+            equinox: Some(0.0),
+            ..rotation
+        },
+    ]);
+    for refused in refused {
+        let error = wcs.change_celestial_system(&refused).unwrap_err();
         assert!(matches!(error, Error::InvalidArgument { .. }), "{error}");
     }
     let error = wcs.change_celestial_system(&unknown).unwrap_err();
@@ -633,7 +667,7 @@ fn galactic_pole_and_frequency_as_twcsfix() {
 
 mod mixed {
     use super::*;
-    use wcslib_rust::mixed::{KnownCelestial, KnownPixel, MixedSearch, MixedSolution};
+    use wcslib::mixed::{KnownCelestial, KnownPixel, MixedSearch, MixedSolution};
 
     /// The velocity on the third axis is beyond that of light.
     #[test]
@@ -664,10 +698,7 @@ mod mixed {
                 .iter()
                 .all(|value| value.is_finite())
         );
-        assert_eq!(
-            solve(5e9).unwrap_err(),
-            Error::Coordinate(CoordinateError::NonFiniteOutput)
-        );
+        assert_eq!(kind(solve(5e9).unwrap_err()), ErrorKind::InvalidWorld);
     }
 
     /// WCSLIB's twcsmix.c on its graticule, every third degree of latitude.
@@ -872,11 +903,29 @@ mod mixed {
         };
         let (longitude, latitude) = (KnownCelestial::Longitude, KnownCelestial::Latitude);
         invalid(longitude, [0.0, 0.0], MixedSearch::new([60.0, 90.1]));
+        let short = wcs.solve_mixed(
+            KnownPixel {
+                axis: 0,
+                value: 0.0,
+            },
+            longitude,
+            &[0.0],
+            MixedSearch::new([0.0, 10.0]),
+            FITS,
+        );
+        assert!(matches!(short, Err(Error::InvalidArgument { .. })));
         invalid(latitude, [0.0, 90.1], MixedSearch::new([0.0, 10.0]));
         invalid(
             latitude,
             [0.0, 60.0],
             MixedSearch::new([0.0, 10.0]).step(1e-10),
+        );
+        // The default step is a tenth of the interval, which can be a point.
+        invalid(latitude, [0.0, 60.0], MixedSearch::new([0.0, 1e-9]));
+        assert_near(
+            &[solve(MixedSearch::new([30.0; 2])).unwrap()],
+            &[30.0],
+            1e-6,
         );
     }
 

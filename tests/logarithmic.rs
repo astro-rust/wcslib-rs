@@ -2,10 +2,10 @@
 
 mod common;
 
-use wcslib_rust::Error;
-use wcslib_rust::error::CoordinateError;
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::logarithmic::{intermediate_to_world, world_to_intermediate};
+use wcslib::Error;
+use wcslib::error::CoordinateError;
+use wcslib::error::ErrorKind;
+use wcslib::logarithmic::{intermediate_to_world, world_to_intermediate};
 
 #[test]
 fn closure_of_a_logarithmic_axis() {
@@ -54,6 +54,7 @@ fn invalid_elements_and_reference_values() {
     assert_eq!(common::bits(world.status()), [1, 0]);
 
     assert!(intermediate_to_world(0.0, &[]).is_err());
+    assert!(intermediate_to_world(f64::NAN, &[1.0]).is_err());
     let Err(Error::Library(error)) = intermediate_to_world(0.0, &[1.0]) else {
         panic!("a reference value of zero is invalid");
     };

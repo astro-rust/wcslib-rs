@@ -14,10 +14,10 @@
 //! distortion.
 //!
 //! ```
-//! use wcslib_rust::error::CoordinateError;
-//! use wcslib_rust::{PixelOrigin, Wcs};
+//! use wcslib::error::CoordinateError;
+//! use wcslib::{PixelOrigin, Wcs};
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let wcs = Wcs::builder(2).cdelt([0.5, 2.0]).build()?;
 //! let world = wcs.pixel_to_world(&[10.0, 20.0, f64::NAN, 20.0], PixelOrigin::OneBased)?;
 //! assert!(!world.all_valid());
@@ -150,6 +150,29 @@ impl Status {
         }
     }
 
+    /// Status of a result with the status mask of WCSLIB for its row.
+    #[inline]
+    pub(crate) fn of_result(bits: u32, output: &[f64]) -> Self {
+        if bits == 0 {
+            // For example a table element that is not a number.
+            Self::of_output(output)
+        } else {
+            Self::from_wcslib(bits)
+        }
+    }
+
+    /// Status of a row that was transformed although its input can be NaN or
+    /// infinite. The cause is the first one of input, WCSLIB and output.
+    #[inline]
+    pub(crate) fn of_row(input: &[f64], bits: u32, output: &[f64]) -> Self {
+        let status = Self::of_input(input);
+        if status.is_valid() {
+            Self::of_result(bits, output)
+        } else {
+            status
+        }
+    }
+
     /// The same error for all `naxis` elements of the row.
     pub(crate) const fn for_whole_row(self, naxis: usize) -> Self {
         if self.is_valid() {
@@ -178,12 +201,14 @@ fn non_finite(row: &[f64]) -> u32 {
     })
 }
 
+/// Names the cause and the rejected elements, as in `Rejected(elements [0, 1])`.
 impl fmt::Debug for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_valid() {
             return f.write_str("Valid");
         }
-        write!(f, "{:?}({:#b})", self.cause, self.bits)
+        let elements: Vec<usize> = self.axes().collect();
+        write!(f, "{:?}(elements {elements:?})", self.cause)
     }
 }
 
@@ -444,7 +469,6 @@ impl PointSteps {
     }
 
     /// Values, native coordinates and status.
-    #[allow(clippy::type_complexity, reason = "three slices")]
     pub(crate) fn slices(&mut self) -> (&mut [[f64; 2]], &mut [[f64; 2]], &mut [Status]) {
         let (values, status) = self.points.slices();
         (values, &mut self.native, status)
@@ -476,6 +500,7 @@ mod tests {
         let first = Status::of_input(&[f64::NAN, 1.0]);
         assert_eq!(axes(first), [0]);
         assert_eq!(first.error(), Some(CoordinateError::NonFiniteInput));
+        assert_eq!(format!("{first:?}"), "Input(elements [0])");
         // A result belongs to all elements of its row.
         let output = Status::of_output(&[0.0, f64::INFINITY, 0.0]);
         assert_eq!(axes(output), [0, 1, 2]);

@@ -5,13 +5,13 @@ mod common;
 mod pih;
 
 use pih::pih_cards;
-use wcslib_rust::celestial::{Celestial, LatpoleUse};
-use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::keywords::{
+use wcslib::celestial::{Celestial, LatpoleUse};
+use wcslib::header::{ParseOptions, WcsHeader};
+use wcslib::keywords::{
     AuxKeywords, MatrixForm, ObserverKeywords, PvCard, SpectralFrameKeywords, TimeKeywords,
 };
-use wcslib_rust::projection::{ProjectionBuilder, ProjectionCode};
-use wcslib_rust::{Error, PixelOrigin, Wcs, WcsParams};
+use wcslib::projection::{ProjectionBuilder, ProjectionCode};
+use wcslib::{Error, PixelOrigin, Wcs, WcsParams};
 
 fn pih(key: char) -> WcsParams {
     WcsHeader::parse_cards(&pih_cards(), &ParseOptions::default())
@@ -233,6 +233,14 @@ fn an_invalid_keyword_changes_nothing() {
     ));
     assert!(is_invalid(params.set_image_array_column(Some(1000))));
     assert_eq!(params.pixel_list_columns(), [None; 2]);
+
+    params.set_aux_keywords(&pih_aux()).unwrap();
+    let invalid = AuxKeywords {
+        rsun_ref: Some(f64::NAN),
+        ..AuxKeywords::default()
+    };
+    assert!(params.set_aux_keywords(&invalid).is_err());
+    assert_eq!(params.aux_keywords(), pih_aux());
 }
 
 #[test]

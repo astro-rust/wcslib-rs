@@ -3,14 +3,14 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
-use wcslib_rust::distortion::{
+use wcslib::distortion::{
     AxisDistortion, Distortion, DistortionKind, DistortionParams, Domain, RecordValue, Sampling,
     Stage,
 };
-use wcslib_rust::error::{ErrorKind, LibraryError};
-use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::linear::Linear;
-use wcslib_rust::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs};
+use wcslib::error::{ErrorKind, LibraryError};
+use wcslib::header::{ParseOptions, WcsHeader};
+use wcslib::linear::Linear;
+use wcslib::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// Absolute (pixels) and relative tolerance `ATOL` and `FTOL` of `tdis1.c`. As
@@ -72,6 +72,8 @@ fn pixels_close_through_every_distortion() {
         let pixels = grid(size, 100);
         let linear = wcs.to_linear().unwrap();
         assert!(!linear.is_affine());
+        assert_eq!(linear.prior_distortion(), wcs.prior_distortion());
+        assert_eq!(linear.sequent_distortion(), wcs.sequent_distortion());
         let image = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
         let closed = linear.intermediate_to_pixel(image.values(), FITS).unwrap();
         let tolerance = match file {
@@ -102,6 +104,29 @@ fn pixels_close_through_every_distortion() {
                 (pixel - closed).abs() < tolerance,
                 "{file}: {pixel} {closed}"
             );
+        }
+    }
+}
+
+/// The parameters of a header describe the same function on their own.
+#[test]
+fn a_distortion_of_a_header_can_be_built_again() {
+    for file in ["TPV7", "SIPTPV", "DSS", "TNX", "ZPX"] {
+        let wcs = wcs(&format!("{file}.keyrec"), ' ');
+        let mut linear = Linear::new(wcs.crpix(), wcs.pc(), wcs.cdelt()).unwrap();
+        for params in [wcs.prior_distortion(), wcs.sequent_distortion()]
+            .into_iter()
+            .flatten()
+        {
+            let distortion = Distortion::new(&params).unwrap();
+            assert_eq!(distortion.params(), params, "{file}");
+            linear = linear.with_distortion(distortion).unwrap();
+        }
+        let pixels = [1.0, 1.0, 300.0, 200.0];
+        let steps = wcs.pixel_to_world_steps(&pixels, FITS).unwrap();
+        let image = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
+        for (actual, expected) in image.values().iter().zip(steps.intermediate()) {
+            assert!((actual - expected).abs() < 1e-12, "{file}");
         }
     }
 }
@@ -382,14 +407,6 @@ PV3_2   = 0.01
 
 #[test]
 fn unusable_distortions_are_errors() {
-    // WCSLIB does not evaluate lookup tables.
-    for card in ["CPDIS1  = 'Lookup'", "D2IMDIS1= 'Lookup'", "AXISCORR= 1"] {
-        assert!(
-            matches!(tangent("TAN", card), Err(Error::Unsupported(_))),
-            "{card}"
-        );
-    }
-
     // Records that do not describe a function.
     let base = || AxisDistortion::new(DistortionKind::Tpd).with("NAXES", 2);
     for axis in [
@@ -414,6 +431,18 @@ fn unusable_distortions_are_errors() {
         );
     }
 
+    assert!(matches!(
+        Distortion::new(&DistortionParams::new(Stage::Prior, 0)),
+        Err(Error::InvalidArgument { what: "params", .. })
+    ));
+
+    // The limit is the same for all axes: WCSLIB would cut this field name behind
+    // the keyword of an axis with two digits, such as `DP10.`.
+    let mut params = DistortionParams::new(Stage::Prior, 2);
+    params.axes[0] = Some(base().with(&"X".repeat(67), 1.0));
+    let error = Distortion::new(&params).unwrap_err();
+    assert!(matches!(error, Error::InvalidArgument { .. }), "{error}");
+
     // x + x^2 never gives -10: this row fails, the others do not.
     let mut params = DistortionParams::new(Stage::Prior, 2);
     params.axes[0] = Some(base().with("TPD.FWD.4", 1.0));
@@ -436,11 +465,20 @@ fn unusable_distortions_are_errors() {
     assert_eq!(common::bits(pixels.status()), [0, 3, 0]);
     assert!(pixels.values()[2].is_nan() && (pixels.values()[4] - 3.0).abs() < 1e-9);
 
-    let too_many = [Domain::new(0.0, 1e6); 2];
-    assert!(matches!(
-        distortion.statistics(&too_many),
-        Err(Error::InvalidArgument { .. })
-    ));
+    for domain in [
+        &[Domain::new(0.0, 1e6); 2][..],
+        &[Domain::new(5.0, 1.0); 2],
+        &[Domain::new(0.0, 1.0)],
+    ] {
+        assert!(matches!(
+            distortion.statistics(domain),
+            Err(Error::InvalidArgument { .. })
+        ));
+    }
+    // One sample of x^2, at the start of the range.
+    let one = [Domain::new(3.0, 8.0).sampled(Sampling::Points(1)); 2];
+    let statistics = distortion.statistics(&one).unwrap();
+    assert_eq!((statistics.samples, statistics.axes[0].max), (1, 9.0));
 }
 
 /// `status` 0 means that the result is right, also where there is none.
@@ -491,6 +529,8 @@ fn statistics_use_the_pixel_origin() {
     // The largest offset from CRPIX1 = 50 is at the first pixel.
     assert!((largest(0.0, PixelOrigin::ZeroBased) - 1e-3 * 49.0 * 49.0).abs() < 1e-12);
     assert!((largest(0.0, FITS) - 1e-3 * 50.0 * 50.0).abs() < 1e-12);
+    // Beyond CRPIX1 it is at the last one.
+    assert!((largest(60.0, PixelOrigin::ZeroBased) - 1e-3 * 21.0 * 21.0).abs() < 1e-12);
 }
 
 /// A prior and a sequent distortion on the last of several representations,
@@ -869,5 +909,70 @@ fn table_keywords_are_never_cut() {
                 (result, expected) => panic!("{result:?}, expected {expected:?}"),
             }
         }
+    }
+}
+
+/// Only the sign card of a DSS header tells a southern plate. The solution is
+/// a plate scale without further terms, so the plate center and a pixel on its
+/// meridian follow from the cards.
+#[test]
+fn dss_plate_center_has_the_sign_of_its_card() {
+    let scale = 67.2_f64; // arcsec per mm
+    let size = 15.0_f64; // microns per pixel
+    let (corner, center) = ([6498.0, 19120.0], 177_500.0);
+    for (sign, factor) in [("'-'", -1.0), ("'-       '", -1.0), ("'+'", 1.0)] {
+        let wcs = Wcs::from_header_cards(&cards(&format!(
+            "NAXIS   = 2\nCNPIX1  = {:.1}\nCNPIX2  = {:.1}\nPPO3    = {center:.1}\nPPO6    = {center:.1}\n\
+             XPIXELSZ= {size:.1}\nYPIXELSZ= {size:.1}\n\
+             PLTRAH  = 5\nPLTRAM  = 22\nPLTRAS  = 16.12\n\
+             PLTDECSN= {sign}\nPLTDECD = 14\nPLTDECM = 57\nPLTDECS = 10.8\n\
+             AMDX1   = {scale}\nAMDX2   = 0.0\nAMDX3   = 0.0\n\
+             AMDY1   = {scale}\nAMDY2   = 0.0\nAMDY3   = 0.0\n",
+            corner[0], corner[1]
+        )))
+        .unwrap();
+        let longitude = 15.0 * (5.0 + 22.0 / 60.0 + 16.12 / 3600.0);
+        let latitude = factor * (14.0 + 57.0 / 60.0 + 10.8 / 3600.0);
+
+        // The corner keywords count from the edge of a pixel, FITS from its center.
+        let [x, y] = corner.map(|corner| center / size - corner + 0.5);
+        let world = wcs.pixel_to_world(&[x, y, x, y + 1000.0], FITS).unwrap();
+        let north = (1000.0 * size / 1000.0 * scale / 3600.0).to_radians();
+        let expected = [
+            longitude,
+            latitude,
+            longitude,
+            latitude + north.atan().to_degrees(),
+        ];
+        for (actual, expected) in world.values().iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 1e-10,
+                "{sign}: {actual} {expected}"
+            );
+        }
+    }
+}
+
+/// `WATi_nnn` of a type without distortion leave the one of `CQDISi` alone.
+#[test]
+fn wat_strings_without_a_distortion_keep_the_others() {
+    // x + 0.1 x^2 y, in degrees.
+    let polynomial = "CQDIS1  = 'Polynomial'\nDQ1     = 'NAXES: 2'\nDQ1     = 'AXIS.1: 1'\n\
+                      DQ1     = 'AXIS.2: 2'\nDQ1     = 'NTERMS: 1'\nDQ1     = 'TERM.1.COEFF: 0.1'\n\
+                      DQ1     = 'TERM.1.VAR.1: 2'\nDQ1     = 'TERM.1.VAR.2: 1'\n";
+    // On x in pixels: x + 0.001 x^2.
+    let sip = "A_2_0   = 1.0E-3\n";
+    let corrected = |x: f64, y: f64| [x + 0.1 * x * x * y, y];
+    for wat in [
+        "",
+        "WAT1_001= 'wtype=tan axtype=ra'\nWAT2_001= 'wtype=tan axtype=dec'\n",
+        "WAT1_001= 'wtype=linear'\n",
+    ] {
+        let wcs = tangent("TAN", &format!("{polynomial}{wat}")).unwrap();
+        assert_near(intermediate(&wcs, [1.0, 20.0]), corrected(0.49, -0.3));
+
+        let wcs = tangent("TAN", &format!("{sip}{polynomial}{wat}")).unwrap();
+        let x = -0.01 * (-49.0 + 1e-3 * 49.0 * 49.0);
+        assert_near(intermediate(&wcs, [1.0, 20.0]), corrected(x, -0.3));
     }
 }

@@ -1,16 +1,16 @@
 [package]
 name = "wcslib-src"
-version = "8.10.0"
+version = "0.1.0"
 edition = "2024"
 rust-version.workspace = true
 publish = false
 links = "wcs"
 license = "LGPL-3.0-or-later"
-description = "Source and build of the C library WCSLIB 8.10 with fixes, for the crate wcslib_rust"
+description = "Bundles the C library WCSLIB, version 8.10 with fixes, for the Rust crate wcslib"
 readme = "README.md"
 keywords = ["astronomy", "fits", "wcs", "wcslib"]
 categories = ["science", "external-ffi-bindings"]
-repository = "https://github.com/astro-rust/wcslib_rust"
+repository = "https://github.com/astro-rust/wcslib-rs"
 include = [
     "/Cargo.toml",
     "/README.md",
@@ -76,6 +76,9 @@ include = [
     "/wcslib/THANKS",
     "/wcslib/wcsconfig.h.in",
 ]
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [features]
 default = ["bundled"]

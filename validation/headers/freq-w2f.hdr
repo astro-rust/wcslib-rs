@@ -1,0 +1,7 @@
+COMMENT Paper III, 3.4, FREQ-W2F
+CTYPE1  = 'FREQ-W2F'
+CUNIT1  = 'Hz      '
+CRPIX1  =                 33.0
+CRVAL1  =         1370000000.0
+CDELT1  =             500000.0
+END

@@ -1,0 +1,16 @@
+COMMENT Paper II, 5.1.1
+CTYPE1  = 'RA---AZP'
+CTYPE2  = 'DEC--AZP'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+PC1_1   =                  0.9
+PC1_2   =                 -0.3
+PC2_1   =                 0.25
+PC2_2   =                  1.1
+CRVAL1  =                 12.5
+CRVAL2  =                 71.0
+PV2_1   =                  2.0
+PV2_2   =                 30.0
+END
