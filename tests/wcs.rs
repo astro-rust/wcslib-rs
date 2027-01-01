@@ -4,7 +4,8 @@ mod common;
 
 use common::cards;
 use wcslib_rust::{
-    CelestialWcs, Error, ErrorKind, LibraryError, MatrixForm, PixelOrigin, PvCard, Wcs, WcsParams,
+    CelestialWcs, Error, ErrorKind, LibraryError, MatrixForm, PixelOrigin, PsCard, PvCard, Wcs,
+    WcsParams,
 };
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
@@ -127,6 +128,15 @@ fn invalid_rows_hold_nan_and_keep_their_place() {
         }
     }
 
+    // The inverse goes through the same native coordinates.
+    let forward = wcs.pixel_to_world_steps(&[140.0, 50.0, 3.0], FITS).unwrap();
+    let inverse = wcs.world_to_pixel_steps(&forward.coords, FITS).unwrap();
+    assert_near(&inverse.coords, &[140.0, 50.0, 3.0], 1e-9);
+    assert_near(&inverse.intermediate, &forward.intermediate, 1e-6);
+    assert_near(&inverse.phi, &forward.phi, 1e-9);
+    assert_near(&inverse.theta, &forward.theta, 1e-9);
+    assert!(forward.theta[0] < 89.9);
+
     let (mut world, mut status) = ([0.0; 6], [9; 2]);
     wcs.pixel_to_world_into(&pixels[..6], FITS, &mut world, &mut status)
         .unwrap();
@@ -180,11 +190,12 @@ fn parameters_and_header_describe_the_same_wcs() {
         }
     }
 
-    let mut moved = header.to_params().unwrap();
-    moved.set_crval(&[10.0, 22.0]).unwrap();
-    let world = moved.set().unwrap().pixel_to_world(&pixels, FITS).unwrap();
-    for (row, original) in world.coords.chunks(2).zip(expected.coords.chunks(2)) {
-        assert_near(row, &[original[0] - 73.0, original[1]], 1e-12);
+    for mut moved in [header.to_params().unwrap(), header.into_params()] {
+        moved.set_crval(&[10.0, 22.0]).unwrap();
+        let world = moved.set().unwrap().pixel_to_world(&pixels, FITS).unwrap();
+        for (row, original) in world.coords.chunks(2).zip(expected.coords.chunks(2)) {
+            assert_near(row, &[original[0] - 73.0, original[1]], 1e-12);
+        }
     }
 }
 
@@ -210,20 +221,131 @@ fn failed_setup_reports_the_message_of_wcslib() {
     };
     assert_eq!(error.kind, ErrorKind::SingularMatrix);
     assert!(error.message.contains("singular"), "{}", error.message);
+}
 
+#[test]
+fn setters_refuse_values_that_wcslib_does_not_check() {
     let mut params = WcsParams::new(2).unwrap();
-    for axis in [3, usize::MAX] {
-        let card = PvCard {
-            axis,
-            index: 1,
-            value: 0.0,
-        };
+    let pv = |axis, index| PvCard {
+        axis,
+        index,
+        value: 0.0,
+    };
+    let ps = |axis, index| PsCard {
+        axis,
+        index,
+        value: "name".to_owned(),
+    };
+    params.set_pv(&[pv(0, 1), pv(2, 99)]).unwrap();
+    params.set_ps(&[ps(1, 0), ps(2, 99)]).unwrap();
+    for (axis, index) in [(3, 1), (usize::MAX, 1), (1, 100), (1, usize::MAX)] {
+        assert!(params.set_pv(&[pv(axis, index)]).is_err());
+        assert!(params.set_ps(&[ps(axis, index)]).is_err());
+    }
+    assert!(params.set_ps(&[ps(0, 1)]).is_err());
+    assert_eq!(params.pv(), [pv(0, 1), pv(2, 99)]);
+    assert_eq!(params.ps(), [ps(1, 0), ps(2, 99)]);
+
+    for velref in [-7, -1, 8, 9, 255, 264, 300, 1024, i32::MIN, i32::MAX] {
         assert!(matches!(
-            params.set_pv(&[card]),
+            params.set_velref(velref),
             Err(Error::InvalidArgument(_))
         ));
     }
+    params.set_velref(257).unwrap();
+    assert_eq!(params.velref(), 257);
+
+    for value in [Some(12.5), None] {
+        params.set_lonpole(value);
+        params.set_latpole(value);
+        params.set_equinox(value);
+        let values = [params.lonpole(), params.latpole(), params.equinox()];
+        assert_eq!(values, [value; 3]);
+    }
     assert!(matches!(WcsParams::new(32), Err(Error::InvalidArgument(_))));
+}
+
+#[test]
+fn aips_velocity_codes_survive_a_copy() {
+    let spectral = |ctype: &str, velref| {
+        let mut params = WcsParams::new(1).unwrap();
+        params.set_ctype(&[ctype]).unwrap();
+        params.set_crval(&[1e9]).unwrap();
+        params.set_cdelt(&[1e8]).unwrap();
+        params.set_velref(velref).unwrap();
+        params.set()
+    };
+    let velocity = spectral("VELO-LSR", 258).unwrap();
+    assert_eq!(velocity.ctype(), ["VRAD"]);
+    assert_eq!(velocity.cunit(), ["m/s"]);
+    assert_eq!(velocity.specsys(), "BARYCENT");
+
+    let check = |wcs: Wcs| {
+        for wcs in [wcs.clone(), wcs] {
+            // 1 GHz * exp(10 * 0.1 GHz / 1 GHz)
+            let world = wcs.pixel_to_world(&[10.0], FITS).unwrap();
+            assert_near(&world.coords, &[1e9 * 1_f64.exp()], 1e-3);
+        }
+    };
+    check(spectral("FREQ-LOG", 0).unwrap());
+    #[cfg(wcslib_fixes)]
+    check(spectral("FREQ-LOG", 1).unwrap());
+    #[cfg(not(wcslib_fixes))]
+    for (ctype, velref) in [("FREQ-LOG", 1), ("FREQ-----SIP", 0)] {
+        assert!(matches!(
+            spectral(ctype, velref),
+            Err(Error::UnsupportedHeader(_))
+        ));
+    }
+}
+
+/// A row with constant y must equal the same pixels one by one.
+#[test]
+fn rows_agree_with_single_points_in_every_projection() {
+    for code in [
+        "AZP", "SZP", "TAN", "STG", "SIN", "ARC", "ZPN", "ZEA", "AIR", "CYP", "CEA", "CAR", "MER",
+        "COP", "COE", "COD", "COO", "SFL", "PAR", "MOL", "AIT", "BON", "PCO", "TSC", "CSC", "QSC",
+        "HPX", "XPH",
+    ] {
+        let mut params = WcsParams::new(2).unwrap();
+        params
+            .set_ctype(&[format!("RA---{code}"), format!("DEC--{code}")])
+            .unwrap();
+        params.set_crval(&[40.0, 30.0]).unwrap();
+        let pv: &[(usize, f64)] = match code {
+            "ZPN" => &[(1, 1.0)],
+            "COP" | "COE" | "COD" | "COO" => &[(1, 45.0), (2, 25.0)],
+            "BON" => &[(1, 45.0)],
+            _ => &[],
+        };
+        let pv: Vec<_> = pv
+            .iter()
+            .map(|&(index, value)| PvCard {
+                axis: 2,
+                index,
+                value,
+            })
+            .collect();
+        params.set_pv(&pv).unwrap();
+        let wcs = params.set().unwrap();
+
+        let mut valid = 0;
+        for y in (-17_i32..=17).map(|step| f64::from(step) * 5.0 + 0.2) {
+            let pixels: Vec<f64> = (-35_i32..=35)
+                .flat_map(|step| [f64::from(step) * 5.0 + 0.3, y])
+                .collect();
+            let row = wcs.pixel_to_world(&pixels, FITS).unwrap();
+            for (index, pixel) in pixels.chunks(2).enumerate() {
+                let point = wcs.pixel_to_world(pixel, FITS).unwrap();
+                assert_eq!(row.status[index], point.status[0], "{code} {pixel:?}");
+                if point.status[0] == 0 {
+                    valid += 1;
+                    assert_near(&row.coords[index * 2..][..2], &point.coords, 1e-9);
+                }
+            }
+        }
+        assert!(valid > 20, "{code}: {valid} valid pixels");
+    }
 }
 
 /// Table parameters that do not fit together are an error.
@@ -266,14 +388,43 @@ fn distortions_are_an_error_where_they_would_be_lost() {
             Error::UnsupportedHeader("lookup-table distortions")
         );
     }
-    #[cfg(not(wcslib_fixes))]
-    for card in [
-        "A_2_0   = 1E-5",
-        "WAT1_001= 'wtype=tnx'",
-        "DQ1     = 'NAXES: 2'",
+}
+
+#[test]
+fn header_validation_names_what_is_not_supported() {
+    for (card, reason) in [
+        ("CTYPE40 = 'X'", "more axes than WCSLIB supports"),
+        ("CD1_32  = 1.0", "more axes than WCSLIB supports"),
+        ("WCSAXESB= 32", "more axes than WCSLIB supports"),
+        ("NAXIS   = 99999999999", "more axes than WCSLIB supports"),
+        ("VELREF  = 1024", "VELREF outside the AIPS convention"),
+        #[cfg(not(wcslib_fixes))]
+        ("A_2_0   = 1E-5", "image distortions"),
+        #[cfg(not(wcslib_fixes))]
+        ("WAT1_001= 'wtype=tnx'", "image distortions"),
+        #[cfg(not(wcslib_fixes))]
+        ("DQ1     = 'NAXES: 2'", "image distortions"),
+        #[cfg(not(wcslib_fixes))]
+        ("PLTRAH  = 1.0", "image distortions"),
+        #[cfg(not(wcslib_fixes))]
+        ("CTYPE1A = 'RA---TPV'", "image distortions"),
     ] {
         assert_eq!(
             WcsParams::from_fits_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
+            Error::UnsupportedHeader(reason),
+            "{card}"
+        );
+    }
+
+    // The same axis types are refused when they are set directly.
+    #[cfg(not(wcslib_fixes))]
+    for code in ["TPV", "TPU", "TNX", "ZPX"] {
+        let mut params = WcsParams::new(2).unwrap();
+        params
+            .set_ctype(&[format!("RA---{code}"), format!("DEC--{code}")])
+            .unwrap();
+        assert_eq!(
+            params.set().unwrap_err(),
             Error::UnsupportedHeader("image distortions")
         );
     }

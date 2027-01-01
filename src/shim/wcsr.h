@@ -98,7 +98,7 @@ const char *wcsr_wcshdr_text(int status);
     }
 
 // naxis doubles: const double *wcsr_get_NAME(wcs), which can be null, and
-// void wcsr_set_NAME(wcs, values)
+// int wcsr_set_NAME(wcs, values), nonzero if the member is null
 #define WCSR_AXIS_DOUBLES(name) WCSR_DOUBLES(name, (size_t)wcs->naxis)
 
 // As WCSR_AXIS_DOUBLES for an array of count doubles.
@@ -107,12 +107,14 @@ const char *wcsr_wcshdr_text(int status);
     {                                                                          \
         return wcs->name;                                                      \
     }                                                                          \
-    void wcsr_set_##name(struct wcsprm *wcs, const double *values)             \
+    int wcsr_set_##name(struct wcsprm *wcs, const double *values)              \
     {                                                                          \
-        if (wcs->name != NULL) {                                               \
-            memcpy(wcs->name, values, (count) * sizeof(double));               \
+        if (wcs->name == NULL) {                                               \
+            return 1;                                                          \
         }                                                                      \
+        memcpy(wcs->name, values, (count) * sizeof(double));                   \
         wcs->flag = 0;                                                         \
+        return 0;                                                              \
     }
 
 // char[72]: const char *wcsr_get_NAME(wcs), void wcsr_set_NAME(wcs, field)
@@ -129,19 +131,21 @@ const char *wcsr_wcshdr_text(int status);
     }
 
 // naxis times char[72]: const char *wcsr_get_NAME(wcs), which can be null,
-// and void wcsr_set_NAME(wcs, fields)
+// and int wcsr_set_NAME(wcs, fields), nonzero if the member is null
 #define WCSR_AXIS_TEXTS(name)                                                  \
     _Static_assert(sizeof(((struct wcsprm *)0)->name[0]) == 72, #name " size"); \
     const char *wcsr_get_##name(const struct wcsprm *wcs)                      \
     {                                                                          \
         return (const char *)wcs->name;                                        \
     }                                                                          \
-    void wcsr_set_##name(struct wcsprm *wcs, const char *fields)               \
+    int wcsr_set_##name(struct wcsprm *wcs, const char *fields)                \
     {                                                                          \
-        if (wcs->name != NULL) {                                               \
-            memcpy(wcs->name, fields, 72 * (size_t)wcs->naxis);                \
+        if (wcs->name == NULL) {                                               \
+            return 1;                                                          \
         }                                                                      \
+        memcpy(wcs->name, fields, 72 * (size_t)wcs->naxis);                    \
         wcs->flag = 0;                                                         \
+        return 0;                                                              \
     }
 
 #endif
