@@ -66,4 +66,15 @@ cp "$artifacts/browser_smoke.js" "${wasm[@]}" "$browser/"
 cp "$repo/examples/browser_smoke.html" "$browser/index.html"
 node "$browser/browser_smoke.js" | tee "$work/node.log"
 grep -Fqx 'PASS: WCSLIB TAN round trip (1025 coordinates), SIN row status and alternate A' "$work/node.log"
+
+# The tests read WCSLIB's test files, and the target has no threads.
+(
+    cd -- "$repo"
+    export CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUNNER=node
+    export CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS="-C link-arg=-sSTACK_SIZE=1048576 -C link-arg=-sNODERAWFS=1"
+    cargo test --locked --release --jobs "${WCS_WASM_JOBS:-2}" --target "$target" \
+        --lib --tests -- --test-threads=1 \
+        --skip five_axes_match_the_matrix_and_close \
+        --skip separate_handles_can_be_constructed_and_used_on_separate_threads
+) 2>&1 | tee "$work/tests.log"
 printf 'Serve over loopback: python3 -m http.server 8765 --bind 127.0.0.1 --directory %q\n' "$browser"
