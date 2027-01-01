@@ -184,7 +184,8 @@ fn celestial_is_the_sky_plane_of_a_cube() {
 fn sub_takes_a_distortion_along() {
     let header = "WCSAXES = 2\nCTYPE1  = 'RA---TAN-SIP'\nCTYPE2  = 'DEC--TAN-SIP'\n\
         CRVAL1  = 83.0\nCRVAL2  = 22.0\nCD1_1   = -0.01\nCD2_2   = 0.01\n\
-        A_ORDER = 2\nA_2_0   = 1.0E-4\nA_1_1   = 3.0E-5\nB_ORDER = 2\nB_0_2   = -2.0E-4\n";
+        A_ORDER = 2\nA_2_0   = 1.0E-4\nA_1_1   = 3.0E-5\nB_ORDER = 2\nB_0_2   = -2.0E-4\n\
+        AP_ORDER= 1\nAP_1_0  = 0.0\nBP_ORDER= 1\nBP_0_1  = 0.0\n";
     let wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
     let (swapped, origin) = wcs
         .sub(&[
