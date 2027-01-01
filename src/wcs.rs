@@ -14,7 +14,7 @@ use crate::params::{WcsParams, slice};
 const SCRATCH: [usize; 3] = [64, 512, 2048];
 
 /// Coordinates of the center of the first image pixel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PixelOrigin {
     /// The first pixel center is `[0.0, 0.0]`.
     ZeroBased,
@@ -33,7 +33,7 @@ impl PixelOrigin {
 }
 
 /// Transformed coordinates with a status per row.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Coordinates {
     /// `naxis` values per row, in row-major order. Invalid rows hold NaN.
     pub coords: Vec<f64>,
@@ -52,7 +52,7 @@ impl Coordinates {
 }
 
 /// Transformed coordinates with WCSLIB's intermediate results.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CoordinateSteps {
     /// As [`Coordinates::coords`].
     pub coords: Vec<f64>,
@@ -82,13 +82,17 @@ fn rows<'a>(
     coords
         .chunks_exact(naxis)
         .zip(status)
-        .map(|(row, &status)| match status {
-            0 if row.iter().all(|value| value.is_finite()) => Ok(row),
-            0 => Err(CoordinateError::NonFiniteOutput),
-            _ => Err(CoordinateError::InvalidCoordinate {
-                fits_axis_mask: status,
-            }),
-        })
+        .map(|(row, &status)| check_row(row, status).map(|()| row))
+}
+
+fn check_row(row: &[f64], status: u32) -> Result<(), CoordinateError> {
+    match status {
+        0 if row.iter().all(|value| value.is_finite()) => Ok(()),
+        0 => Err(CoordinateError::NonFiniteOutput),
+        _ => Err(CoordinateError::InvalidCoordinate {
+            fits_axis_mask: status,
+        }),
+    }
 }
 
 /// Caller-owned output of a transform with WCSLIB's intermediate results.
@@ -346,6 +350,76 @@ impl Wcs {
     #[doc(alias = "wcss2p")]
     pub fn world_to_pixel(&self, world: &[f64], origin: PixelOrigin) -> Result<Coordinates, Error> {
         self.allocate(world, origin, Direction::WorldToPixel)
+    }
+
+    /// Transform one pixel to world coordinates. Wraps `wcsp2s`.
+    ///
+    /// The array has one value per axis, in FITS axis order, with the units
+    /// of [`cunit`](WcsParams::cunit). Prefer [`Self::pixel_to_world`] for many
+    /// pixels.
+    ///
+    /// ```
+    /// use wcslib_rust::{PixelOrigin, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let cube = Wcs::builder(3)
+    ///     .ctype(["RA---TAN", "DEC--TAN", "FREQ"])
+    ///     .crval([83.0, 22.0, 1.4e9])
+    ///     .cdelt([-0.01, 0.01, 1e6])
+    ///     .build()?;
+    /// let [_ra, _dec, freq] =
+    ///     cube.pixel_to_world_one([9.0, 9.0, 2.0], PixelOrigin::FitsOneBased)?;
+    /// assert_eq!(freq, 1.402e9);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if the array does not have
+    /// [`naxis`](WcsParams::naxis) elements, [`Error::Coordinate`] if the
+    /// pixel is invalid and [`Error::Library`] if WCSLIB fails otherwise.
+    #[doc(alias = "wcsp2s")]
+    pub fn pixel_to_world_one<const N: usize>(
+        &self,
+        pixel: [f64; N],
+        origin: PixelOrigin,
+    ) -> Result<[f64; N], Error> {
+        self.transform_one(pixel, origin, Direction::PixelToWorld)
+    }
+
+    /// Transform one world coordinate to a pixel. Wraps `wcss2p`.
+    ///
+    /// The inverse of [`Self::pixel_to_world_one`]. Prefer
+    /// [`Self::world_to_pixel`] for many coordinates.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::pixel_to_world_one`].
+    #[doc(alias = "wcss2p")]
+    pub fn world_to_pixel_one<const N: usize>(
+        &self,
+        world: [f64; N],
+        origin: PixelOrigin,
+    ) -> Result<[f64; N], Error> {
+        self.transform_one(world, origin, Direction::WorldToPixel)
+    }
+
+    fn transform_one<const N: usize>(
+        &self,
+        input: [f64; N],
+        origin: PixelOrigin,
+        direction: Direction,
+    ) -> Result<[f64; N], Error> {
+        if N != self.naxis() {
+            return Err(Error::InvalidArgument(
+                "the coordinate does not have one value per axis",
+            ));
+        }
+        let (mut output, mut status) = ([0.0; N], [0]);
+        self.transform(&input, origin, direction, &mut output, &mut status, None)?;
+        check_row(&output, status[0])?;
+        Ok(output)
     }
 
     /// As [`Self::pixel_to_world`], writing into slices of the caller.
@@ -727,6 +801,63 @@ struct Batch<'a> {
 impl fmt::Debug for Wcs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Wcs").field(&self.params).finish()
+    }
+}
+
+impl fmt::Display for Wcs {
+    /// One line per axis with its type, unit, reference pixel, reference
+    /// value and scale, and a last line `with distortion` if there is one.
+    ///
+    /// The scale is the increment `CDELT`, followed by the row of the matrix
+    /// `PC` unless it is the unit matrix, or the row of the matrix `CD`. All
+    /// values are the normalized ones, see [`Wcs`].
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let naxis = self.naxis();
+        let quote = |texts: Vec<&str>| texts.iter().map(|text| format!("'{text}'")).collect();
+        let show = |values: &[f64]| values.iter().map(|value| format!("{value:?}")).collect();
+        let mut columns: Vec<(&str, Vec<String>)> = vec![
+            ("Axis", (1..=naxis).map(|axis| format!("{axis}:")).collect()),
+            (" CTYPE", quote(self.ctype())),
+            (" CUNIT", quote(self.cunit())),
+            (" CRPIX", show(self.crpix())),
+            (" CRVAL", show(self.crval())),
+        ];
+        let matrix = match self.cd() {
+            Some(cd) => Some((" CD", cd)),
+            None => {
+                columns.push((" CDELT", show(self.cdelt())));
+                let is_unit = |(index, &value): (usize, &f64)| {
+                    value == f64::from(u8::from(index % (naxis + 1) == 0))
+                };
+                let pc = self.pc();
+                (!pc.iter().enumerate().all(is_unit)).then_some((" PC", pc))
+            }
+        };
+        if let Some((name, matrix)) = matrix {
+            for column in 0..naxis {
+                let values: Vec<f64> = matrix.iter().skip(column).step_by(naxis).copied().collect();
+                columns.push((if column == 0 { name } else { "" }, show(&values)));
+            }
+        }
+        for axis in 0..naxis {
+            if axis > 0 {
+                f.write_str("\n")?;
+            }
+            for (position, (name, values)) in columns.iter().enumerate() {
+                let value = &values[axis];
+                // No blanks at the end of the line.
+                let width = if position + 1 == columns.len() {
+                    0
+                } else {
+                    values.iter().map(String::len).max().unwrap_or(0)
+                };
+                write!(f, "{name} {value:width$}")?;
+            }
+        }
+        if self.has_distortion() {
+            f.write_str("\nwith distortion")?;
+        }
+        Ok(())
     }
 }
 
