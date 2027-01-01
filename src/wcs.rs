@@ -11,9 +11,10 @@ use crate::ffi::{self, ShimError};
 use crate::params::{WcsParams, slice};
 use crate::projection::BoundsChecks;
 
-/// Values in the scratch arrays of one call into WCSLIB, for small, medium
-/// and large input. The smallest holds a row of the largest possible WCS.
-const SCRATCH: [usize; 3] = [64, 512, 2048];
+/// Values in the scratch arrays of one call into WCSLIB, for a few rows, and
+/// for small, medium and large input. The second one and those after it hold a
+/// row of the largest possible WCS.
+const SCRATCH: [usize; 4] = [8, 64, 512, 2048];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Direction {
@@ -361,10 +362,29 @@ impl Wcs {
         if N != self.naxis() {
             return Err(Error::invalid("input", "needs one value per axis"));
         }
-        let (mut output, mut status) = ([0.0; N], [Status::VALID]);
-        self.transform(&input, origin, direction, &mut output, &mut status, None)?;
-        match status[0].error() {
-            None => Ok(output),
+        if let Some(error) = Status::of_input(&input).error() {
+            return Err(error.into());
+        }
+        // Only pixels have an origin.
+        let inverse = direction == Direction::WorldToPixel;
+        let offset = origin.offset();
+        let (before, after) = if inverse {
+            (0.0, offset)
+        } else {
+            (offset, 0.0)
+        };
+        let (mut output, mut bits) = ([0.0; N], [0]);
+        self.call(
+            direction,
+            &input.map(|value| value + before),
+            &mut output,
+            &mut [0.0; N],
+            &mut [0.0],
+            &mut [0.0],
+            &mut bits,
+        )?;
+        match result_status(&output, bits[0]).error() {
+            None => Ok(output.map(|value| value - after)),
             Some(error) => Err(error.into()),
         }
     }
@@ -538,12 +558,15 @@ impl Wcs {
             status,
             steps,
         };
-        if input.len() <= SCRATCH[0] {
+        // No row of a large WCS fits in the smallest arrays, also if there is none.
+        if naxis <= SCRATCH[0] && input.len() <= SCRATCH[0] {
             self.transform_chunks::<{ SCRATCH[0] }>(batch)
         } else if input.len() <= SCRATCH[1] {
             self.transform_chunks::<{ SCRATCH[1] }>(batch)
-        } else {
+        } else if input.len() <= SCRATCH[2] {
             self.transform_chunks::<{ SCRATCH[2] }>(batch)
+        } else {
+            self.transform_chunks::<{ SCRATCH[3] }>(batch)
         }
     }
 
@@ -609,11 +632,7 @@ impl Wcs {
                 if state.is_valid() {
                     count -= 1;
                     let source = count * naxis..(count + 1) * naxis;
-                    state = Status::from_wcslib(row_status[count]);
-                    if state.is_valid() {
-                        // For example a table element that is not a number.
-                        state = Status::of_output(&output[source.clone()]);
-                    }
+                    state = result_status(&output[source.clone()], row_status[count]);
                     if count != row {
                         output.copy_within(source.clone(), row * naxis);
                         intermediate.copy_within(source, row * naxis);
@@ -664,7 +683,6 @@ impl Wcs {
         let count = c_int::try_from(rows)
             .map_err(|_| Error::invalid("input", "has too many rows for one call"))?;
         let inverse = direction == Direction::WorldToPixel;
-        let mut error = ShimError::new();
         // SAFETY: the struct is set up, used by this thread alone and not
         // changed beyond err. The lengths are checked above. u32 and c_int
         // have the same layout.
@@ -679,14 +697,23 @@ impl Wcs {
                 phi.as_mut_ptr(),
                 theta.as_mut_ptr(),
                 status.as_mut_ptr().cast(),
-                &mut error,
             )
         };
-        if result != 0 {
-            let function = if inverse { "wcss2p" } else { "wcsp2s" };
-            return Err(ffi::wcs_error(function, result, error));
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(self.transform_error(inverse, result))
         }
-        Ok(())
+    }
+
+    /// The error of a transform that failed with this status just before.
+    #[cold]
+    fn transform_error(&self, inverse: bool, status: c_int) -> Error {
+        let mut error = ShimError::new();
+        // SAFETY: the struct is initialized, and both pointers are valid.
+        unsafe { native::wcsr_last_error(self.as_ptr(), &mut error) };
+        let function = if inverse { "wcss2p" } else { "wcsp2s" };
+        ffi::wcs_error(function, status, error)
     }
 }
 
@@ -701,6 +728,17 @@ pub(crate) fn check_status(
         // The shim could not allocate.
         -1 => Err(Error::Allocation),
         _ => Err(ffi::wcs_error(function, status, error)),
+    }
+}
+
+/// Status of a row with this result and this status of WCSLIB.
+fn result_status(output: &[f64], bits: u32) -> Status {
+    let status = Status::from_wcslib(bits);
+    if status.is_valid() {
+        // For example a table element that is not a number.
+        Status::of_output(output)
+    } else {
+        status
     }
 }
 
@@ -808,7 +846,7 @@ mod native {
             phi: *mut c_double,
             theta: *mut c_double,
             row_status: *mut c_int,
-            error: *mut ShimError,
         ) -> c_int;
+        pub fn wcsr_last_error(wcs: *const c_void, error: *mut ShimError);
     }
 }

@@ -223,10 +223,11 @@ void wcsr_unset(struct wcsprm *wcs)
 // Transforms -----------------------------------------------------------------
 
 // Transform count rows of naxis values each. A status that only reports
-// invalid rows becomes 0, because row_status has the details.
+// invalid rows becomes 0, because row_status has the details. For any other
+// status see wcsr_last_error().
 int wcsr_transform(struct wcsprm *wcs, int inverse, int count, const double *input,
                    double *output, double *intermediate, double *phi, double *theta,
-                   int *row_status, struct wcsr_error *error)
+                   int *row_status)
 {
     int status = inverse ? wcss2p(wcs, count, wcs->naxis, input, phi, theta,
                                   intermediate, output, row_status)
@@ -235,10 +236,14 @@ int wcsr_transform(struct wcsprm *wcs, int inverse, int count, const double *inp
     if (status == (inverse ? WCSERR_BAD_WORLD : WCSERR_BAD_PIX)) {
         return 0;
     }
-    if (status) {
-        wcsr_copy_error(wcs->err, error);
-    }
     return status;
+}
+
+// The error of the last call. This is a function of its own because the record
+// is large in comparison to the transform of one row.
+void wcsr_last_error(const struct wcsprm *wcs, struct wcsr_error *error)
+{
+    wcsr_copy_error(wcs->err, error);
 }
 
 // Derived values -------------------------------------------------------------
