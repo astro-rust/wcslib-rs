@@ -4,16 +4,13 @@ The crate `wcslib` is a safe Rust API for the C library
 [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/), which converts between
 FITS pixels and world coordinates.
 
-```mermaid
-flowchart TB
-    app["Your program"]
-    api["Crate wcslib: safe Rust API<br/>checks input, owns the memory"]
-    shim["Crate wcslib: C shim<br/>reads and writes WCSLIB's structs"]
-    lib["Crate wcslib-src: WCSLIB 8.10 with fixes<br/>the coordinate mathematics"]
-    branch["Branch fixes of the WCSLIB mirror"]
-    app --> api --> shim --> lib
-    branch -. "Git submodule" .-> lib
-```
+![Your program calls the Rust API in wcslib. Its C shim calls WCSLIB 8.10.
+By default wcslib-src builds WCSLIB from a pinned commit on the mirror's
+fixes branch.](architecture.svg)
+
+The Rust API checks inputs and owns the C objects. The shim reads and writes
+WCSLIB's structs. The [bundled sources](wcslib-fixes.md#how-the-crate-uses-them)
+come from a pinned Git submodule.
 
 | To use the crate | |
 | --- | --- |

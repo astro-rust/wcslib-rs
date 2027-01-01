@@ -2,13 +2,17 @@
 
 ## The crate
 
+WCSLIB's own examples check for regressions. Comparisons with Astropy check
+the Rust interface. For an independent check of the mathematics, we compare
+both directions with a second implementation of the equations in the WCS papers.
+
 | Test | Compares with | Where | CI |
 | --- | --- | --- | --- |
 | WCSLIB's test programs, ported | Their expected output | `tests/*.rs` | Linux, macOS, Windows |
 | Combinations of features | Values from the definitions in the WCS papers | `tests/combinations.rs` | Linux, macOS, Windows |
 | Examples in the documentation | Assertions | `src/`, `README.md`, `docs/usage.md` | Linux, macOS, Windows |
 | [Validation](validation.md) | A Python program written from the WCS papers, without code of WCSLIB | `validation/` | Linux |
-| Astropy | `astropy.wcs`. It also calls WCSLIB, so this tests the wrapper, not the mathematics | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
+| Astropy | `astropy.wcs`. It also calls WCSLIB but has its own code for SIP | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
 | Sanitizers | Nothing: they stop at memory errors, leaks and undefined behavior in the C code | `scripts/test-sanitizers.sh` | Linux |
 | System library | The same tests with an installed WCSLIB that has the fixes | `.github/workflows/ci.yml` | Linux |
 | WebAssembly | The same tests in Node, without two that need threads | `scripts/check-browser.sh` | Linux |
@@ -71,14 +75,6 @@ By `9e2b5a672`, one cause remained open and 5 headers were undecided.
 A fuzzer changes headers at random and keeps those that reach new code. It stops when
 a sanitizer sees a memory error or undefined behavior. That suits a parser, which can
 meet anything.
-
-```mermaid
-flowchart LR
-    seeds["Test headers"] --> change["Random change"] --> parse["fitshdr, wcspih, wcsbth"]
-    parse --> use["wcsfix, wcsset,<br/>transform, wcshdo"] --> check{"Error?"}
-    check -- "no" --> change
-    check -- "yes" --> save["Save the header, stop"]
-```
 
 ```sh
 git clone --branch fixes https://github.com/astro-rust/wcslib-mirror.git

@@ -2,33 +2,22 @@
 
 ## The path of a coordinate
 
-WCSLIB runs this chain, with the names of [WCS Paper I](https://doi.org/10.1051/0004-6361:20021326).
-From world to pixel it goes back the same way.
+All axes share the matrix step ([WCS Paper I](https://doi.org/10.1051/0004-6361:20021326)).
+A cube can then use the sky branch for two axes and the linear branch for
+frequency. To go from world coordinates to pixels, reverse the steps.
 
-```mermaid
-flowchart TB
-    pixel(["Pixel coordinates"])
-    prior["Distortion of pixels<br/>SIP"]
-    matrix["Linear transformation<br/>subtract CRPIX, multiply by PC or CD"]
-    inter(["Intermediate pixel coordinates"])
-    sequent["Distortion after the matrix<br/>TPV, TNX, ZPX, DSS"]
-    scale["Scale by CDELT"]
-    iwc(["Intermediate world coordinates"])
-    proj["Projection, such as TAN"]
-    native(["Native longitude and latitude"])
-    rot["Celestial rotation<br/>CRVAL, LONPOLE, LATPOLE"]
-    spec["Spectral or -LOG function"]
-    tab["-TAB lookup table"]
-    lin["Add CRVAL"]
-    world(["World coordinates"])
-    pixel --> matrix --> inter --> scale --> iwc
-    pixel -. "if any" .-> prior -.-> matrix
-    inter -. "if any" .-> sequent -.-> scale
-    iwc -- "sky" --> proj --> native --> rot --> world
-    iwc -- "spectral, -LOG" --> spec --> world
-    iwc -- "-TAB" --> tab --> world
-    iwc -- "linear" --> lin --> world
-```
+![After any prior distortion, subtract CRPIX and multiply by PC. After any
+sequent distortion, scale by CDELT. Transform the intermediate world coordinates
+by inverse projection and rotation, a spectral or logarithmic function, table
+interpolation or addition of CRVAL, according to the axes.](coordinates.svg)
+
+- A SIP correction uses offsets from the reference pixel `CRPIX`. TPV, TNX, ZPX
+  and DSS act on the intermediate pixel coordinates after the matrix. With a
+  `CD` matrix the scale is already included. WCSLIB uses `CD` for `PC` and 1
+  for `CDELT`.
+- On the sky, the inverse projection (for example `TAN`) gives native longitude
+  and latitude. The rotation to the sky depends on `CRVAL`, `LONPOLE` and
+  `LATPOLE`.
 
 ## The API
 
