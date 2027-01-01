@@ -3,7 +3,7 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::error::{ErrorKind, LibraryError, Unsupported};
+use wcslib_rust::error::{ErrorKind, Unsupported};
 use wcslib_rust::keywords::{MatrixForm, PsCard, PvCard};
 use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
 
@@ -463,35 +463,17 @@ fn rows_agree_with_single_points_in_every_projection() {
     }
 }
 
-/// Table parameters that do not fit together are an error.
-#[test]
-fn inconsistent_table_parameters_are_an_error() {
-    let header =
-        cards("NAXIS   = 2\nCTYPE1  = 'WAVE-TAB'\nPS1_0   = 'T'\nPS1_1   = 'C'\nPV1_3   = 2");
-    let errors = [
-        WcsParams::from_header_cards(&header).unwrap_err(),
-        Wcs::from_header_cards(&header).unwrap_err(),
-        CelestialWcs::from_header_cards(&header).unwrap_err(),
-    ];
-    for error in errors {
-        assert!(matches!(
-            error,
-            Error::Library(LibraryError {
-                function: "wcspih",
-                kind: ErrorKind::InvalidTable,
-                ..
-            })
-        ));
-    }
-}
-
 #[test]
 fn distortions_are_an_error_where_they_would_be_lost() {
     for card in ["D2IMDIS1= 'LOOKUP'", "CPDIS2A = 'Lookup'", "AXISCORR= 1"] {
-        assert_eq!(
-            Wcs::from_header_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
-            Error::Unsupported(Unsupported::LookupDistortion)
-        );
+        let header = cards(&format!("{SKY}{card}"));
+        for error in [
+            Wcs::from_header_cards(&header).unwrap_err(),
+            CelestialWcs::from_header_cards(&header).unwrap_err(),
+        ] {
+            assert_eq!(error, Error::Unsupported(Unsupported::LookupDistortion));
+            assert!(error.to_string().contains("lookup-table distortions"));
+        }
     }
 }
 

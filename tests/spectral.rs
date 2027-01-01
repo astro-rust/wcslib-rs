@@ -6,8 +6,8 @@ mod common;
 use wcslib_rust::Error;
 use wcslib_rust::error::ErrorKind;
 use wcslib_rust::spectral::{
-    GrismParameters, RestValue, Spectral, SpectralAxis, SpectralType, SpectralVariable,
-    SpectralVariables, convert, translate_aips,
+    GrismParameters, RestValue, Spectral, SpectralAlgorithm, SpectralAxis, SpectralType,
+    SpectralVariable, SpectralVariables, convert, translate_aips,
 };
 
 use SpectralVariable::{
@@ -152,6 +152,7 @@ fn every_pair_agrees_with_all_variables_at_once() {
     let rest = RestValue::Frequency(HI);
     let point = SpectralVariables::new(Velocity, 4.3e5, rest).unwrap();
     assert_close(point.rest_wavelength().unwrap(), C / HI, 1e-15);
+    assert_eq!(point.rest_frequency(), Some(HI));
     let mut derivatives = 0;
     for &from in SpectralVariable::ALL {
         for &to in SpectralVariable::ALL {
@@ -182,6 +183,10 @@ fn derivatives_are_finite() {
 #[test]
 fn missing_rest_values() {
     let waves = SpectralVariables::new(Frequency, HI, RestValue::None).unwrap();
+    assert_eq!(
+        (waves.rest_frequency(), waves.rest_wavelength()),
+        (None, None)
+    );
     assert_close(waves.get(VacuumWavelength).unwrap(), C / HI, 1e-15);
     assert_eq!(waves.get(Redshift), None);
     assert_eq!(waves.derivative(Frequency, Velocity), None);
@@ -199,6 +204,18 @@ fn missing_rest_values() {
         error.message,
         "Missing required rest frequency or wavelength"
     );
+}
+
+/// WCSLIB takes the frequency of a header that has both keywords.
+#[test]
+fn rest_value_of_a_header() {
+    for (restfrq, restwav, expected) in [
+        (Some(HI), Some(0.2), RestValue::Frequency(HI)),
+        (None, Some(0.2), RestValue::Wavelength(0.2)),
+        (None, None, RestValue::None),
+    ] {
+        assert_eq!(RestValue::from_keywords(restfrq, restwav), expected);
+    }
 }
 
 /// Invalid elements of a batch do not affect the others.
@@ -282,6 +299,9 @@ impl Grid {
             Some(grism) => Spectral::with_grism(ctype.clone(), reference.value, rest, grism),
         }
         .unwrap();
+        assert_eq!(axis.spectral_type(), &ctype);
+        assert_eq!((axis.crval(), axis.rest()), (reference.value, rest));
+        assert_eq!(axis.grism(), grism.as_ref());
 
         let x: Vec<f64> = (1..=self.count)
             .map(|pixel| (f64::from(pixel) - self.crpix) * cdelt)
@@ -431,6 +451,16 @@ fn grism_axes_close() {
     );
     assert!(matches!(none, Err(Error::InvalidArgument { .. })));
 
+    // Grism parameters belong to a grism type, and only to one.
+    let ctype = |text: &str| text.parse::<SpectralType>().unwrap();
+    for result in [
+        Spectral::new(ctype("AWAV-GRA"), reference, RestValue::None),
+        Spectral::with_grism(ctype("AWAV"), reference, RestValue::None, mars),
+        Spectral::with_grism(ctype("AWAV-GRA"), f64::NAN, RestValue::None, mars),
+    ] {
+        assert!(matches!(result, Err(Error::InvalidArgument { .. })));
+    }
+
     // A wavelength that the grating cannot diffract
     let ctype: SpectralType = "AWAV-GRA".parse().unwrap();
     let axis = Spectral::with_grism(ctype, 7245.2e-10, RestValue::None, mars).unwrap();
@@ -470,6 +500,22 @@ fn spectral_types() {
     // The rest value cancels out.
     let radio: SpectralType = "VRAD-V2F".parse().unwrap();
     assert!(!radio.requires_rest());
+
+    // The parts of a type, and the type of these parts.
+    for (text, variable, algorithm) in [
+        ("BETA-W2V", Beta, SpectralAlgorithm::W2V),
+        ("AWAV-GRA", AirWavelength, SpectralAlgorithm::GrismAir),
+        ("FREQ", Frequency, SpectralAlgorithm::Linear),
+    ] {
+        let parsed: SpectralType = text.parse().unwrap();
+        assert_eq!(
+            (parsed.variable(), parsed.algorithm()),
+            (variable, algorithm)
+        );
+        assert_eq!(SpectralType::new(variable, algorithm), Ok(parsed));
+    }
+    let error = library_error(SpectralType::new(Redshift, SpectralAlgorithm::W2F));
+    assert_eq!(error.kind, ErrorKind::InvalidParameter);
 
     let normalized = |text: &str| text.parse::<SpectralType>().unwrap().to_string();
     assert_eq!(normalized("FREQ    "), "FREQ");

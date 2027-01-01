@@ -54,6 +54,7 @@ fn invalid_elements_and_reference_values() {
     assert_eq!(common::bits(world.status()), [1, 0]);
 
     assert!(intermediate_to_world(0.0, &[]).is_err());
+    assert!(intermediate_to_world(f64::NAN, &[1.0]).is_err());
     let Err(Error::Library(error)) = intermediate_to_world(0.0, &[1.0]) else {
         panic!("a reference value of zero is invalid");
     };

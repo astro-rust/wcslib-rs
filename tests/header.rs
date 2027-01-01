@@ -622,6 +622,8 @@ fn written_numbers_have_the_precision_asked_for() {
             .trim()
             .to_owned()
     };
+    let text = wcs.to_header_string().unwrap();
+    assert_eq!(text.as_bytes(), wcs.to_header().unwrap().as_flattened());
     let digits = |digits| WriteOptions::new().significant_digits(digits);
     assert_eq!(
         value(WriteOptions::new(), "CRVAL1").parse(),
@@ -813,6 +815,20 @@ fn keyword_records_of_wcslib() {
     // The cards after END that the program does not see.
     let trailing = records.filter(|record| record.defects.contains(&RecordDefect::AfterEnd));
     assert_eq!(trailing.count(), 3);
+}
+
+/// Each card of a continued string can have a part of the comment.
+#[test]
+fn continued_strings_are_one_record() {
+    let text = "LONG    = 'first, &' / one\nCONTINUE  'second' / two\nNEXT    = 1";
+    let records = fits_records(&cards(text)).unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        records[0].value,
+        Some(FitsValue::Text("first, second".to_owned()))
+    );
+    assert_eq!(records[0].comment, "one two");
+    assert_eq!(records[1].keyword, "NEXT");
 }
 
 /// FITS allows only the characters 32 to 126 in a card. Every function that

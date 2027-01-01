@@ -254,6 +254,17 @@ fn a_slice_keeps_every_position() {
     let slice = unchecked.slice(&[PixelSlice::new(1.0); 2]).unwrap();
     assert_eq!(slice.bounds_checks(), BoundsChecks::NONE);
 
+    // The image type: the first pixel of the slice, longitude first.
+    let image = CelestialWcs::try_from(tan).unwrap();
+    let slice = image
+        .slice(&[PixelSlice::new(10.0), PixelSlice::new(20.0)])
+        .unwrap();
+    assert_near(
+        &slice.pixel_to_world_one([0.0, 0.0], ZERO).unwrap(),
+        &image.pixel_to_world_one([10.0, 20.0], ZERO).unwrap(),
+        1e-12,
+    );
+
     // SIP keeps its own reference pixel, TPV works on other coordinates.
     let sip = Wcs::from_header_cards(&cards(SIP)).unwrap();
     check_slice(&sip, &[(30.0, 1.0), (45.0, 1.0)], 1e-12);
@@ -510,7 +521,6 @@ fn slices_of_the_distortions_of_wcslib() {
     ] {
         let wcs = Wcs::from_header_cards(&keyrec_cards(file)).unwrap();
         let naxis = wcs.naxis();
-        println!("{file} with {naxis} axes");
         let slices = [(25.0, 1.0), (-11.5, 1.0), (1.0, 1.0), (2.0, 1.0)];
         check_slice(&wcs, &slices[..naxis], 1e-11);
     }

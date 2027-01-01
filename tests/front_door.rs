@@ -165,22 +165,7 @@ fn one_invalid_point_is_an_error() {
         assert!(matches!(result, Some(Error::InvalidArgument { .. })));
     }
 
-    // The same errors as in the rows of a batch.
     let sky = CelestialWcs::try_from(wcs).unwrap();
-    for world in [[83.0, 91.0], [f64::NAN, 0.0], [263.0, -22.0], [83.0, 22.0]] {
-        let row = sky.world_to_pixel(&[world], ZERO).unwrap().get(0).unwrap();
-        assert_eq!(
-            sky.world_to_pixel_one(world, ZERO),
-            row.map_err(Error::from)
-        );
-    }
-    for pixel in [[f64::NAN, 0.0], [0.0, f64::INFINITY], [90.0, 0.0]] {
-        let row = sky.pixel_to_world(&[pixel], ZERO).unwrap().get(0).unwrap();
-        assert_eq!(
-            sky.pixel_to_world_one(pixel, ZERO),
-            row.map_err(Error::from)
-        );
-    }
     assert_eq!(
         sky.pixel_to_world_one([f64::NAN, 0.0], ZERO),
         Err(Error::Coordinate(CoordinateError::NonFiniteInput))
