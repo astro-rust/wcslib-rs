@@ -14,7 +14,8 @@ pub enum CrpixComparison {
     /// The values must match.
     #[default]
     Match,
-    /// The values can differ by whole pixels, as for tiles of one map.
+    /// The offset must be an exact integer number of pixels, even with a
+    /// positive tolerance.
     #[doc(alias = "WCSCOMPARE_TILING")]
     Tiling,
     /// The values are ignored.
@@ -22,7 +23,8 @@ pub enum CrpixComparison {
     Ignore,
 }
 
-/// What [`Wcs::compare`] looks at. The default is everything.
+/// Options for [`Wcs::compare`]. WCSLIB ignores distortions for every setting,
+/// so a match can still give different coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CompareOptions {
     ignore_ancillary: bool,
@@ -30,13 +32,14 @@ pub struct CompareOptions {
 }
 
 impl CompareOptions {
-    /// Compare everything.
+    /// Use the default comparison, including the reference pixel and ancillary
+    /// keywords.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Ignore keywords that do not change the transformation, such as
+    /// Skip keywords that WCSLIB treats as ancillary, such as
     /// `DATE-OBS` or `EQUINOX`.
     #[doc(alias = "WCSCOMPARE_ANCILLARY")]
     #[must_use]
@@ -54,17 +57,21 @@ impl CompareOptions {
 }
 
 impl Wcs {
-    /// Whether two WCS have the same keyword values. Wraps `wcscompare`.
+    /// Whether the values checked by WCSLIB match. Wraps `wcscompare`.
     ///
     /// The values are those after setup, so `CUNIT = 'arcsec'` can equal
     /// `CUNIT = 'deg'`. Two numbers match if they differ by at most half of
     /// `tolerance`, in the unit of the keyword. A tolerance of zero asks for
     /// equal numbers.
     ///
-    /// WCSLIB does not compare distortions. A lookup table with NaN, for
-    /// positions without coordinates, does not equal its own copy. If a header
-    /// gives a parameter `PVi_m` or `PSi_m` twice with different values, its WCS
-    /// does not even equal itself. The setters refuse such parameters.
+    /// WCSLIB ignores distortions. With zero tolerance a lookup table with
+    /// NaN differs even from its copy. With positive tolerance the bundled
+    /// WCSLIB can match NaN to a finite value. To compare missing entries,
+    /// use [`Self::to_tables`] and
+    /// [`Tabular::approx_eq`](crate::tabular::Tabular::approx_eq).
+    ///
+    /// Repeated `PVi_m` or `PSi_m` keywords with conflicting values can make a
+    /// WCS differ from itself. The setters refuse such parameters.
     ///
     /// ```
     /// use wcslib::compare::{CompareOptions, CrpixComparison};

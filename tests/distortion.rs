@@ -3,6 +3,7 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
+use wcslib::compare::CompareOptions;
 use wcslib::distortion::{
     AxisDistortion, Distortion, DistortionKind, DistortionParams, Domain, RecordValue, Sampling,
     Stage,
@@ -322,6 +323,20 @@ fn intermediate(wcs: &Wcs, pixel: [f64; 2]) -> [f64; 2] {
 fn assert_near(actual: [f64; 2], expected: [f64; 2]) {
     let near = |i: usize| (actual[i] - expected[i]).abs() < 1e-14;
     assert!(near(0) && near(1), "{actual:?} {expected:?}");
+}
+
+#[test]
+fn compare_ignores_sip_coefficients() -> Result<(), Error> {
+    let sip = |a| {
+        let terms = format!("A_ORDER = 2\nB_ORDER = 2\nA_2_0   = {a}\nB_0_2   = 1E-4");
+        tangent("TAN-SIP", &terms)
+    };
+    let (a, b) = (sip(1e-4)?, sip(2e-4)?);
+    assert!(a.compare(&b, CompareOptions::new(), 0.0)?);
+    // At u = -10, SIP adds A_2_0 * 100 pixels before the scale of -0.01 deg/pixel.
+    assert_near(intermediate(&a, [40.0, 50.0]), [0.0999, 0.0]);
+    assert_near(intermediate(&b, [40.0, 50.0]), [0.0998, 0.0]);
+    Ok(())
 }
 
 #[test]
