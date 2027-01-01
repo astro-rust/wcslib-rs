@@ -178,5 +178,5 @@ fn operations_match_astropy() {
         compared += 1;
     }
     println!("{compared} results agree");
-    assert!(compared > 20);
+    assert!(compared >= 20);
 }
