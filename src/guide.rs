@@ -325,21 +325,28 @@
 //!
 //! # Replace the WCS of a header
 //!
-//! [`to_header`](Wcs::to_header) writes the WCS cards only.
-//! [`other_cards`](crate::header::WcsHeader::other_cards) has the cards that are not about coordinates.
+//! [`to_header`](Wcs::to_header) writes only the WCS cards. Insert them into
+//! [`other_cards`](crate::header::WcsHeader::other_cards) before `END` if present.
+//! When writing a FITS file, add `END` if missing and pad the header with
+//! spaces to a multiple of 36 cards (2880 bytes).
 //!
 //! ```
 //! use wcslib::header::{self, ParseOptions, WcsHeader};
-//! use wcslib::AxisSelector;
 //!
-//! # let old = header::cards(["SIMPLE  = T", "OBJECT  = 'M1'", "CTYPE1  = 'DEC--TAN'", "CTYPE2  = 'RA---TAN'"])?;
+//! # let old = header::cards(["SIMPLE  = T", "OBJECT  = 'M1'", "CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "END"])?;
 //! let header = WcsHeader::parse_cards(&old, &ParseOptions::default())?;
-//! let (wcs, _) = header.wcs(' ')?.select_axes(&[AxisSelector::Longitude, AxisSelector::Latitude])?;
+//! let mut params = header.params(' ')?;
+//! params.set_crval(&[83.63, 22.01])?;
+//! let wcs = params.into_wcs()?;
 //!
 //! let mut new = header.other_cards().to_vec();
-//! new.extend(wcs.to_header()?);
+//! let end = new.iter()
+//!     .position(|card| card.starts_with(b"END     "))
+//!     .unwrap_or(new.len());
+//! new.splice(end..end, wcs.to_header()?);
 //! # assert!(new.iter().any(|card| card.starts_with(b"OBJECT")));
-//! assert_eq!(wcslib::Wcs::from_header_cards(&new)?.ctype(), ["RA---TAN", "DEC--TAN"]);
+//! # assert!(new.last().unwrap().starts_with(b"END     "));
+//! assert_eq!(wcslib::Wcs::from_header_cards(&new)?.crval(), [83.63, 22.01]);
 //! # Ok::<(), wcslib::Error>(())
 //! ```
 //!

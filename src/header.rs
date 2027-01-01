@@ -685,8 +685,8 @@ impl WcsHeader {
     /// The cards that WCSLIB does not use for coordinates, such as `SIMPLE`,
     /// `NAXIS` and `COMMENT`.
     ///
-    /// Rejected cards are not among them. Combine these cards with those of
-    /// [`Wcs::to_header`] to replace the WCS of a header.
+    /// Rejected cards are not among them. To replace the WCS, insert the
+    /// cards of [`Wcs::to_header`] before `END`, or append them if it is absent.
     #[must_use]
     pub fn other_cards(&self) -> &[[u8; 80]] {
         &self.parsed.remaining
