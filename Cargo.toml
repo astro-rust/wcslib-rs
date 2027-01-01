@@ -18,6 +18,7 @@ include = [
     "/README.md",
     "/benchmarks/direct.c",
     "/build.rs",
+    "/docs/usage.md",
     "/examples/**",
     "/scripts/check-browser.sh",
     "/src/**",

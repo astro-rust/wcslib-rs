@@ -6,7 +6,6 @@
 //! [`WcsParams`]: WcsParams
 //! [`into_wcs`]: WcsParams::into_wcs
 //! [`WcsHeader`]: header::WcsHeader
-//! [`PixelOrigin`]: PixelOrigin
 //! [`Coordinates`]: Coordinates
 //! [`Points`]: Points
 //! [`Status`]: Status
@@ -19,7 +18,6 @@
 //! [`Spectral`]: spectral::Spectral
 //! [`Tabular`]: tabular::Tabular
 //! [`Wcs::pixel_to_world_steps`]: Wcs::pixel_to_world_steps
-//! [`cunit`]: WcsParams::cunit
 //! [`library()`]: library()
 //! [`image`]: mod@image
 //! [`logarithmic`]: mod@logarithmic
@@ -28,6 +26,11 @@
 //! [wrapped]: guide#what-is-wrapped
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
+
+// Run the examples of the usage page as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/usage.md")]
+mod usage {}
 
 // Keep the native provider's WCSLIB link in the final library.
 extern crate wcslib_src as _;

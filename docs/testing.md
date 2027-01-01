@@ -1,90 +1,79 @@
 # Testing
 
-Two things are tested: the wrapper, by this repository, and WCSLIB itself, whose
-defects turned up on the way.
+## The crate
 
-## How the crate is tested
-
-| Test | What it compares with | Where | In CI |
+| Test | Compares with | Where | CI |
 | --- | --- | --- | --- |
-| WCSLIB's own test programs, ported to the safe API | The expected output and tolerances in `wcslib-src/wcslib/C/test` | `tests/*.rs` | Linux, macOS, Windows |
-| Combinations of features | Values computed in the test from the definitions in the FITS WCS papers, without WCSLIB | `tests/combinations.rs` | Linux, macOS, Windows |
-| Examples in the documentation and the README | Assertions | `src/*.rs`, `README.md` | Linux, macOS, Windows |
-| Astropy 8.0.3 | The same operation in `astropy.wcs`. Astropy also calls WCSLIB, so this checks the wrapper and not the mathematics. [Details](../tests/astropy/README.md) | `tests/astropy*` | Linux |
-| Sanitizers | All tests and examples, with WCSLIB and the shim under AddressSanitizer and UndefinedBehaviorSanitizer, and a check for leaks | `scripts/test-sanitizers.sh` | Linux |
-| Browser build | The tests in Node, without two that need threads, and an example | `scripts/check-browser.sh` | Linux, Emscripten |
-| Declarations | The Rust declarations of C functions and their C prototypes | `scripts/check-shim.py` | Linux |
-| Packages | A new program that uses the archives for crates.io, offline | `scripts/check-package.py` | Linux |
+| WCSLIB's test programs, ported | Their expected output | `tests/*.rs` | Linux, macOS, Windows |
+| Combinations of features | Values from the definitions in the WCS papers | `tests/combinations.rs` | Linux, macOS, Windows |
+| Examples in the documentation | Assertions | `src/`, `README.md`, `docs/usage.md` | Linux, macOS, Windows |
+| Astropy | `astropy.wcs`. It also calls WCSLIB, so this tests the wrapper, not the mathematics | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
+| Sanitizers | Nothing: they stop at memory errors, leaks and undefined behavior in the C code | `scripts/test-sanitizers.sh` | Linux |
+| WebAssembly | The same tests in Node, without two that need threads | `scripts/check-browser.sh` | Linux |
 
-The commands are in [AGENTS.md](../AGENTS.md#commands). A tolerance is chosen
-before the first comparison and not loosened to pass.
+[Commands](../AGENTS.md#commands)
 
-The sanitizers do not instrument the Rust code. They see its calls, because memory
-errors and leaks show up in the C functions and in the shared allocator.
+## WCSLIB itself
 
-## How WCSLIB was tested
-
-The source of all numbers below is the section "How the fixes were checked" of
+The tests of the wrapper found defects in WCSLIB 8.10, so WCSLIB was tested too.
+None of this proves that it is free of defects. All numbers come from "How the
+fixes were checked" in
 [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/fixes/FIXES.md).
-Short commit ids belong to the branch [`fixes`](wcslib-fixes.md). None of these
-checks proves that WCSLIB is free of defects.
+Commit ids are those of the [`fixes` branch](wcslib-fixes.md).
 
-### One program for each fix
+### Does each fix work?
 
-| Check at `264d898bf` | Result |
+| At `264d898bf` | Result |
 | --- | --- |
-| Changes to the library | 178 |
-| Of these, with a small standalone program that fails before the change and passes after it | 174 |
-| WCSLIB's own C and Fortran tests | pass, with corrected values in the expected output of some |
-| Astropy's WCS tests, built with the branch | 692 of 699 pass. With WCSLIB 8.10 all do. `FIXES.md` explains the seven |
+| Changes with a small program that fails before and passes after | 174 of 178 |
+| WCSLIB's own C and Fortran tests | pass, some with corrected expected values |
+| Astropy's WCS tests | 692 of 699 pass, with 8.10 all. `FIXES.md` explains the seven |
 
-### Comparison of 8.10 with the branch
+### Did a fix break something else?
 
-A fix for one header can break another. So one program read about 242,000 FITS
-headers with WCSLIB 8.10 and with the branch. It sets up each WCS, transforms
-pixels to the world and back, and writes the header again. Each header whose
-result differs was attributed to the commit that causes it.
+One program ran about 242,000 headers through two versions: read, transform pixels
+both ways, write. Each difference was attributed to the commit that causes it.
 
-| Headers | Number, about |
+| Headers | About |
 | --- | ---: |
 | Collected from files, tests and documents | a few hundred |
 | Written for this test | 1,600 |
-| Generated variants that are valid | 190,000 |
-| Generated variants that are damaged | 50,000 |
+| Generated, valid | 190,000 |
+| Generated, damaged | 50,000 |
 
-| Compared | Headers | Result |
+| Versions | Headers | Result |
 | --- | ---: | --- |
 | 8.10 and `ec5ce0322` | 242,048 | No header that 8.10 handles crashes or times out on the branch |
-| `264d898bf` and the next set of fixes | 242,053 | 25,827 differ, all accounted for. For 24,008 of them only the list of rejected cards changes |
+| `264d898bf` and the next set of fixes | 242,053 | 25,827 differ, all accounted for. In 24,008 only the list of rejected cards |
 
-### A second implementation
+### Which result is right?
 
-A difference does not say which result is right. Some results could be checked with
-another program. For the rest, the transformation was computed again by a separate
-evaluation. It was written from the FITS WCS papers I to III and the descriptions
-of the distortions, and shares no code with WCSLIB. It covers 24 projections,
-`-TAB`, `-LOG`, SIP, TPV, TNX, ZPX, Polynomial and DSS.
+Where no other reference existed, a second implementation decided. It was written
+from WCS Papers I to III and the distortion conventions, without code of WCSLIB. It
+has 24 projections, `-TAB`, `-LOG`, SIP, TPV, TNX, ZPX, Polynomial and DSS.
 
-| Changed headers without another reference, at `ec5ce0322` | Number |
+| Changed headers at `ec5ce0322` | Number |
 | --- | ---: |
-| All | 7,079 |
-| The branch agrees with the evaluation | 6,678 |
-| It disagrees, from five causes that 8.10 has as well. Two are fixed since, in `577da99f0` and `23830249a` | 70 |
-| Unusual or damaged input, where either result is defensible | 326 |
+| Checked | 7,079 |
+| Agree with the branch | 6,678 |
+| Disagree, from five causes that 8.10 has too. Two are fixed since, in `577da99f0` and `23830249a` | 70 |
+| Unusual or damaged, either result is defensible | 326 |
 | Open | 5 |
 
 No position that 8.10 had right was found wrong on the branch.
 
 ### Fuzzing
 
-A fuzzer calls a function again and again with input that it changes at random. It
-keeps the inputs that reach new code. There is no expected result: the run stops
-when a sanitizer sees a memory error or undefined behavior. This suits parsers,
-because a header can contain anything.
+A fuzzer changes headers at random and keeps those that reach new code. It stops
+when a sanitizer sees a memory error. That suits a parser, which can meet anything.
 
-`make fuzz` on the branch does this for WCSLIB. It uses libFuzzer, and passes each
-header to `fitshdr()`, `wcspih()` and `wcsbth()`. What they return goes through
-`wcsfix()`, `wcsset()`, the transformations and `wcshdo()`.
+```mermaid
+flowchart LR
+    seeds["Test headers"] --> change["Random change"] --> parse["fitshdr, wcspih, wcsbth"]
+    parse --> use["wcsfix, wcsset,<br/>transform, wcshdo"] --> check{"Memory error?"}
+    check -- "no" --> change
+    check -- "yes" --> save["Save the header, stop"]
+```
 
 ```sh
 git clone --branch fixes https://github.com/astro-rust/wcslib-mirror.git
@@ -93,23 +82,13 @@ cd wcslib-mirror
 make -C C FUZZCC=clang FUZZTIME=600 fuzz
 ```
 
-`FUZZCC` must be a Clang with libFuzzer. Apple's has none, so on macOS use another,
-such as `/opt/homebrew/opt/llvm/bin/clang`. The run starts with WCSLIB's test
-headers, and you can add others to `C/fuzz_corpus`. An input that stops the run is
-saved there as `crash-*`. To repeat it, in the directory `C`:
-`./fuzzhdr fuzz_corpus/crash-...`.
+`FUZZCC` needs libFuzzer. Apple's Clang has none: use
+`/opt/homebrew/opt/llvm/bin/clang` from Homebrew.
 
 | Run on macOS | Started from | Time | Result |
 | --- | --- | ---: | --- |
-| WCSLIB 8.10, with 8-bit scanners so that it reads any byte | WCSLIB's test headers | 5 minutes | 543 stops, at 25 different source lines |
-| `264d898bf` | The same, and headers of the standalone programs | 10 minutes | No stop in about 198,000 inputs |
+| 8.10, with 8-bit scanners so that it reads any byte | WCSLIB's test headers | 5 min | 543 stops at 25 source lines |
+| `264d898bf` | These and more headers | 10 min | About 198,000 inputs, no stop |
 
-One defect can stop at several lines. The runs differ in time and in the headers
-they start from, so they do not measure a rate.
-
-### What you can repeat
-
-| Check | From public files |
-| --- | --- |
-| WCSLIB's tests, Astropy's tests, `make fuzz` | Yes |
-| Standalone programs, header comparison, second implementation | Not yet. The programs and headers are not in the branch |
+You can repeat the fuzzing and the tests of WCSLIB and Astropy. The programs and
+headers of the other checks are not in the branch.

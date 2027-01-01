@@ -22,7 +22,7 @@ to propose them: [CONTRIBUTING](CONTRIBUTING.md).
 | `tests/astropy/`, `tests/astropy_*.rs` | Comparisons with Astropy, on request |
 | `examples/`, `benchmarks/` | Programs to run, and the same work in C |
 | `scripts/` | Checks that CI runs |
-| `docs/` | Design, testing, the fixes of WCSLIB |
+| `docs/` | Usage, design, testing and more. Start with [docs/README.md](docs/README.md) |
 | `.github/workflows/` | CI |
 
 ## Commands
@@ -70,5 +70,7 @@ lint and documentation, and the checks of what you changed.
   on the public branch `fixes`.
 - Publish a crate, push a tag or change a version. See [RELEASING](RELEASING.md).
 - Add a dependency without asking first.
-- Write Rust examples into `docs/`. They would not run as tests. Use the README or
-  `src/guide.rs`.
+- Write Rust code into a page of `docs/` other than `usage.md`. It would not run as a
+  test.
+- Write long pages. Prefer a table or a picture, and at most 120 lines.
+- Copy papers into the repository. Link them.

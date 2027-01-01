@@ -85,8 +85,8 @@ In this order of preference:
 to docs.rs, those at the top of `src/lib.rs` to the items. Change both.
 `scripts/check-readme.py` compares them.
 
-Pages in `docs/` have no Rust code. Put examples into the README or the guide, where
-they run as tests.
+Rust code in the README, `docs/usage.md` and the guide runs as tests. The other pages
+in `docs/` have none.
 
 ## Measure the speed
 
