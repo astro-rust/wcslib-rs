@@ -45,7 +45,7 @@
 //! # }
 //! ```
 
-use crate::axis::{AxisAlgorithm, AxisKind};
+use crate::axis::AxisKind;
 use crate::celestial_wcs::CelestialWcs;
 use crate::coordinates::{Coordinates, PixelOrigin, Points, Status};
 use crate::distortion::{Distortion, DistortionParams, Record, RecordValue};
@@ -163,9 +163,10 @@ fn derivative(whole: f64, half: f64) -> f64 {
 /// Most points that [`CelestialWcs::footprint_outline`] takes per side.
 const MAX_POINTS_PER_SIDE: usize = 1_000_000;
 
-/// Points at all [`OFFSETS`] on each axis, `OFFSETS.len()` rows per axis.
+/// Points at all [`OFFSETS`] on each axis, then the center to check its validity.
 fn stencil(pixel: &[f64]) -> Vec<f64> {
-    let mut points = Vec::with_capacity(OFFSETS.len() * pixel.len() * pixel.len());
+    let rows = OFFSETS.len() * pixel.len() + 1;
+    let mut points = Vec::with_capacity(rows * pixel.len());
     for axis in 0..pixel.len() {
         for offset in OFFSETS {
             let start = points.len();
@@ -173,6 +174,7 @@ fn stencil(pixel: &[f64]) -> Vec<f64> {
             points[start + axis] += offset;
         }
     }
+    points.extend_from_slice(pixel);
     points
 }
 
@@ -222,11 +224,18 @@ impl Wcs {
         }
         let world = self.pixel_to_world(&stencil(pixel), origin)?;
         check_rows(world.status())?;
-        let circle = self
-            .longitude_axis()
-            .filter(|&axis| self.axes()[axis].algorithm == AxisAlgorithm::Projection);
+        let circle = self.projected_axes().ok().map(|[longitude, _]| longitude);
+        Self::derivative_matrix(world.values(), naxis, circle)
+    }
+
+    /// Differentiate the transformed stencil, wrapping the projected longitude.
+    fn derivative_matrix(
+        world: &[f64],
+        naxis: usize,
+        circle: Option<usize>,
+    ) -> Result<Vec<f64>, Error> {
         let value = |axis: usize, point: usize, row: usize| {
-            world.values()[(axis * OFFSETS.len() + point) * naxis + row]
+            world[(axis * OFFSETS.len() + point) * naxis + row]
         };
         let mut matrix = Vec::with_capacity(naxis * naxis);
         for row in 0..naxis {
@@ -624,10 +633,18 @@ impl CelestialWcs {
         pixel: [f64; 2],
         origin: PixelOrigin,
     ) -> Result<[[f64; 2]; 2], Error> {
-        let matrix = self.as_wcs().pixel_derivatives(&pixel, origin)?;
-        Ok(self
-            .celestial_axis_indices()
-            .map(|row| [matrix[2 * row], matrix[2 * row + 1]]))
+        let sky = self.sky_stencil(pixel, origin)?;
+        let circle = self.as_wcs().projected_axes().is_ok().then_some(0);
+        let matrix = Wcs::derivative_matrix(sky.values().as_flattened(), 2, circle)?;
+        Ok([[matrix[0], matrix[1]], [matrix[2], matrix[3]]])
+    }
+
+    /// Transform the stencil in sky order, checking every latitude.
+    fn sky_stencil(&self, pixel: [f64; 2], origin: PixelOrigin) -> Result<Points, Error> {
+        let points = stencil(&pixel);
+        let sky = self.pixel_to_world(points.as_chunks().0, origin)?;
+        check_rows(sky.status())?;
+        Ok(sky)
     }
 
     /// Derivatives of the direction to the sky, a unit vector, for a step of
@@ -637,9 +654,7 @@ impl CelestialWcs {
         pixel: [f64; 2],
         origin: PixelOrigin,
     ) -> Result<[[f64; 3]; 2], Error> {
-        let points = stencil(&pixel);
-        let sky = self.pixel_to_world(points.as_chunks().0, origin)?;
-        check_rows(sky.status())?;
+        let sky = self.sky_stencil(pixel, origin)?;
         let directions: Vec<[f64; 3]> = sky.values().iter().copied().map(unit_vector).collect();
         Ok([0, 1].map(|axis| {
             let at = |point: usize| directions[axis * OFFSETS.len() + point];

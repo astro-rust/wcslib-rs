@@ -166,6 +166,51 @@ fn derivatives_are_those_of_the_whole_transformation() {
 }
 
 #[test]
+fn derivatives_need_a_valid_center() -> Result<(), Error> {
+    // At pixel 1.5 the index is 5. All four neighbors have a wavelength.
+    let header = "CTYPE1  = 'WAVE-TAB'\nCUNIT1  = 'nm'\nCRVAL1  = 1.0\nCRPIX1  = 1.0\n\
+                  CDELT1  = 8.0\nPS1_0   = 'T'\nPS1_1   = 'C'";
+    let mut params = WcsParams::from_header_cards(&cards(header))?;
+    let wave = [
+        400.0,
+        500.0,
+        600.0,
+        700.0,
+        f64::NAN,
+        900.0,
+        1000.0,
+        1100.0,
+        1200.0,
+    ];
+    params.load_tables(|_| Ok(TableData::new(wave, [9])))?;
+    let wcs = params.into_wcs()?;
+    let neighbors = wcs.pixel_to_world(&[1.0, 1.25, 1.75, 2.0], FITS)?;
+    assert_eq!(neighbors.values(), [400.0, 600.0, 1000.0, 1200.0]);
+    assert_eq!(
+        wcs.pixel_derivatives(&[1.5], FITS),
+        Err(Error::Coordinate(CoordinateError::NonFiniteOutput))
+    );
+    Ok(())
+}
+
+#[test]
+fn sky_derivatives_reject_latitudes_beyond_a_pole() -> Result<(), Error> {
+    let sky = CelestialWcs::try_from(Wcs::builder(2).ctype(["DEC", "RA"]).build()?)?;
+    // In the second case only a neighbor is beyond the pole.
+    for latitude in [91.0, 89.75] {
+        assert_eq!(
+            sky.pixel_derivatives([latitude, 0.0], FITS),
+            Err(Error::Coordinate(CoordinateError::LatitudeOutOfRange))
+        );
+    }
+    assert_eq!(
+        sky.pixel_derivatives([89.0, 0.0], FITS)?,
+        [[0.0, 1.0], [1.0, 0.0]]
+    );
+    Ok(())
+}
+
+#[test]
 fn footprint_has_four_corners() {
     let wcs = tangential([-0.1, 0.1], [0.0, 60.0], 0.0);
     for (corners, pixels) in [
