@@ -3,10 +3,10 @@
 
 mod common;
 
-use common::{cards, wcslib_test_file};
+use common::{cards, wcslib_test_text};
 use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer, IncompleteTriplet, SplitCdOptions};
 use wcslib_rust::units::AmbiguousUnits;
-use wcslib_rust::{Error, ErrorKind, PixelOrigin, WcsParams};
+use wcslib_rust::{Error, ErrorKind, PixelOrigin, PvCard, WcsParams};
 
 fn parse(text: &str) -> WcsParams {
     WcsParams::from_fits_cards(&cards(text)).unwrap()
@@ -71,7 +71,7 @@ fn wcslib_twcsfix() {
         .unwrap();
 
     // Status values and messages in the expected output of the C test.
-    let expected = std::fs::read_to_string(wcslib_test_file("twcsfix.out")).unwrap();
+    let expected = wcslib_test_text("twcsfix.out");
     assert!(expected.contains("wcsfix status returns: (-1, 0, 0, 0, 0, 0, -1)"));
     assert_eq!(report[Fixer::Cd], FixOutcome::NoChange);
     assert_eq!(message(&report[Fixer::Celestial]), "Success");
@@ -124,6 +124,27 @@ fn dates() {
     };
     assert_eq!(error.kind, ErrorKind::InvalidParameter);
     assert_eq!((error.function, error.status), ("datfix", 5));
+    // A time out of range changes nothing.
+    for time in ["00:00:nan", "00:00:inf", "00:00:1e300", "99:99:99"] {
+        let date = format!("2000/01/01T{time}");
+        let mut params = parse(&format!("CTYPE1  = 'X       '\nDATE-OBS= '{date}'"));
+        let outcome = params.fix_dates();
+        assert!(outcome.error().is_some());
+        assert!(message(&outcome).starts_with("Invalid time"), "{outcome}");
+        let keywords = params.time_keywords();
+        assert_eq!((keywords.dateobs, keywords.mjdobs), (date, None));
+    }
+    let mut params = parse("CTYPE1  = 'X       '\nMJD-OBS = 51543.9999999999");
+    assert_eq!(
+        message(&params.fix_dates()),
+        "Set DATE-OBS to '2000-01-01' from MJD-OBS"
+    );
+    // MJDREFF is optional.
+    let mut params = parse("CTYPE1  = 'X       '\nDATEREF = '2000-01-01'\nMJDREFI = 51544");
+    let before = params.time_keywords();
+    assert_eq!(params.fix_dates(), FixOutcome::NoChange);
+    assert_eq!(params.time_keywords(), before);
+
     // A repaired value needs no repair.
     let mut params = parse("CTYPE1  = 'X       '\nDATE-OBS= '31/12/99'");
     assert!(params.fix_dates().is_changed());
@@ -143,6 +164,23 @@ fn observatory() {
         "Set OBSGEO-X to        0.000 from OBSGEO-[LBH].\n\
          Set OBSGEO-Y to  6378240.000 from OBSGEO-[LBH]"
     );
+
+    // A wrong value in the incomplete triplet.
+    let params = parse(
+        "CTYPE1  = 'X       '\nOBSGEO-L= 90.0\nOBSGEO-B= 0.0\nOBSGEO-H= 100.0\nOBSGEO-Z= 1000.0",
+    );
+    let mut replaced = params.clone();
+    assert!(
+        replaced
+            .fix_observatory(IncompleteTriplet::Replace)
+            .is_changed()
+    );
+    assert_eq!(replaced.observer_keywords().obsgeo_z, Some(0.0));
+    let report = params.clone().fix(&FixOptions::default()).unwrap();
+    assert_eq!(
+        message(&report[Fixer::Observatory]),
+        "Observatory coordinates inconsistent by 1000.0 metres"
+    );
 }
 
 #[test]
@@ -154,6 +192,31 @@ fn units_and_cd_matrix() {
     assert_eq!(params.cunit(), ["km/S", ""]);
     assert!(params.fix_units(AmbiguousUnits::AS_TIME).is_changed());
     assert_eq!(params.cunit(), ["km/s", ""]);
+
+    // One option per letter.
+    for (letter, unit, ambiguous) in [
+        ("S", "s", [true, false, false]),
+        ("H", "h", [false, true, false]),
+        ("D", "d", [false, false, true]),
+    ] {
+        let mut time = WcsParams::new(1).unwrap();
+        time.set_cunit(&[letter]).unwrap();
+        let [seconds, hours, days] = ambiguous.map(|flag| !flag);
+        let other = AmbiguousUnits {
+            seconds,
+            hours,
+            days,
+        };
+        assert_eq!(time.fix_units(other), FixOutcome::NoChange);
+        let [seconds, hours, days] = ambiguous;
+        let this = AmbiguousUnits {
+            seconds,
+            hours,
+            days,
+        };
+        assert!(time.fix_units(this).is_changed());
+        assert_eq!(time.cunit(), [unit]);
+    }
 
     assert!(params.clone().set().is_err());
     assert!(params.fix_cd().is_changed());
@@ -419,6 +482,126 @@ mod with_fixes {
             );
             assert!((row[1] + 50.5).abs() < 1e-10);
         }
+    }
+
+    /// Angle between two rows that start with longitude and latitude.
+    fn separation(a: &[f64], b: &[f64]) -> f64 {
+        let vector = |row: &[f64]| {
+            let (sin, cos) = row[1].to_radians().sin_cos();
+            let (y, x) = row[0].to_radians().sin_cos();
+            [cos * x, cos * y, sin]
+        };
+        let (a, b) = (vector(a), vector(b));
+        let chord: f64 = a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum();
+        chord.sqrt().to_degrees()
+    }
+
+    /// Repair and compare the sky positions of pixels that are valid without.
+    fn repair_keeps_positions(params: &WcsParams, size: &[usize]) {
+        let mut pixels = Vec::new();
+        for step in 0..20 {
+            let position = |(axis, &length): (usize, &usize)| {
+                1.0 + (length - 1) as f64 * f64::from((step * (axis as u32 + 1)) % 20) / 20.0
+            };
+            pixels.extend(size.iter().enumerate().map(position));
+        }
+        let transform = |params: WcsParams| {
+            let wcs = params.set().unwrap();
+            wcs.pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
+                .unwrap()
+        };
+        let before = transform(params.clone());
+        let mut repaired = params.clone();
+        // The report runs the repair if it has the image size.
+        let report = repaired
+            .fix(&FixOptions {
+                image_size: Some(size.to_vec()),
+                ..FixOptions::default()
+            })
+            .unwrap();
+        assert!(report[Fixer::Cylindrical].is_changed(), "{report:?}");
+        let after = transform(repaired);
+        let mut compared = 0;
+        for (before, after) in before.rows().zip(after.rows()) {
+            let after = after.unwrap();
+            if let Ok(before) = before {
+                assert!(separation(before, after) < 1e-9, "{before:?} {after:?}");
+                compared += 1;
+            }
+        }
+        assert!((3..20).contains(&compared), "{compared}");
+    }
+
+    fn cylindrical(projection: &str) -> WcsParams {
+        let mut params = WcsParams::new(2).unwrap();
+        params
+            .set_ctype(&[format!("RA---{projection}"), format!("DEC--{projection}")])
+            .unwrap();
+        params.set_crpix(&[-60.0, 20.0]).unwrap();
+        params.set_cdelt(&[-1.0, 1.0]).unwrap();
+        params.set_crval(&[30.0, 40.0]).unwrap();
+        params
+    }
+
+    #[test]
+    fn cylindrical_repair_keeps_every_position() {
+        for projection in ["CAR", "MER", "CEA", "CYP"] {
+            for lonpole in [None, Some(-20.0), Some(37.0)] {
+                for rotation in [0.0, 5.0] {
+                    let mut params = cylindrical(projection);
+                    params.set_lonpole(lonpole);
+                    params.set_crota(&[0.0, rotation]).unwrap();
+                    repair_keeps_positions(&params, &[200, 40]);
+                }
+            }
+        }
+        // PV1_3 takes the place of LONPOLE.
+        let pv = |index, value| PvCard {
+            axis: 1,
+            index,
+            value,
+        };
+        let mut params = cylindrical("CAR");
+        params.set_pv(&[pv(3, 50.0)]).unwrap();
+        repair_keeps_positions(&params, &[200, 40]);
+
+        // Celestial axes on the pixel axes 2 and 3, and 3 and 1.
+        for (pc, crpix, size) in [
+            (
+                [0., 1., 0., 0., 0., 1., 1., 0., 0.],
+                [1., -60., 20.],
+                [4, 200, 40],
+            ),
+            (
+                [0., 0., 1., 1., 0., 0., 0., 1., 0.],
+                [20., 1., -60.],
+                [40, 4, 200],
+            ),
+        ] {
+            let mut params = WcsParams::new(3).unwrap();
+            params.set_ctype(&["RA---CAR", "DEC--CAR", "X"]).unwrap();
+            params.set_pc(&pc).unwrap();
+            params.set_cdelt(&[-1., 1., 1.]).unwrap();
+            params.set_crpix(&crpix).unwrap();
+            params.set_crval(&[30., 0., 5.]).unwrap();
+            repair_keeps_positions(&params, &size);
+        }
+
+        // Another fiducial point and distortions are an error.
+        for cards in [&[pv(1, 20.0)][..], &[pv(0, 1.0), pv(1, 20.0), pv(2, 10.0)]] {
+            let mut params = cylindrical("CAR");
+            params.set_pv(cards).unwrap();
+            let outcome = params.fix_cylindrical(&[200, 40]).unwrap();
+            assert!(message(&outcome).contains("fiducial point"), "{outcome}");
+            assert_eq!(params.crpix(), [-60.0, 20.0]);
+        }
+        let mut params = parse(
+            "CTYPE1  = 'RA---CAR-SIP'\nCTYPE2  = 'DEC--CAR-SIP'\nCRPIX1  = -60.0\n\
+             CRPIX2  = 20.0\nCDELT1  = -1.0\nA_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1.0E-4\n\
+             B_0_2   = 1.0E-4",
+        );
+        let outcome = params.fix_cylindrical(&[200, 40]).unwrap();
+        assert!(message(&outcome).contains("distortions"), "{outcome}");
     }
 
     #[test]

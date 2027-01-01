@@ -148,6 +148,8 @@ pub enum FixOutcome {
     /// Values were changed.
     Changed {
         /// WCSLIB's description of the changes, which can have several lines.
+        /// At most 1023 characters: the end is missing if several dates are
+        /// much longer than usual.
         /// `Success` from the fixers without a description: `cdfix`,
         /// `celfix` and `cylfix`.
         message: String,
@@ -354,7 +356,7 @@ impl WcsParams {
     /// `DD/MM/YY`, and `MJD-OBS` can come from `JEPOCH` or `BEPOCH`. A date
     /// and an MJD that differ by more than 0.001 days are an error.
     ///
-    /// WCSLIB does not check the ranges of month, day and time.
+    /// WCSLIB does not check the ranges of month and day.
     #[doc(alias = "datfix")]
     pub fn fix_dates(&mut self) -> FixOutcome {
         self.run(Fixer::Date, 0, &[])
@@ -419,7 +421,9 @@ impl WcsParams {
     /// failure instead of the repair.
     ///
     /// `image_size` has the number of pixels along each axis, `NAXISj`. At
-    /// most 15 axes are possible.
+    /// most 15 axes are possible. A repair does not move any pixel on the
+    /// sky. It fails for a WCS with distortions or with a fiducial point set
+    /// by `PVi_1` or `PVi_2` of the longitude axis.
     ///
     /// Runs the setup of [`Self::set`] on a copy and fails if that fails.
     ///
@@ -470,9 +474,15 @@ impl WcsParams {
     ///
     /// # Errors
     ///
-    /// Returns an error if the matrix is singular or not given as `CDi_j`,
-    /// for a distortion that is defined together with `CDi_j`, such as `TPV`,
-    /// and if [`Self::set`] would fail.
+    /// Returns an error if the matrix is not given as `CDi_j`, for a
+    /// distortion that is defined together with `CDi_j`, such as `TPV`, and if
+    /// [`Self::set`] would fail.
+    ///
+    /// Some valid matrices are also an error, of the kind
+    /// [`ErrorKind::SingularMatrix`]. WCSLIB solves linear equations for the
+    /// squares of `CDELTi`. They have no unique solution for a rotation by
+    /// exactly 45° or 135° with equal scales, and no positive one for some
+    /// matrices with a strong skew.
     #[doc(alias = "wcspcx")]
     pub fn split_cd(&mut self, options: SplitCdOptions) -> Result<Option<[f64; 2]>, Error> {
         #[cfg(not(wcslib_fixes))]
@@ -605,5 +615,25 @@ mod native {
         pub fn wcsr_fix_supported(wcs: *const c_void, fixer: c_int) -> c_int;
         #[cfg(not(wcslib_fixes))]
         pub fn wcsr_split_cd_supported(wcs: *const c_void) -> c_int;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+
+    use super::*;
+
+    #[test]
+    fn a_repair_leaves_the_struct_unset() {
+        unsafe extern "C" {
+            fn wcsprt(wcs: *const c_void) -> c_int;
+        }
+        let mut params = WcsParams::new(2).unwrap();
+        params.set_ctype(&["RA---GLS", "DEC--GLS"]).unwrap();
+        assert!(params.fix_projection().is_changed());
+        // SAFETY: params owns an initialized struct.
+        let (_, text) = ffi::capture(|| unsafe { wcsprt(params.as_ptr()) }).unwrap();
+        assert!(text.contains("UNINITIALIZED"), "{text}");
     }
 }
