@@ -176,6 +176,15 @@ fn sub_handles_unusual_selections() {
 }
 
 #[test]
+#[ignore = "needs WCSLIB fix wcscompare(): allow for tiles that are more than 2^31 pixels apart"]
+fn tiles_can_be_far_apart() {
+    let map = |crpix| Wcs::builder(1).crpix([crpix]).build().unwrap();
+    let tiling = CompareOptions::new().crpix(CrpixComparison::Tiling);
+    let equal = |crpix| map(1.0).compare(&map(crpix), tiling, 0.0).unwrap();
+    assert!(equal(3e9) && !equal(1.5));
+}
+
+#[test]
 fn celestial_is_the_sky_plane_of_a_cube() {
     let cube = four_axes().into_wcs().unwrap();
     let sky = cube.celestial().unwrap();
