@@ -42,7 +42,7 @@ The bundled WCSLIB, [8.10 with fixes](wcslib-fixes.md), is tested too.
 | WCSLIB's own C and Fortran tests | Pass, some with corrected expected values |
 | Astropy's WCS tests | 692 of 699 pass. `FIXES.md` explains the seven others |
 | [Comparison with the release](#comparison-with-the-release) | Every difference has a known commit |
-| [A second implementation](#a-second-implementation) | Agrees for 6,678 of 7,079 headers. One cause of a difference is still open |
+| [A second implementation](#a-second-implementation) | Agrees for 6,678 of 7,079 headers. One cause is still open, and 5 headers are undecided |
 | [Fuzzing](#fuzzing) | No error in 10 minutes |
 
 These results are from

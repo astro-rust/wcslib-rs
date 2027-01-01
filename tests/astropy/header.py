@@ -78,6 +78,7 @@ def main() -> None:
         describe(path.name, raw, -1)
         if path.name in TABLES:
             describe(path.name, reorder(raw), 0)
+            print("original", path.name, raw.hex())
 
 
 if __name__ == "__main__":

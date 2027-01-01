@@ -64,6 +64,28 @@ fn comparable(header: &[u8]) -> Vec<&str> {
         .collect()
 }
 
+/// The event list of Chandra with its cards in their own order: `DATE-OBS`, which
+/// needs a flag, comes before keywords that are always inherited, note 5 of
+/// `wcshdr.h`. The WCSLIB of Astropy does not read those.
+fn check_inherited_keywords(raw: &[u8]) {
+    let header = WcsHeader::parse_table_bytes(raw, &ParseOptions::default()).unwrap();
+    let rejected: Vec<_> = header
+        .rejected()
+        .iter()
+        .map(|rejected| rejected.card[..8].trim_end())
+        .collect();
+    assert_eq!(rejected, ["DATE-OBS", "MJD-OBS", "RADESYS"]);
+
+    let list = header.pixel_list_params(' ').unwrap();
+    let time = list.time_keywords();
+    assert_eq!((time.dateobs.as_str(), time.mjdobs), ("", None));
+    assert_eq!(time.dateend, "2000-07-07T15:27:29");
+    assert_eq!((time.timesys.as_str(), time.timeunit.as_str()), ("TT", "s"));
+    assert_eq!((time.timepixr, time.timedel), (Some(0.5), Some(0.94104)));
+    assert_eq!(time.tstart, Some(7.934_911_592_260_6e7));
+    assert_eq!(time.tstop, Some(7.937_084_951_090_7e7));
+}
+
 #[test]
 #[ignore = "requires local Astropy WCS test data"]
 fn matches_astropy_headers() {
@@ -126,6 +148,11 @@ fn matches_astropy_headers() {
             }
         }
     }
+    let original = output.lines().find_map(|line| {
+        line.strip_prefix("original chandra-pixlist-wcs.hdr ")
+            .map(from_hex)
+    });
+    check_inherited_keywords(&original.unwrap());
     println!("{headers} headers, {found} representations, {written} written headers");
     assert!(headers > 40 && written > 90);
 }
