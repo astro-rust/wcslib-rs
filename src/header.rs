@@ -183,11 +183,13 @@ pub(crate) fn parse(
     let cards = check_cards(cards)?;
     guard_cards(cards, relax)?;
     let count = cards.len() as c_int;
-    // wcspih can edit the header. Keep the caller's cards unchanged.
-    let mut cards = cards.to_vec();
+    // wcspih can edit the header and terminate it with a NUL. Keep the
+    // caller's cards unchanged.
+    let mut cards = [cards.as_flattened(), &[0]].concat();
     let mut rejected = 0;
     let mut list = ptr::null_mut();
-    // SAFETY: count fits in c_int and describes the writable cards. The
+    // SAFETY: count fits in c_int and describes the writable cards, which
+    // have room for a terminator. The
     // outputs refer to local values.
     let mut call = || unsafe {
         native::wcsr_parse(
@@ -275,6 +277,7 @@ fn is_end_keyword(key: &str) -> bool {
 /// conservative and refuse whole conventions.
 pub(crate) fn guard_cards(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
     cards.iter().try_for_each(guard_axis_count)?;
+    cards.iter().try_for_each(guard_velref)?;
     cards.iter().try_for_each(guard_lookup_distortion)?;
     #[cfg(not(wcslib_fixes))]
     guard_conventions(cards, relax)?;
@@ -298,8 +301,7 @@ fn guard_conventions(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
             continue;
         }
         open = card.iter().filter(|&&byte| byte == b'\'').count() % 2 == 1;
-        let quoted = |text| text_contains(card, text, continued);
-        if quoted("-TAB") {
+        if quoted_parts(card, continued).any(|text| text.contains("-TAB")) {
             return Err(Error::UnsupportedHeader("tabular coordinates"));
         }
         if accepts_projp && starts_with_number(key, "PROJP") {
@@ -307,7 +309,7 @@ fn guard_conventions(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
         }
         // CTYPEia, and TCTYPn or iCTYPn of a table.
         let names_distortion = (continued || key.contains("CTY"))
-            && ["-TPV", "-TPU", "-TNX", "-ZPX"].into_iter().any(quoted);
+            && quoted_parts(card, continued).any(names_distortion);
         if names_distortion || is_distortion_keyword(key) {
             return Err(Error::UnsupportedHeader("image distortions"));
         }
@@ -315,15 +317,22 @@ fn guard_conventions(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether a quoted value of the card contains `text`. In a card that
-/// continues a string, the whole card counts as quoted.
+/// The quoted parts of a card. In a card that continues a string, the whole
+/// card counts as quoted.
 #[cfg(not(wcslib_fixes))]
-fn text_contains(card: &[u8; CARD], text: &str, continued: bool) -> bool {
-    let mut quotes = 0;
-    card.iter().enumerate().any(|(index, &byte)| {
-        quotes += usize::from(byte == b'\'');
-        (continued || quotes % 2 == 1) && card[index..].starts_with(text.as_bytes())
-    })
+fn quoted_parts(card: &[u8; CARD], continued: bool) -> impl Iterator<Item = &str> {
+    let text = str::from_utf8(card).unwrap_or_default();
+    let step = if continued { 1 } else { 2 };
+    text.split('\'').skip(step - 1).step_by(step)
+}
+
+/// Whether an axis type has the code of a distorted projection. Used for
+/// `CTYPE` cards and for values set through [`WcsParams`].
+#[cfg(not(wcslib_fixes))]
+pub(crate) fn names_distortion(ctype: &str) -> bool {
+    ["-TPV", "-TPU", "-TNX", "-ZPX"]
+        .iter()
+        .any(|code| ctype.contains(code))
 }
 
 /// Whether the keyword belongs to a distortion convention that WCSLIB reads:
@@ -370,16 +379,74 @@ fn guard_lookup_distortion(card: &[u8; CARD]) -> Result<(), Error> {
 /// Refuse more axes than WCSLIB supports with a clear error.
 fn guard_axis_count(card: &[u8; CARD]) -> Result<(), Error> {
     let key = keyword(card);
+    // SAFETY: the shim returns a constant.
+    let limit = unsafe { native::wcsr_max_axes() }.unsigned_abs();
     let counts_axes = key == "NAXIS"
         || key
             .strip_prefix("WCSAXES")
             .is_some_and(|suffix| suffix.len() <= 1);
-    let count = plain_value(card).and_then(|value| value.parse::<c_int>().ok());
-    // SAFETY: the shim returns a constant.
-    if counts_axes && count > Some(unsafe { native::wcsr_max_axes() }) {
+    let too_many = counts_axes && integer_value(card).is_some_and(|count| count > limit.into())
+        || axis_numbers(key)
+            .into_iter()
+            .flatten()
+            .any(|axis| axis > limit);
+    if too_many {
         return Err(Error::UnsupportedHeader("more axes than WCSLIB supports"));
     }
     Ok(())
+}
+
+/// Pixel and world axis numbers of up to two digits in an image WCS keyword.
+fn axis_numbers(key: &str) -> [Option<u32>; 2] {
+    const MATRICES: [&str; 2] = ["PC", "CD"];
+    const OTHERS: [&str; 19] = [
+        "CRPIX", "CDELT", "CRVAL", "CUNIT", "CTYPE", "CROTA", "CNAME", "CRDER", "CSYER", "CZPHS",
+        "CPERI", "PV", "PS", "CPDIS", "CQDIS", "CPERR", "CQERR", "DP", "DQ",
+    ];
+    let number = |text: &str| {
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        text[..digits].parse().ok().filter(|_| digits <= 2)
+    };
+    let matrix = MATRICES.iter().find_map(|root| key.strip_prefix(root));
+    if let Some((row, column)) = matrix.and_then(|suffix| suffix.split_once('_')) {
+        return [number(row), number(column)];
+    }
+    let suffix = OTHERS.iter().find_map(|root| key.strip_prefix(root));
+    [suffix.and_then(number), None]
+}
+
+/// The value of a card if it is an integer, saturated to the range of `i64`.
+fn integer_value(card: &[u8; CARD]) -> Option<i64> {
+    let value = plain_value(card)?;
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(value.parse().unwrap_or(if value.starts_with('-') {
+        i64::MIN
+    } else {
+        i64::MAX
+    }))
+}
+
+/// Refuse velocity codes outside the AIPS convention.
+fn guard_velref(card: &[u8; CARD]) -> Result<(), Error> {
+    let is_key = keyword(card)
+        .strip_prefix("VELREF")
+        .is_some_and(|suffix| suffix.len() <= 1);
+    let valid = |value| i32::try_from(value).is_ok_and(is_velref);
+    if is_key && integer_value(card).is_some_and(|value| !valid(value)) {
+        return Err(Error::UnsupportedHeader(
+            "VELREF outside the AIPS convention",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `VELREF` is a reference frame of the AIPS convention, with or
+/// without the 256 that marks a radio velocity.
+pub(crate) fn is_velref(value: i32) -> bool {
+    matches!(value, 0..=7 | 256..=263)
 }
 
 pub(crate) fn starts_with_number(key: &str, prefix: &str) -> bool {
@@ -410,5 +477,48 @@ mod native {
         pub fn wcsr_list_count(list: *const c_void) -> c_int;
         pub fn wcsr_list_get(list: *mut c_void, index: c_int) -> *mut c_void;
         pub fn wcsr_list_free(list: *mut c_void);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(text: &str) -> [u8; CARD] {
+        let mut card = [b' '; CARD];
+        card[..text.len()].copy_from_slice(text.as_bytes());
+        card
+    }
+
+    fn strict() -> c_int {
+        // SAFETY: the shim returns a constant.
+        unsafe { native::wcsr_relax_strict() }
+    }
+
+    #[test]
+    fn relaxed_parsing_passes_the_same_validation() {
+        // WCSHDR_all of wcshdr.h.
+        const ALL: c_int = 0x000F_FFFF;
+        let cards = [card("CTYPE1  = 'LINEAR'"), card("PROJP1  = 1.0")];
+        let parsed = parse(&cards, ALL, 0);
+        #[cfg(not(wcslib_fixes))]
+        assert_eq!(
+            parsed.err(),
+            Some(Error::UnsupportedHeader("PROJPn parameters"))
+        );
+        #[cfg(wcslib_fixes)]
+        assert_eq!(parsed.unwrap().len(), 1);
+        assert_eq!(parse(&cards, strict(), 0).unwrap().rejected, 1);
+    }
+
+    #[test]
+    fn parser_reports_rejected_cards_as_text() {
+        let cards = [card("CTYPE1  = 'LINEAR'"), card("CRPIX1  = 'x'")];
+        // A negative control value edits the copy of the header.
+        for ctrl in [2, -2] {
+            let parsed = parse(&cards, strict(), ctrl).unwrap();
+            assert_eq!((parsed.len(), parsed.rejected), (1, 1));
+            assert!(parsed.messages.contains("CRPIX1"), "{}", parsed.messages);
+        }
     }
 }
