@@ -16,8 +16,15 @@ Results of 1 January 2027 with WCSLIB `9e2b5a672`, on macOS
 [`validation/reference.py`](../validation/reference.py) evaluates the
 [papers](references.md) in Python. It contains no code of WCSLIB and has the
 equation numbers in its comments. `compare.py` gives it each header in
-`validation/headers`, and compares the crate in both directions. The tolerance is
-1e-9 degrees (3.6 micro-arcseconds) for every case.
+`validation/headers` and compares the crate in both directions. For celestial
+axes it measures the angular separation on the sky in the forward direction
+and the distance in the projection plane in the inverse direction. Both have
+a tolerance of 1e-9 degrees (3.6 microarcseconds).
+
+For each other axis, the script divides the absolute difference by the largest
+absolute reference value on that axis in the case. It uses world values in the
+forward direction and intermediate coordinates in the inverse direction. The
+tolerance for this ratio is 1e-9.
 
 | Defined in | Cases | Largest difference |
 | --- | --- | ---: |
@@ -33,8 +40,7 @@ equation numbers in its comments. `compare.py` gives it each header in
 | TNX, ZPX | Chebyshev, Legendre and simple polynomials | 4.0e-12 |
 | Draft distortion paper | Polynomial before and after the matrix, DSS plates north and south | 1.2e-13 |
 
-Differences are in degrees. On axes that are not celestial they are relative to the
-largest value. The script prints one row per case.
+The script prints the largest difference in each direction for each case.
 
 To add a case, put a header with one card per line into `validation/headers`. Its
 first `COMMENT` names the section of the paper.
@@ -59,7 +65,7 @@ with their numbers and tolerances.
 | HPX with `PVi_2` other than 3 | Not in the version of the paper that was used |
 | `-TAB` axes, grisms, wavelengths in air, energies, redshift | Not in the reference |
 | The inverse coefficients of SIP (`AP_p_q`, `BP_p_q`) | Not in the reference |
-| Time axes | Paper IV adds keywords, not formulas. The axes are linear |
+| Time axes | The reference has no cases for linear or tabular time coordinates |
 | `CUBEFACE`, auxiliary variables of Polynomial | Not in the reference |
 | Poles, edges and limits of a projection, points outside it | Not sampled: rounding dominates there |
 | Distorted images beyond one degree from the reference point | Not sampled |
