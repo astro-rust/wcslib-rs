@@ -51,6 +51,14 @@ fn scales_of_the_projection_plane() {
     let linear = wide.as_wcs().to_linear().unwrap();
     assert_near(&linear.pixel_scales(), &expected, 1e-15);
 
+    // Equal scales, but no right angle.
+    let shear = Wcs::builder(2)
+        .ctype(["RA---TAN", "DEC--TAN"])
+        .pc([1.0, 1e-3, 1e-3, 1.0]);
+    let shear = CelestialWcs::try_from(shear.build().unwrap()).unwrap();
+    assert!(!shear.has_square_pixels(1e-5));
+    assert!(shear.has_square_pixels(1e-2));
+
     // A distortion bends the pixels, and CDELT follows the one of TPV.
     let sip = CelestialWcs::from_header_cards(&cards(SIP)).unwrap();
     assert!(!sip.has_square_pixels(1e-3));
@@ -125,6 +133,36 @@ fn derivatives_are_those_of_the_whole_transformation() {
         Err(Error::Coordinate(CoordinateError::NonFiniteInput))
     ));
     assert!(cube.pixel_derivatives(&[1.0], FITS).is_err());
+
+    // A pixel at the edge of a hemisphere, with its neighbor beyond: the
+    // radius is 57.3 pixels.
+    let header = "CTYPE1  = 'RA---SIN'\nCTYPE2  = 'DEC--SIN'";
+    let wcs = CelestialWcs::from_header_cards(&cards(header)).unwrap();
+    let pixel = [57.0, 0.0];
+    assert!(wcs.pixel_to_world_one(pixel, FITS).is_ok());
+    for error in [
+        wcs.pixel_derivatives(pixel, FITS).err(),
+        wcs.pixel_scales_at(pixel, FITS).err(),
+        wcs.pixel_area_at(pixel, FITS).err(),
+    ] {
+        assert!(matches!(
+            error,
+            Some(Error::Coordinate(CoordinateError::InvalidCoordinate { .. }))
+        ));
+    }
+
+    // Only the longitude of a projection is a circle.
+    let linear = Wcs::builder(2).ctype(["RA", "DEC"]).cdelt([400.0, 1.0]);
+    let matrix = linear.build().unwrap().pixel_derivatives(&[0.0; 2], FITS);
+    assert_near(&matrix.unwrap(), &[400.0, 0.0, 0.0, 1.0], 1e-9);
+
+    // An overflow in the derivative alone.
+    let wcs = Wcs::builder(1).cdelt([1e308]).build().unwrap();
+    assert!(wcs.pixel_to_world_one([0.5], FITS).is_ok());
+    assert_eq!(
+        wcs.pixel_derivatives(&[0.0], FITS),
+        Err(Error::Coordinate(CoordinateError::NonFiniteOutput))
+    );
 }
 
 #[test]
@@ -153,6 +191,27 @@ fn footprint_has_four_corners() {
         assert_near(&outline.values()[10], &middle, 1e-12);
     }
     assert!(wcs.footprint([0, 5], ImageCorners::PixelEdges).is_err());
+    for points in [0, 1_000_001, usize::MAX] {
+        let outline = wcs.footprint_outline([30, 20], ImageCorners::PixelEdges, points);
+        assert!(matches!(outline, Err(Error::InvalidArgument { .. })));
+    }
+
+    // Longitude first, also if it is the second FITS axis.
+    let header = "CTYPE1  = 'DEC--CAR'\nCTYPE2  = 'RA---CAR'\nCRVAL2  = 20.0";
+    let swapped = CelestialWcs::from_header_cards(&cards(header)).unwrap();
+    let corners = swapped
+        .footprint([5, 10], ImageCorners::PixelCenters)
+        .unwrap();
+    assert_near(&corners.values()[1], &[30.0, 1.0], 1e-10);
+
+    // The corners of an image of the whole sky are not on the sky.
+    let header = "CTYPE1  = 'RA---AIT'\nCTYPE2  = 'DEC--AIT'\nCRPIX1  = 180.5\nCRPIX2  = 90.5";
+    let sky = CelestialWcs::from_header_cards(&cards(header)).unwrap();
+    let corners = sky
+        .footprint([360, 180], ImageCorners::PixelCenters)
+        .unwrap();
+    assert!(corners.status().iter().all(|status| !status.is_valid()));
+    assert!(corners.values().as_flattened().iter().all(|x| x.is_nan()));
 }
 
 /// The sliced WCS at `p` is the original one at `start + step * (p + 0.5) - 0.5`.
@@ -244,6 +303,12 @@ fn slices_that_are_refused() {
         &[PixelSlice::new(0.0)][..],
         &[PixelSlice::new(0.0), PixelSlice::new(f64::NAN)],
         &[PixelSlice::new(0.0), PixelSlice::new(0.0).step(-1.0)],
+        &[PixelSlice::new(0.0), PixelSlice::new(0.0).step(0.0)],
+        &[
+            PixelSlice::new(0.0),
+            PixelSlice::new(0.0).step(f64::INFINITY),
+        ],
+        &[PixelSlice::new(0.0), PixelSlice::new(0.0).step(f64::NAN)],
     ] {
         assert!(matches!(
             sip.slice(slices),
@@ -303,6 +368,7 @@ fn pixels_of_another_image() {
         other => panic!("{other:?}"),
     };
     let image = || Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]);
+    let sky = |wcs: wcslib_rust::WcsBuilder| CelestialWcs::try_from(wcs.build().unwrap()).unwrap();
     for (other, difference) in [
         (Wcs::builder(3), "number of axes"),
         (Wcs::builder(2).ctype(["DEC--TAN", "RA---TAN"]), "CTYPE"),
@@ -314,6 +380,40 @@ fn pixels_of_another_image() {
     let fk5 = |equinox| image().radesys("FK5").equinox(equinox).build().unwrap();
     let error = fk5(2000.0).pixel_to_pixel(&fk5(1975.0), &[], FITS);
     assert!(error.unwrap_err().to_string().contains("EQUINOX"));
+
+    // The sky form names the celestial system before its keywords.
+    let refusal = |a: &CelestialWcs, b: &CelestialWcs| {
+        let error = a.pixel_to_pixel(b, &[], FITS).unwrap_err();
+        error.to_string()
+    };
+    let galactic = sky(Wcs::builder(2).ctype(["GLON-TAN", "GLAT-TAN"]));
+    assert!(refusal(&galactic, &first).contains("CTYPE"));
+    assert!(refusal(&first, &galactic).contains("CTYPE"));
+    let ecliptic = |radesys, equinox| {
+        let wcs = Wcs::builder(2).ctype(["ELON-TAN", "ELAT-TAN"]);
+        sky(wcs.radesys(radesys).equinox(equinox))
+    };
+    let fk5 = ecliptic("FK5", 2000.0);
+    assert!(refusal(&fk5, &ecliptic("FK4", 2000.0)).contains("RADESYS"));
+    assert!(refusal(&fk5, &ecliptic("FK5", 1975.0)).contains("EQUINOX"));
+    // ICRS has no equinox, also if a header gives one.
+    let icrs = sky(image().radesys("ICRS").equinox(1975.0));
+    assert!(first.pixel_to_pixel(&icrs, &[], FITS).is_ok());
+
+    let dose = |ctype: &str, unit: &str| {
+        let wcs = Wcs::builder(1).ctype([ctype]).cunit([unit]);
+        wcs.build().unwrap()
+    };
+    let refusal = |other: &Wcs| {
+        let result = dose("DOSE", "Gy").pixel_to_pixel(other, &[], FITS);
+        result.unwrap_err().to_string()
+    };
+    assert!(refusal(&dose("DOSE", "s")).contains("CUNIT"));
+    assert!(refusal(&dose("DOOR", "Gy")).contains("CTYPE"));
+    // The algorithm is no part of the name.
+    let logarithmic = Wcs::builder(1).ctype(["DOS--LOG"]).crval([1.0]);
+    let result = dose("DOS", "").pixel_to_pixel(&logarithmic.build().unwrap(), &[], FITS);
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]
@@ -335,6 +435,23 @@ fn correlated_axes() {
                   DP1     = 'TPD.FWD.2: 1.0E-3'";
     let linear = Wcs::from_header_cards(&cards(header)).unwrap();
     assert_eq!(linear.axis_correlation(), [true; 4]);
+
+    // One element above the diagonal, and the faces of a cube.
+    let wcs = Wcs::from_header_cards(&cards(
+        "CTYPE1  = 'X'\nCTYPE2  = 'Y'\nCTYPE3  = 'Z'\nPC1_3   = 0.5",
+    ));
+    assert_eq!(wcs.unwrap().axis_correlation(), [x, o, x, o, x, o, o, o, x]);
+    let wcs = Wcs::from_header_cards(&cards(
+        "CTYPE1  = 'RA---TSC'\nCTYPE2  = 'FREQ'\nCTYPE3  = 'DEC--TSC'\nCTYPE4  = 'CUBEFACE'",
+    ));
+    let header = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\nCTYPE3  = 'FREQ'\nPC1_3   = 0.5";
+    let tilted = Wcs::from_header_cards(&cards(header)).unwrap();
+    assert_eq!(tilted.axis_correlation(), [x, x, x, x, x, x, o, o, x]);
+    let (sky, frequency) = ([x, o, x, x], [o, x, o, o]);
+    assert_eq!(
+        wcs.unwrap().axis_correlation(),
+        [sky, frequency, sky, sky].concat()
+    );
 
     // Two axes of one table, next to an axis of another one.
     let tables = "CTYPE1  = 'AAAA-TAB'\nCTYPE2  = 'BBBB-TAB'\nCTYPE3  = 'CCCC-TAB'\n\
