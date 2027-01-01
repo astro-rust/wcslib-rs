@@ -60,7 +60,7 @@ jobs:
           uv run --locked ruff format --check
           uv run --locked pyrefly check
       - run: uv run --locked python scripts/check-shim.py
-      - run: uv run --locked cargo test --locked --tests -- --ignored
+      - run: uv run --locked cargo test --locked --test 'astropy*' -- --ignored
       - run: uv run --locked python scripts/check-package.py
 
   emscripten:

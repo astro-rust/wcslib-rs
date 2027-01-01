@@ -23,7 +23,7 @@ In an existing clone, run `git submodule update --init`.
 | Documentation, as on docs.rs | `DOCS_RS=1 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
 | An example | `cargo run --locked --example pixel_to_sky` |
 | Rust declarations against the C prototypes | `uv run --locked python scripts/check-shim.py` |
-| Against Astropy | `uv run --locked cargo test --locked --tests -- --ignored` |
+| Against Astropy | `uv run --locked cargo test --locked --test 'astropy*' -- --ignored` |
 | Archives for crates.io, with everything committed | `uv run --locked python scripts/check-package.py` |
 | Python code | `uv run --locked ruff check`, `ruff format --check`, `pyrefly check` |
 | Browser and Node | `bash scripts/check-browser.sh "$(mktemp -d)"`, with Emscripten and the target `wasm32-unknown-emscripten` |
