@@ -1,6 +1,7 @@
-"""Build a consumer offline against the actual Cargo archives."""
+"""Test the actual Cargo archives offline and build a consumer against them."""
 
 import json
+import os
 import shutil
 import subprocess
 import tarfile
@@ -59,14 +60,20 @@ def package_pair(root: Path, scratch: Path) -> tuple[Path, Path]:
     archives = scratch / "archives"
     provider = unpack(package(root, target, PROVIDER, "--locked"), archives)
     required = (
+        "FIXES.md",
         "COPYING",
         "COPYING.LESSER",
+        "C/fitshdr.l",
+        "C/wcsbth.l",
         "C/wcspih.l",
         "C/wcsulex.l",
         "C/wcsutrn.l",
+        "C/flexed/fitshdr.c",
+        "C/flexed/wcsbth.c",
         "C/flexed/wcspih.c",
         "C/flexed/wcsulex.c",
         "C/flexed/wcsutrn.c",
+        "C/test/pih.keyrec",
     )
     for name in required:
         if not (provider / "wcslib" / name).is_file():
@@ -125,17 +132,12 @@ dependencies = ["{WRAPPER}"]
     shutil.copy(wrapper / "examples/tan.hdr", root)
     (root / "src").mkdir()
     (root / "src/main.rs").write_text(
-        """use wcslib_rust::{PixelOrigin, Wcs};
+        """use wcslib_rust::{CelestialWcs, PixelOrigin, header};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cards = include_str!("../tan.hdr").lines().flat_map(|line| {
-        let mut card = [b' '; 80];
-        card[..line.len()].copy_from_slice(line.as_bytes());
-        card
-    });
-    let header = cards.collect::<Vec<_>>();
-    let mut wcs = Wcs::from_header_bytes(&header)?;
-    let [ra, dec] = wcs.pixel_to_world(&[[128.5, 128.5]], PixelOrigin::FitsOneBased)?[0]?;
+    let cards = header::cards(include_str!("../tan.hdr").lines())?;
+    let wcs = CelestialWcs::from_header_cards(&cards)?;
+    let [ra, dec] = wcs.pixel_to_world_one([128.5, 128.5], PixelOrigin::OneBased)?;
     assert!((ra - 83.0).abs() < 1e-10 && (dec - 22.0).abs() < 1e-10);
     Ok(())
 }
@@ -148,6 +150,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="wcslib-package-") as directory:
         scratch = Path(directory)
         wrapper, provider = package_pair(Path.cwd(), scratch)
+        patch = f"patch.crates-io.{PROVIDER}.path={json.dumps(provider.as_posix())}"
+        # A patched path is not in the lock file of the archive.
+        test = ["cargo", "test", "--offline", "--config", patch]
+        environment = os.environ | {"CARGO_TARGET_DIR": str(scratch / "build")}
+        subprocess.run(test, cwd=wrapper, env=environment, check=True)
         root = consumer(wrapper, provider, scratch / "consumer")
         subprocess.run(["cargo", "run", "--offline", "--locked"], cwd=root, check=True)
 

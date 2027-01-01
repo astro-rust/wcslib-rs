@@ -6,7 +6,10 @@ rust-version.workspace = true
 publish = false
 links = "wcs"
 license = "LGPL-3.0-or-later"
-description = "Native WCSLIB source and linkage for wcslib_rust"
+description = "Source and build of the C library WCSLIB 8.10 with fixes, for the crate wcslib_rust"
+readme = "README.md"
+keywords = ["astronomy", "fits", "wcs", "wcslib"]
+categories = ["science", "external-ffi-bindings"]
 repository = "https://github.com/astro-rust/wcslib_rust"
 include = [
     "/Cargo.toml",
@@ -18,7 +21,11 @@ include = [
     "/wcslib/C/cel.h",
     "/wcslib/C/dis.c",
     "/wcslib/C/dis.h",
+    "/wcslib/C/fitshdr.h",
+    "/wcslib/C/fitshdr.l",
     "/wcslib/C/flexed/README",
+    "/wcslib/C/flexed/fitshdr.c",
+    "/wcslib/C/flexed/wcsbth.c",
     "/wcslib/C/flexed/wcspih.c",
     "/wcslib/C/flexed/wcsulex.c",
     "/wcslib/C/flexed/wcsutrn.c",
@@ -36,10 +43,16 @@ include = [
     "/wcslib/C/spx.h",
     "/wcslib/C/tab.c",
     "/wcslib/C/tab.h",
+    "/wcslib/C/test/*.keyrec",
+    "/wcslib/C/test/*.out",
+    "/wcslib/C/test/units_test",
     "/wcslib/C/wcs.c",
     "/wcslib/C/wcs.h",
+    "/wcslib/C/wcsbth.l",
     "/wcslib/C/wcserr.c",
     "/wcslib/C/wcserr.h",
+    "/wcslib/C/wcsfix.c",
+    "/wcslib/C/wcsfix.h",
     "/wcslib/C/wcshdr.c",
     "/wcslib/C/wcshdr.h",
     "/wcslib/C/wcslimits.h",
@@ -58,6 +71,7 @@ include = [
     "/wcslib/C/wtbarr.h",
     "/wcslib/COPYING",
     "/wcslib/COPYING.LESSER",
+    "/wcslib/FIXES.md",
     "/wcslib/README",
     "/wcslib/THANKS",
     "/wcslib/wcsconfig.h.in",

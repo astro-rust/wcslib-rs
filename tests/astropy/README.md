@@ -30,3 +30,16 @@ input projection codes and compared rows, including row errors.
 This checks the Rust wrapper against Astropy's interface. Both use WCSLIB
 for projection mathematics. The crate's separate analytic tests exercise
 known sky positions and malformed inputs independently.
+
+`astropy_operations.rs` compares the operations on a whole `Wcs` in the same
+environment: sub-images, comparison, mixed solutions, spectral translation and
+bounds checks. Run it with `--test astropy_operations`. It uses `3d_cd.hdr` of Astropy
+and headers of its own.
+
+`astropy_lenient.rs` compares `Wcs::from_header_bytes_lenient` with
+`WCS(header)` on all headers of Astropy's test data. Run it with
+`--test astropy_lenient`.
+
+`astropy_image.rs` compares the pixel scales, derivatives, footprints, slices,
+axis correlation and pixels of another image of `wcslib_rust::image` with
+`astropy.wcs.WCS` and `astropy.wcs.utils`. Run it with `--test astropy_image`.

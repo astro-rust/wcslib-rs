@@ -1,107 +1,151 @@
 # Contributing to `wcslib_rust`
 
-This crate wraps WCSLIB for two-dimensional celestial FITS WCS.
-The [README](README.md) shows how to transform coordinates and explains
-pixel origins, axis order and per-coordinate errors.
+This crate is a safe wrapper of the whole C library WCSLIB. The coordinate
+mathematics stays in WCSLIB, and `src/image.rs` derives quantities from its
+results. The [README](README.md) has the conventions, the guide in `src/guide.rs`
+has the common tasks.
 
 ## Build and test
 
-Use the latest stable Rust and a C11 compiler. The workspace shares one
-`rust-version` across both packages. Clone with the pinned WCSLIB source
-submodule and run the native tests.
+You need the latest stable Rust and a C11 compiler.
 
 ```sh
 git clone --recurse-submodules https://github.com/astro-rust/wcslib_rust.git
 cd wcslib_rust
-rustup update stable
-cargo +stable test --locked
+cargo test --locked --workspace
 ```
 
-In an existing clone, run `git submodule update --init wcslib-src/wcslib`.
-The default build compiles the bundled WCSLIB source. To test against an
-installed WCSLIB 8.10 or later, disable the `bundled` feature:
+In an existing clone, run `git submodule update --init`.
+
+To use the crate before it is on crates.io, name the repository in your `Cargo.toml`:
+
+```toml
+wcslib_rust = { git = "https://github.com/astro-rust/wcslib_rust" }
+```
+
+| Check | Command |
+| --- | --- |
+| Format | `cargo fmt --all -- --check` |
+| Lint | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
+| Links and commit id of the README, after building the documentation | `uv run --locked python scripts/check-readme.py` |
+| Documentation, as on docs.rs | `DOCS_RS=1 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
+| An example | `cargo run --locked --example pixel_to_sky` |
+| Rust declarations against the C prototypes | `uv run --locked python scripts/check-shim.py` |
+| Against Astropy | `uv run --locked cargo test --locked --test 'astropy*' -- --ignored` |
+| Archives for crates.io, with everything committed | `uv run --locked python scripts/check-package.py` |
+| Python code | `uv run --locked ruff check`, `ruff format --check`, `pyrefly check` |
+| Browser and Node | `bash scripts/check-browser.sh "$(mktemp -d)"`, with Emscripten and the target `wasm32-unknown-emscripten` |
+| Memory errors, leaks and undefined behavior in the C code | `bash scripts/test-sanitizers.sh`, see [below](#run-the-tests-under-sanitizers) |
+| System library | `cargo test --locked --no-default-features`, see the [README](README.md#system-library) |
+
+[uv](https://docs.astral.sh/uv/) installs the locked Python environment with
+Astropy. The [Astropy tests](tests/astropy/README.md) have more options. CI runs
+all checks except the last one.
+
+On macOS, a library outside the default paths needs
+`DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test --locked --no-default-features`,
+because the `rustup` proxies drop this variable.
+
+## Architecture
+
+```text
+Wcs, CelestialWcs, Projection, ...   src/*.rs       safe types, checks of all input
+private extern "C" blocks            src/*.rs       opaque pointers and numbers
+C shim                               src/shim/*.c   compiled against WCSLIB's headers
+WCSLIB 8.10 with fixes               wcslib-src     or an installed library
+```
+
+| Topic | Decision |
+| --- | --- |
+| C shim | Rust declares no struct of WCSLIB. Small C functions read and write the members. WCSLIB adds members between releases, and a shim that is compiled with the real headers fits each of them, without bindgen |
+| Two states, two types | [`WcsParams`](src/params.rs) has keyword values that can change. `into_wcs` runs `wcsset` and gives a [`Wcs`](src/wcs.rs), which is always set up. Its keywords have no setters; a few operations change it as a whole. `into_params` goes back |
+| Ownership | One C struct on the heap for each Rust value, freed in `Drop`, never moved or shared. `Clone` is WCSLIB's deep copy |
+| Threads | `Send`, not `Sync`. Transforms take `&self`, although WCSLIB writes to scratch members. No Rust reference may point to those |
+| Errors | One `Error` for a failed call, with WCSLIB's function, status and message. One `Status` per row for bad coordinates. No panic for any input, no output to the terminal |
+| Process-wide state | `ffi::init` turns on error messages. Text that WCSLIB prints is captured under a lock. Functions that change defaults of the process are not wrapped |
+| `unsafe` | Only in the `extern` blocks and their direct callers, with a `SAFETY` comment. Rust checks lengths and ranges before each call |
+
+### Wrap another WCSLIB function
+
+1. Read its comment in the C header: sizes, units, status codes, what it writes.
+2. Add a shim function to the `src/shim/*.c` file of the module. Map the status
+   codes by their names in the C enum.
+3. Declare it in the private `native` or `ffi` block of the module. Check all
+   arguments in Rust, then call it.
+4. Document it: what it does, "Wraps `name`.", units, `# Errors`, an example, and
+   `#[doc(alias = "name")]` for the search.
+5. Test it with WCSLIB's own numbers, and add it to the table "What is wrapped" in the guide.
+
+### Defects in WCSLIB
+
+Fix them in C, never around them in Rust. A fix is one commit on the
+[`fixes` branch](https://github.com/astro-rust/wcslib-mirror/tree/fixes) of the
+mirror with an entry in its `FIXES.md`. Then move the submodule:
 
 ```sh
-pkg-config --modversion wcslib
-cargo test --locked --no-default-features
+git -C wcslib-src/wcslib fetch origin
+git -C wcslib-src/wcslib checkout --detach origin/fixes
+cargo test --locked --workspace
+git add wcslib-src/wcslib
 ```
 
-Run `cargo run --locked --example pixel_to_sky` to convert a few TAN image
-pixels to RA and Dec. The table shows how the batch reports one bad input
-alongside valid results. For a timing example, run
-`cargo run --locked --release --example throughput`.
-Follow the [Emscripten instructions](README.md#browser-check-with-emscripten)
-when changing browser support or the C build.
+Put the new commit id into `README.md` and `wcslib-src/README.md`.
 
-## Check your changes
+### Tests
+
+In this order of preference:
+
+1. WCSLIB's own test programs in `wcslib-src/wcslib/C/test`, ported to the safe
+   API, with their tolerances and expected output. Read the files through
+   `tests/common`, which also accepts the line ends of a Windows checkout.
+2. Analytic values.
+3. Astropy, on request. It also calls WCSLIB, so it checks the wrapper and not
+   the mathematics.
+
+Choose a tolerance before the first comparison. Do not loosen it to pass.
+
+## Front page of the documentation
+
+`src/lib.rs` includes the README. The link targets at the end of the README lead
+to docs.rs, those at the top of `src/lib.rs` to the items. Change both.
+`scripts/check-readme.py` compares them.
+
+## Measure the speed
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo doc --locked --no-deps
+cargo run --locked --release --example throughput
 ```
 
-For the optional Astropy comparison and Python checks, install
-[uv](https://docs.astral.sh/uv/) and use the locked Python 3.15 environment:
+`benchmarks/direct.c` does the same work with direct calls of WCSLIB on Linux and
+macOS. Link both to the same system library:
 
 ```sh
-uv sync --locked
-uv run --locked ruff check .
-uv run --locked ruff format --check .
-uv run --locked pyrefly check
-uv run --locked cargo test --locked --test astropy -- --ignored --nocapture
+cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o "$TMPDIR/wcs-direct"
+"$TMPDIR/wcs-direct"
+WCSLIB_SYSTEM_HAS_FIXES=1 cargo run --locked --release --no-default-features --example throughput
 ```
 
-See the [Astropy test](tests/astropy/README.md) for its input coverage and
-fixture options. The normal Cargo tests run without Python.
-
-VS Code recommends rust-analyzer, the C/C++ and Python extensions, Ruff and
-Pyrefly. The workspace settings point C/C++ at the bundled headers and Python
-at `.venv`. If the editor remembers an older environment, use **Python:
-Select Interpreter** and choose the checkout's `.venv` after `uv sync`.
-
-## Line coverage
-
-Install [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov#installation)
-and the LLVM tools for your Rust toolchain, then measure the native transform
-tests from the checkout root.
+## Run the tests under sanitizers
 
 ```sh
-rustup component add llvm-tools-preview
-cargo llvm-cov --locked --test transforms --text
+bash scripts/test-sanitizers.sh
 ```
 
-For a report that also includes the opt-in Astropy comparison, use the
-locked Python environment and run both test targets.
+This compiles WCSLIB and the shim with AddressSanitizer and
+UndefinedBehaviorSanitizer and runs all tests and documentation examples against
+them. Any report ends the test program. It needs Clang on Linux or macOS and
+stable Rust. Memory leaks are found on Linux only. Further arguments go to
+`cargo test`, for example `--test combinations`. The build has its own directory,
+`target/sanitizers`.
 
-```sh
-uv run --locked cargo llvm-cov --locked --test transforms --test astropy --text -- --include-ignored
-```
-
-To include the C adapter, use Clang and LLVM tools compatible with the LLVM
-version printed by `rustc -vV`. Set `LLVM_COV` and `LLVM_PROFDATA` if you
-need to select matching tools explicitly.
-
-```sh
-CC=clang CXX=clang++ uv run --locked cargo llvm-cov --locked --include-ffi \
-  --test transforms --test astropy -- --include-ignored
-```
-
-[C and C++ coverage setup](https://github.com/taiki-e/cargo-llvm-cov#get-coverage-of-cc-code-linked-to-rust-librarybinary)
+The Rust code is not instrumented. Its calls of the C code are covered, because
+memory errors and leaks show up in the C functions and in the shared allocator.
 
 ## Report a problem or open a pull request
 
-Use a small public or synthetic FITS header with the input pixels or sky
-coordinates, pixel origin, expected output and actual values or row errors.
-Include the projection, units, Rust and WCSLIB versions, operating system
-and whether you used the bundled or system library.
+Send a small public or synthetic header with the input, the pixel origin, the
+expected and the actual output, and the result of `wcslib_rust::library()`.
 
-Describe what changes for callers and list the checks you ran. Add a focused
-regression to [the transform tests](tests/transforms.rs) for numerical or
-error-handling changes. For a transform fix, include a known sky position or
-an independent reference alongside any round trip.
-
-Document any public API change, including failure conditions on fallible
-methods. [Rust API documentation guidelines](https://rust-lang.github.io/api-guidelines/documentation.html)
-
-See the [release guide](RELEASING.md) for packaging and publishing.
+In a pull request, say what changes for callers and which checks you ran. Add a
+test with a known position for a change of numbers, and a line to the
+[changelog](CHANGELOG.md). The [release guide](RELEASING.md) covers packages.

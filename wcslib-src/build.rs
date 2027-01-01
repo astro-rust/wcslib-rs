@@ -2,14 +2,36 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
+    println!("cargo::rerun-if-env-changed=WCSLIB_SYSTEM_HAS_FIXES");
+    let bundled = cfg!(feature = "bundled");
+    if bundled {
+        println!("cargo::metadata=bundled=1");
+        println!("cargo::rerun-if-changed=wcslib");
+    }
+
+    // The inputs and reference outputs of WCSLIB's own tests, for the tests of
+    // wcslib_rust.
+    let tests = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("wcslib/C/test");
+    println!("cargo::metadata=tests={}", tests.display());
+
+    // Rustdoc needs the metadata above, but no library.
     println!("cargo::rerun-if-env-changed=DOCS_RS");
     if env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;
     }
 
-    let includes = if cfg!(feature = "bundled") {
+    let includes = if bundled {
         build_bundled()
     } else {
+        // The version number does not tell whether a library has the fixes.
+        assert!(
+            env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1"),
+            "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of \
+             https://github.com/astro-rust/wcslib-mirror, which no WCSLIB release has yet. \
+             Use the default feature `bundled`, or install a library built from this branch \
+             and set WCSLIB_SYSTEM_HAS_FIXES=1. The commands are in \
+             https://github.com/astro-rust/wcslib_rust#system-library"
+        );
         let emscripten = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "emscripten");
         pkg_config::Config::new()
             .atleast_version("8.10")
@@ -33,8 +55,12 @@ fn build_bundled() -> Vec<PathBuf> {
         c.join("flexed/wcspih.c").is_file(),
         "WCSLIB sources are missing. Run git submodule update --init wcslib-src/wcslib."
     );
+    assert!(
+        root.join("wcslib/FIXES.md").is_file(),
+        "The WCSLIB sources in wcslib-src/wcslib lack the fixes that wcslib_rust needs. \
+         Use the commit of the branch `fixes` that the submodule names."
+    );
 
-    println!("cargo::rerun-if-changed=wcslib/C");
     println!("cargo::rerun-if-changed=wcsconfig.h");
     let units = [
         "cel.c",
@@ -48,11 +74,14 @@ fn build_bundled() -> Vec<PathBuf> {
         "tab.c",
         "wcs.c",
         "wcserr.c",
+        "wcsfix.c",
         "wcshdr.c",
         "wcsprintf.c",
         "wcstrig.c",
         "wcsunits.c",
         "wcsutil.c",
+        "flexed/fitshdr.c",
+        "flexed/wcsbth.c",
         "flexed/wcspih.c",
         "flexed/wcsulex.c",
         "flexed/wcsutrn.c",

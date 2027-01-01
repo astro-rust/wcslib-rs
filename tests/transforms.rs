@@ -2,7 +2,9 @@
 mod wcs_checks;
 
 use wcs_checks::{ALTERNATE, FITS, TAN, ZERO, cards, near};
-use wcslib_rust::{CoordinateError, Error, Wcs};
+use wcslib_rust::error::{CoordinateError, LibraryError, Unsupported};
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::{CelestialWcs, Error};
 
 #[test]
 fn tan_reference_and_rotation_use_pixel_centers() {
@@ -20,27 +22,31 @@ fn reversed_celestial_axes_and_radian_units() {
     let header = "NAXIS   = 2\nCTYPE1  = 'DEC--TAN'\nCTYPE2  = 'RA---TAN'\n\
                   CRPIX1  = 64.5\nCRPIX2  = 12.5\nCRVAL1  = 0.4\nCRVAL2  = 1.2\n\
                   CUNIT1  = 'rad'\nCUNIT2  = 'rad'\nCDELT1  = 0.004\nCDELT2  = -0.002\nEND";
-    let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
-    let [lon_axis, lat_axis] = wcs.celestial_axis_indices();
-    assert_eq!([lon_axis, lat_axis], [1, 0]);
+    let wcs = CelestialWcs::from_header_cards(&cards(header)).unwrap();
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
+    assert_eq!(wcs.celestial_axis_indices(), [1, 0]);
     let projected = [1.2_f64.to_degrees(), (0.4 + 0.004_f64.atan()).to_degrees()];
     near(
-        wcs.pixel_to_world(&[[65.5, 12.5]], FITS).unwrap()[0].unwrap(),
+        wcs.pixel_to_world(&[[65.5, 12.5]], FITS)
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>()[0]
+            .unwrap(),
         projected,
     );
     // A finite sky position behind the TAN plane reaches WCSLIB. The
-    // coupled projection flags both input world elements in FITS order.
+    // coupled projection flags both input world elements.
     let opposite = [projected[0] + 180.0, -projected[1]];
-    let rows = wcs.world_to_pixel(&[projected, opposite], FITS).unwrap();
+    let rows = wcs
+        .world_to_pixel(&[projected, opposite], FITS)
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
     near(rows[0].unwrap(), [65.5, 12.5]);
-    let Err(CoordinateError::InvalidCoordinate { fits_axis_mask }) = rows[1] else {
-        panic!(
-            "expected a WCSLIB axis mask for the antipode, got {:?}",
-            rows[1]
-        );
-    };
-    assert_eq!(fits_axis_mask, (1 << lon_axis) | (1 << lat_axis));
+    assert_eq!(wcs_checks::rejected(rows[1]), 0b11);
 }
 
 #[test]
@@ -49,7 +55,7 @@ fn rotated_arc_with_reversed_axes_matches_spherical_offsets() {
                   CRPIX1  = 17.25\nCRPIX2  = 20.75\nCRVAL1  = 25.0\nCRVAL2  = 359.8\n\
                   CD1_1   = 0.10\nCD1_2   = 0.06\nCD2_1   = -0.04\nCD2_2   = 0.15\n\
                   RADESYS = 'ICRS'\nLONPOLE = 180.0\nEND";
-    let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(header)).unwrap();
     assert_eq!(wcs.celestial_axis_indices(), [1, 0]);
     let offsets = [[4.0, 7.0], [-6.0, 1.0], [1.0, -5.0]];
     let (sin_lat0, cos_lat0) = 25.0_f64.to_radians().sin_cos();
@@ -72,6 +78,8 @@ fn rotated_arc_with_reversed_axes_matches_spherical_offsets() {
         for (row, [lon, lat]) in wcs
             .pixel_to_world(&pixels, origin)
             .unwrap()
+            .rows()
+            .collect::<Vec<_>>()
             .into_iter()
             .zip(sky)
         {
@@ -82,6 +90,8 @@ fn rotated_arc_with_reversed_axes_matches_spherical_offsets() {
         for (row, expected) in wcs
             .world_to_pixel(&sky, origin)
             .unwrap()
+            .rows()
+            .collect::<Vec<_>>()
             .into_iter()
             .zip(pixels)
         {
@@ -95,17 +105,23 @@ fn metadata_handles_full_length_and_empty_strings() {
     // An 80-byte FITS card has room for 68 characters inside its quotes.
     let name = "A".repeat(68);
     let header = TAN.replace("RADESYS = 'ICRS'", &format!("RADESYS = '{name}'"));
-    let wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(&header)).unwrap();
     assert_eq!(wcs.radesys(), Some(name.as_str()));
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
 
     let galactic = TAN
         .replace("RA---TAN", "GLON-TAN")
         .replace("DEC--TAN", "GLAT-TAN")
         .replace("RADESYS = 'ICRS'\n", "");
-    let wcs = Wcs::from_fits_cards(&cards(&galactic)).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(&galactic)).unwrap();
     assert_eq!(wcs.radesys(), None);
-    assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["GLON-TAN", "GLAT-TAN"]
+    );
     assert_eq!(wcs.celestial_axis_indices(), [0, 1]);
 }
 
@@ -116,20 +132,30 @@ fn bad_pixels_and_world_rows_preserve_order_across_chunks() {
 
 #[test]
 fn repeated_transforms_agree_across_batch_sizes() {
-    let mut wcs = Wcs::from_fits_cards(&cards(TAN)).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(TAN)).unwrap();
     let pixels: Vec<_> = (0..1030)
         .map(|i| [32.0 + f64::from(i % 160), 33.0 + f64::from(i / 160)])
         .collect();
     let world: Vec<_> = wcs
         .pixel_to_world(&pixels, ZERO)
         .unwrap()
+        .rows()
+        .collect::<Vec<_>>()
         .into_iter()
         .collect::<Result<_, _>>()
         .unwrap();
 
     for n in [0, 1, 8, 15, 16, 17, 32, 127, 128, 129, 1024, 1025, 16, 1] {
-        let coordinates = wcs.pixel_to_world(&pixels[..n], ZERO).unwrap();
-        let recovered = wcs.world_to_pixel(&world[..n], ZERO).unwrap();
+        let coordinates = wcs
+            .pixel_to_world(&pixels[..n], ZERO)
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>();
+        let recovered = wcs
+            .world_to_pixel(&world[..n], ZERO)
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>();
         assert_eq!((coordinates.len(), recovered.len()), (n, n));
         for (row, expected) in coordinates.into_iter().zip(&world) {
             near(row.unwrap(), *expected);
@@ -145,15 +171,19 @@ fn logical_cards_and_padded_header_bytes_give_the_same_wcs() {
     let logical = cards(TAN);
     let mut padded = logical.clone();
     padded.resize(2880 / 80, [b' '; 80]);
-    let from_bytes = Wcs::from_header_bytes(padded.as_flattened()).unwrap();
+    let from_bytes = CelestialWcs::from_header_bytes(padded.as_flattened()).unwrap();
     let with_endtime = cards(&TAN.replace("END", "ENDTIME =                  123\nEND"));
-    for mut wcs in [
-        Wcs::from_fits_cards(&logical).unwrap(),
-        Wcs::from_fits_cards(&logical[..logical.len() - 1]).unwrap(),
-        Wcs::from_fits_cards(&with_endtime).unwrap(),
+    for wcs in [
+        CelestialWcs::from_header_cards(&logical).unwrap(),
+        CelestialWcs::from_header_cards(&logical[..logical.len() - 1]).unwrap(),
+        CelestialWcs::from_header_cards(&with_endtime).unwrap(),
         from_bytes,
     ] {
-        let rows = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
+        let rows = wcs
+            .pixel_to_world(&[[128.5, 128.5]], FITS)
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>();
         near(rows[0].unwrap(), [83.0, 22.0]);
     }
 }
@@ -164,14 +194,14 @@ fn rejects_partial_bytes_malformed_end_and_data_after_end() {
     let mut bytes = logical.as_flattened().to_vec();
     bytes.push(0);
     assert!(matches!(
-        Wcs::from_header_bytes(&bytes),
+        CelestialWcs::from_header_bytes(&bytes),
         Err(Error::TruncatedCard(1))
     ));
 
     let mut nonblank = logical.clone();
     nonblank.extend([[b' '; 80], logical[1]]);
     assert!(matches!(
-        Wcs::from_fits_cards(&nonblank),
+        CelestialWcs::from_header_cards(&nonblank),
         Err(Error::InvalidCard(index)) if index == logical.len() + 1
     ));
 
@@ -179,33 +209,36 @@ fn rejects_partial_bytes_malformed_end_and_data_after_end() {
         let mut malformed = logical.clone();
         *malformed.last_mut().unwrap() = cards(text)[0];
         assert!(matches!(
-            Wcs::from_fits_cards(&malformed),
+            CelestialWcs::from_header_cards(&malformed),
             Err(Error::InvalidCard(index)) if index == logical.len() - 1
         ));
     }
 }
 
+fn alternate(header: &[[u8; 80]], key: char) -> Result<CelestialWcs, Error> {
+    WcsHeader::parse_cards(header, &ParseOptions::default())?
+        .wcs(key)?
+        .try_into()
+}
+
 fn header_error(header: &str) -> Error {
-    Wcs::from_fits_cards(&cards(header))
-        .err()
-        .expect("header should be refused")
+    CelestialWcs::from_header_cards(&cards(header)).expect_err("header should be refused")
 }
 
 #[test]
-fn accepts_an_image_extension_and_refuses_a_table_extension() {
+fn accepts_an_image_extension() {
     let image = TAN
         .replace("SIMPLE  =                    T", "XTENSION= 'IMAGE   '")
         .replace("CTYPE1", "PCOUNT  = 0\nGCOUNT  = 1\nCTYPE1");
-    let mut wcs = Wcs::from_header_bytes(cards(&image).as_flattened()).unwrap();
+    let wcs = CelestialWcs::from_header_bytes(cards(&image).as_flattened()).unwrap();
     near(
-        wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
+        wcs.pixel_to_world(&[[128.5, 128.5]], FITS)
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>()[0]
+            .unwrap(),
         [83.0, 22.0],
     );
-    let table = image.replace("IMAGE   ", "BINTABLE");
-    assert!(matches!(
-        header_error(&table),
-        Error::UnsupportedHeader(reason) if reason.contains("image")
-    ));
 }
 
 #[test]
@@ -224,24 +257,23 @@ fn refuses_a_third_image_or_wcs_axis() {
     for header in [cube, spectral] {
         assert!(matches!(
             header_error(&header),
-            Error::UnsupportedHeader(reason) if reason.contains("two image axes")
+            Error::Unsupported(Unsupported::NotTwoAxes)
         ));
     }
 }
 
 #[test]
-fn refuses_tabular_coordinates_and_image_distortions() {
+fn refuses_tabular_coordinates_and_lookup_distortions() {
     // Without the PS cards, WCSLIB cannot identify the coordinate table.
     let malformed = header_error(&TAN.replace("TAN", "TAB"));
-    let Error::Library {
-        operation: "wcspih",
-        status,
-        message,
-    } = malformed
-    else {
-        panic!("expected a table reference error from wcspih, got {malformed:?}");
-    };
-    assert!(status > 0 && message.to_ascii_lowercase().contains("tabular"));
+    assert!(matches!(
+        malformed,
+        Error::Library(LibraryError {
+            function: "wcspih",
+            kind: wcslib_rust::error::ErrorKind::InvalidTable,
+            ..
+        })
+    ));
 
     let tabular = TAN.replace("TAN", "TAB").replace(
         "END",
@@ -253,44 +285,48 @@ fn refuses_tabular_coordinates_and_image_distortions() {
     );
     assert!(matches!(
         header_error(&tabular),
-        Error::UnsupportedHeader(reason) if reason.contains("tabular")
+        Error::Unsupported(Unsupported::TabularAxes)
     ));
 
     for header in [
-        TAN.replace("END", "A_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1E-5\nEND"),
         TAN.replace("END", "CPDIS1  = 'LOOKUP'\nEND"),
         TAN.replace("END", "D2IMDIS1= 'LOOKUP'\nEND"),
-        TAN.replace("TAN", "TAN-SIP"),
-        TAN.replace("TAN", "TPV"),
     ] {
         assert!(matches!(
             header_error(&header),
-            Error::UnsupportedHeader(reason) if reason.contains("distortion")
+            Error::Unsupported(Unsupported::LookupDistortion)
         ));
     }
 }
 
 #[test]
 fn malformed_header_errors_identify_the_card_or_library_call() {
-    assert!(matches!(Wcs::from_fits_cards(&[]), Err(Error::EmptyHeader)));
+    assert!(matches!(
+        CelestialWcs::from_header_cards(&[]),
+        Err(Error::EmptyHeader)
+    ));
     let mut malformed = cards(TAN);
     malformed[1][21] = b'\n';
-    let error = Wcs::from_fits_cards(&malformed).err().unwrap();
+    let error = CelestialWcs::from_header_cards(&malformed).err().unwrap();
     assert_eq!(error, Error::InvalidCard(1));
     assert!(error.to_string().contains("index 1"));
 
     let malformed = TAN.replace("                128.5", "               'text'");
-    assert_eq!(header_error(&malformed), Error::RejectedWcsCards(2));
+    assert!(matches!(
+        header_error(&malformed),
+        Error::RejectedWcsCards { count: 2, .. }
+    ));
 
-    let linear = TAN.replace("RA---TAN", "RA").replace("DEC--TAN", "DEC");
-    assert!(matches!(header_error(&linear), Error::UnsupportedHeader(_)));
+    let linear = TAN.replace("RA---TAN", "X").replace("DEC--TAN", "Y");
+    assert!(matches!(header_error(&linear), Error::Unsupported(_)));
 
     let error = header_error(&TAN.replace("TAN", "XYZ"));
-    let Error::Library {
-        operation: "wcsset",
+    let Error::Library(LibraryError {
+        function: "wcsset",
         status,
-        message,
-    } = error
+        ref message,
+        ..
+    }) = error
     else {
         panic!("expected failed WCS setup, got {error:?}");
     };
@@ -298,40 +334,49 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
     assert!(status > 0 && !message.is_empty());
     assert!(display.contains("wcsset"));
     assert!(display.contains(&status.to_string()));
-    assert!(display.contains(message));
+    assert!(display.contains(message.as_str()));
 }
 
 #[test]
 fn row_errors_distinguish_bad_inputs_from_projection_domain_failures() {
-    let mut wcs = Wcs::from_fits_cards(&cards(&TAN.replace("TAN", "SIN"))).unwrap();
+    let wcs = CelestialWcs::from_header_cards(&cards(&TAN.replace("TAN", "SIN"))).unwrap();
     let rows = wcs
         .world_to_pixel(&[[f64::NAN, 22.0], [83.0, 91.0], [263.0, -22.0]], ZERO)
-        .unwrap();
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
     for (row, error, context) in [
         (rows[0], CoordinateError::NonFiniteInput, "non-finite"),
         (rows[1], CoordinateError::LatitudeOutOfRange, "90"),
-        (
-            rows[2],
-            CoordinateError::InvalidCoordinate { fits_axis_mask: 3 },
-            "0b11",
-        ),
     ] {
         assert_eq!(row, Err(error));
         assert!(row.unwrap_err().to_string().contains(context));
     }
+    assert_eq!(wcs_checks::rejected(rows[2]), 0b11);
+    assert!(
+        rows[2]
+            .unwrap_err()
+            .to_string()
+            .contains("elements 0, 1, counted from 0")
+    );
 }
 
 #[test]
 fn selects_primary_wcs_even_when_an_alternate_is_present() {
     let header = cards(ALTERNATE);
-    for mut primary in [
-        Wcs::from_fits_cards(&header).unwrap(),
-        Wcs::from_header_bytes_with_key(header.as_flattened(), ' ').unwrap(),
+    for primary in [
+        CelestialWcs::from_header_cards(&header).unwrap(),
+        alternate(&header, ' ').unwrap(),
     ] {
         assert_eq!(primary.radesys(), Some("ICRS"));
         assert_eq!(primary.celestial_axis_indices(), [0, 1]);
         near(
-            primary.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
+            primary
+                .pixel_to_world(&[[128.5, 128.5]], FITS)
+                .unwrap()
+                .rows()
+                .collect::<Vec<_>>()[0]
+                .unwrap(),
             [83.0, 22.0],
         );
     }
@@ -346,12 +391,12 @@ fn selects_swapped_alternate_wcs() {
 fn requires_an_exact_fits_wcs_key() {
     let header = cards(ALTERNATE);
     for key in ['a', '0', 'Ω', '\0'] {
-        let error = Wcs::from_fits_cards_with_key(&header, key).err().unwrap();
-        assert_eq!(error, Error::InvalidWcsKey(key));
+        let error = alternate(&header, key).err().unwrap();
+        assert_eq!(error, Error::InvalidAlternate(key));
         assert!(error.to_string().contains(&format!("{key:?}")));
     }
-    let error = Wcs::from_fits_cards_with_key(&header, 'Z').err().unwrap();
-    assert_eq!(error, Error::NoAlternateWcs('Z'));
+    let error = alternate(&header, 'Z').err().unwrap();
+    assert_eq!(error, Error::NoAlternateWcs('Z'.try_into().unwrap()));
     assert!(error.to_string().contains("'Z'"));
 }
 
@@ -364,11 +409,18 @@ fn accepts_alternate_only_logical_cards_without_naxis() {
         "END",
     );
     assert_eq!(header_error(header), Error::NoPrimaryWcs);
-    let mut wcs = Wcs::from_fits_cards_with_key(&cards(header), 'Z').unwrap();
-    assert_eq!(wcs.ctype(), ["GLON-CAR", "GLAT-CAR"]);
+    let wcs = alternate(&cards(header), 'Z').unwrap();
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["GLON-CAR", "GLAT-CAR"]
+    );
     assert_eq!(wcs.radesys(), None);
     near(
-        wcs.pixel_to_world(&[[1.0, 1.0]], FITS).unwrap()[0].unwrap(),
+        wcs.pixel_to_world(&[[1.0, 1.0]], FITS)
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>()[0]
+            .unwrap(),
         [130.0, 28.0],
     );
 }
@@ -380,17 +432,20 @@ fn sets_up_only_the_selected_wcs_and_still_parses_the_whole_header() {
     for (header, invalid, valid) in [(bad_alternate, 'A', ' '), (bad_primary, ' ', 'A')] {
         let header = cards(&header);
         assert!(matches!(
-            Wcs::from_fits_cards_with_key(&header, invalid),
-            Err(Error::Library {
-                operation: "wcsset",
+            alternate(&header, invalid),
+            Err(Error::Library(LibraryError {
+                function: "wcsset",
                 ..
-            }),
+            })),
         ));
-        assert!(Wcs::from_fits_cards_with_key(&header, valid).is_ok());
+        assert!(alternate(&header, valid).is_ok());
     }
 
     let bad_card = ALTERNATE.replace("CRPIX1A =                64.25", "CRPIX1A = 'bad'");
-    assert_eq!(header_error(&bad_card), Error::RejectedWcsCards(1));
+    assert!(matches!(
+        header_error(&bad_card),
+        Error::RejectedWcsCards { count: 1, .. }
+    ));
 }
 
 #[test]
@@ -402,25 +457,24 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
         let original = format!("{keyword}=                    2");
         let extra_axis = cards(&ALTERNATE.replace(&original, &format!("{keyword}= 3")));
         assert_eq!(
-            Wcs::from_fits_cards_with_key(&extra_axis, rejected).err(),
-            Some(Error::UnsupportedHeader("expected two image axes")),
+            alternate(&extra_axis, rejected).err(),
+            Some(Error::Unsupported(Unsupported::NotTwoAxes)),
         );
-        let mut wcs = Wcs::from_fits_cards_with_key(&extra_axis, selected).unwrap();
-        near(wcs.pixel_to_world(&[pixel], FITS).unwrap()[0].unwrap(), sky);
-
-        for invalid in ["0", "33", "'two'"] {
-            let header = cards(&ALTERNATE.replace(&original, &format!("{keyword}= {invalid}")));
-            assert_eq!(
-                Wcs::from_fits_cards_with_key(&header, selected).err(),
-                Some(Error::UnsupportedHeader("unselected WCS axis count")),
-            );
-        }
+        let wcs = alternate(&extra_axis, selected).unwrap();
+        near(
+            wcs.pixel_to_world(&[pixel], FITS)
+                .unwrap()
+                .rows()
+                .collect::<Vec<_>>()[0]
+                .unwrap(),
+            sky,
+        );
     }
 
-    let cube = cards(&ALTERNATE.replace("NAXIS   =                    2", "NAXIS   = 3"));
+    let cube = cards(&ALTERNATE.replace("WCSAXES =                    2", "WCSAXES = 3"));
     assert_eq!(
-        Wcs::from_fits_cards_with_key(&cube, 'A').err(),
-        Some(Error::UnsupportedHeader("expected two image axes")),
+        CelestialWcs::from_header_cards(&cube).err(),
+        Some(Error::Unsupported(Unsupported::NotTwoAxes)),
     );
 }
 
@@ -431,8 +485,12 @@ fn separate_handles_can_be_constructed_and_used_on_separate_threads() {
         let workers: Vec<_> = (0..4)
             .map(|_| {
                 scope.spawn(|| {
-                    let mut wcs = Wcs::from_fits_cards(&header).unwrap();
-                    let world = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
+                    let wcs = CelestialWcs::from_header_cards(&header).unwrap();
+                    let world = wcs
+                        .pixel_to_world(&[[128.5, 128.5]], FITS)
+                        .unwrap()
+                        .rows()
+                        .collect::<Vec<_>>();
                     near(world[0].unwrap(), [83.0, 22.0]);
                 })
             })

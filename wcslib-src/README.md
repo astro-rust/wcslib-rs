@@ -1,17 +1,41 @@
 # wcslib-src
 
-Native linkage for the `wcslib_rust` crate. With `bundled` enabled, compile
-part of [WCSLIB 8.10](https://github.com/astro-rust/wcslib-mirror/tree/v8.10)
-into a static library. With default features disabled, use an installed
-WCSLIB 8.10 or later found through `pkg-config`.
+The C library [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) by Mark
+Calabretta, built and linked for the crate
+[`wcslib_rust`](https://github.com/astro-rust/wcslib_rust). Use that crate for a
+Rust API. This one has none.
 
-The `wcslib/` Git submodule pins the unmodified WCSLIB 8.10 release.
-The crate archive contains the source units required for the wrapper's
-celestial FITS WCS and the corresponding Flex sources and generated C.
-Building from a Git checkout requires `git submodule update --init`.
-The Cargo archive already contains the required files. The build uses a C11
-compiler and needs neither Flex nor the upstream configure script.
+| Feature | Library |
+| --- | --- |
+| `bundled` (default) | WCSLIB 8.10 with fixes, compiled from the source in this crate and linked statically. Needs a C11 compiler, neither Flex nor `configure` |
+| none | An installed WCSLIB 8.10 or later with the same fixes, found with `pkg-config`. Confirm the fixes with `WCSLIB_SYSTEM_HAS_FIXES=1` |
 
-WCSLIB is copyright Mark Calabretta and licensed under LGPL-3.0-or-later.
-The archive includes `wcslib/COPYING` and `wcslib/COPYING.LESSER`.
-For combined work distribution, see [LGPL section 4](https://www.gnu.org/licenses/lgpl-3.0.html#section4).
+## The bundled source
+
+It is **WCSLIB 8.10 plus the fixes listed in
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/ec5ce0322be4cc1d48138e086fca403c7d3b3220/FIXES.md)**.
+The astro-rust project made them. Mark Calabretta has not reviewed them.
+
+- The branch [`fixes`](https://github.com/astro-rust/wcslib-mirror/tree/fixes) of
+  the WCSLIB mirror has one commit per fix.
+  [All changes](https://github.com/astro-rust/wcslib-mirror/compare/v8.10...fixes)
+- WCSLIB releases do not have them yet, and the version number does not tell. To
+  use your own library, build the same commit:
+
+  ```sh
+  git clone https://github.com/astro-rust/wcslib-mirror.git
+  git -C wcslib-mirror checkout ec5ce0322be4cc1d48138e086fca403c7d3b3220
+  ```
+
+- `getwcstab.c`, which needs CFITSIO, the Fortran wrappers, PGSBOX and the utility
+  programs are not included. The inputs of WCSLIB's tests are, for the tests of
+  `wcslib_rust`.
+
+In a Git checkout, run `git submodule update --init` first.
+
+## License
+
+WCSLIB is copyright Mark Calabretta, with the license LGPL-3.0-or-later. The fixes
+have the same license. The texts are in `wcslib/COPYING` and
+`wcslib/COPYING.LESSER`. If you distribute a program that contains the library,
+see [section 4](https://www.gnu.org/licenses/lgpl-3.0.html#section4).

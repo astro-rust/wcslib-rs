@@ -1,61 +1,82 @@
 # Release the crates
 
-## Verify a clean checkout
+There are two: `wcslib-src` with the C library, and `wcslib_rust`, which depends
+on that exact version. Both have `publish = false` until a release is approved.
 
-Use the latest stable Rust. Confirm the shared workspace `rust-version`
-matches that release and check the metadata in both manifests. The `wcslib-src` version
-identifies the pinned WCSLIB release, and `wcslib_rust` depends on that exact
-version. Confirm both crate names are available before a first publication.
-Keep `publish = false` until the release is approved. See
-[Publishing on crates.io](https://doc.rust-lang.org/cargo/reference/publishing.html).
+## Decide before the first publication
 
-The default feature bundles the WCSLIB sources selected by the submodule
-commit. Use that build for repeatable release tests. The system-library check
-is separate. It needs matching installed headers and library and should record
-the version from `pkg-config --modversion wcslib`. Confirm that native CI,
-the opt-in Astropy check, and the docs build pass.
+| Decision | Options |
+| --- | --- |
+| Name of the wrapper | `wcslib_rust`, as now. Or `wcslib`, shorter and without the language in the name, as the [API guidelines](https://rust-lang.github.io/api-guidelines/naming.html) recommend. It cannot change after the first publication. `wcslib_rust` also takes `wcslib-rust`, as crates.io does not distinguish `-` and `_` |
+| Version of `wcslib-src` | `8.10.0`: only `FIXES.md` and the README tell of the fixes. `8.10.0+fixes.1`: shows them, but Cargo and crates.io treat it as `8.10.0`. A version of its own, such as `0.1.0+wcslib.8.10`: free for later fixes, but the number does not say which WCSLIB it is |
+| How the READMEs name the WCSLIB source | The commit id, as now. Or a tag on the mirror, such as `v8.10-fixes.1`, which is easier to read in the READMEs |
+
+`wcslib`, `wcslib-sys`, `wcslib-src` and `wcslib_rust` were free on crates.io on
+1 January 2027. With the first two forms of the version, the next set of fixes
+needs `8.10.1`, which looks like a release of WCSLIB.
+
+## Prepare
+
+1. The repository, the WCSLIB mirror and <https://astro-rust.org/wcs/> are public.
+   Otherwise links in the README fail for readers.
+2. The crates.io account has a verified e-mail address and a token with the
+   scope `publish-new`. To add an owner with Cargo later, it also needs `change-owners`.
+3. The WCSLIB commit of the submodule stays reachable. A tag on the mirror does this,
+   and its name settles the last decision above:
+   `git -C wcslib-src/wcslib tag <name> && git -C wcslib-src/wcslib push origin <name>`.
+4. The latest stable Rust is the `rust-version` of the workspace.
+5. In a pull request to `main`: remove `publish = false` from both manifests, and
+   replace "unreleased" in `CHANGELOG.md` by the date.
+
+## Check
+
+At the commit of the release, with its submodule:
 
 ```sh
-git submodule update --init
-cargo fetch --locked
+git switch main && git pull && git submodule update --init
+```
+
+1. CI passes, and the opt-in
+   [system library check](CONTRIBUTING.md#build-and-test) too.
+2. The archives are complete. `check-package.py` tests them offline and runs a new
+   program that uses them:
+
+```sh
+cargo package --locked --workspace
 cargo package --locked --list -p wcslib-src
 cargo package --locked --list -p wcslib_rust
 uv run --locked python scripts/check-package.py
 ```
 
-Check the lists and sizes. The provider archive carries the WCSLIB source,
-Flex inputs and GPL and LGPL notices. The wrapper carries the Rust API and its
-MIT and Apache-2.0 notices. The smoke check extracts both archives and runs a
-fresh Rust consumer offline with their locked dependencies. It leaves the
-checkout's manifests and lockfile intact. Keep the matching source and
-relinking provisions in view when distributing combined binaries.
-[Cargo package](https://doc.rust-lang.org/cargo/commands/cargo-package.html) ·
-[LGPL combined works](https://www.gnu.org/licenses/lgpl-3.0.html#section4)
+`wcslib-src` must contain the C and Flex sources, `FIXES.md`, `COPYING` and
+`COPYING.LESSER`, because of the [LGPL](https://www.gnu.org/licenses/lgpl-3.0.html).
 
-## First publication
+## Publish
 
-On the reviewed release commit, enable publishing in both manifests. Use a
-local crates.io account and enter the token at the `cargo login` prompt.
-Release the provider first and wait until the exact version is available on
-crates.io before releasing the wrapper.
+Log in with `cargo login`. A published version cannot be changed or deleted, only
+yanked. `wcslib-src` comes first, because the wrapper depends on it.
 
 ```sh
 cargo publish --locked --dry-run -p wcslib-src
 cargo publish --locked -p wcslib-src
 
-# After the provider reaches the index
+# When wcslib-src is in the index:
 cargo publish --locked --dry-run -p wcslib_rust
 cargo publish --locked -p wcslib_rust
+
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
-Confirm the two crate pages and the docs.rs render. A crate version is
-immutable after publication. [Cargo publish](https://doc.rust-lang.org/cargo/commands/cargo-publish.html)
+## Afterwards
 
-## Trusted Publishing later
+1. Look at both pages on crates.io and at the links on docs.rs.
+2. Add a second owner if wanted: `cargo owner --add <login> wcslib_rust`, and the
+   same for `wcslib-src`. Or use the settings of the crates on crates.io.
+3. Remove the paragraph on the use before crates.io from `CONTRIBUTING.md`, and
+   start a new "Unreleased" section in `CHANGELOG.md`.
+4. Remove the token from the computer with `cargo logout`.
 
-After the first manual releases, each crate owner can configure a trusted
-publisher on crates.io for a designated GitHub repository, workflow and
-reviewed environment. Use a separate, explicitly triggered release job with
-short-lived OIDC authentication. This repository's CI only checks builds and
-packages. [Trusted Publishing announcement](https://blog.rust-lang.org/2025/07/11/crates-io-development-update-2025-07/) ·
-[Trusted Publishing settings](https://crates.io/docs/trusted-publishing)
+Later releases can use
+[trusted publishing](https://crates.io/docs/trusted-publishing) from a separate
+GitHub workflow. The CI of this repository publishes nothing.

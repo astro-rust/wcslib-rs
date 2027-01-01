@@ -2,7 +2,9 @@
 
 use std::{collections::BTreeSet, env, process::Command};
 
-use wcslib_rust::{CoordinateError, Error, PixelOrigin, Wcs};
+use wcslib_rust::error::CoordinateError;
+use wcslib_rust::header::{ParseOptions, WcsHeader};
+use wcslib_rust::{CelestialWcs, Error, PixelOrigin};
 
 const SKY_TOLERANCE_DEG: f64 = 1e-8;
 const PIXEL_TOLERANCE: f64 = 1e-6;
@@ -59,9 +61,13 @@ fn matches_astropy_wcs() {
             .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
-        let mut wcs = Wcs::from_header_bytes_with_key(&raw, key)
-            .unwrap_or_else(|error| panic!("{name} WCS key {key:?}: {error}"));
-        assert_eq!(wcs.ctype(), [longitude, latitude], "{name}");
+        let wcs =
+            alternate(&raw, key).unwrap_or_else(|error| panic!("{name} WCS key {key:?}: {error}"));
+        assert_eq!(
+            [wcs.longitude_ctype(), wcs.latitude_ctype()],
+            [longitude, latitude],
+            "{name}"
+        );
         assert_eq!(wcs.radesys().unwrap_or("-"), radesys, "{name}");
         let (_, projection) = longitude
             .rsplit_once('-')
@@ -77,7 +83,7 @@ fn matches_astropy_wcs() {
         projections.insert(projection);
         for (origin, pixel_tag, sky_tag) in [
             (PixelOrigin::ZeroBased, "p0", "w0"),
-            (PixelOrigin::FitsOneBased, "p1", "w1"),
+            (PixelOrigin::OneBased, "p1", "w1"),
         ] {
             for (to_sky, tag) in [(true, pixel_tag), (false, sky_tag)] {
                 let (actual_tag, count) =
@@ -113,7 +119,7 @@ fn matches_astropy_wcs() {
                     assert_eq!(expected[count - 2].1, 3, "{name} {tag}: hole");
                     assert_eq!(expected[count - 1].1, 0, "{name} {tag}: valid point");
                 }
-                if is_map && origin == PixelOrigin::FitsOneBased {
+                if is_map && origin == PixelOrigin::OneBased {
                     assert_eq!(expected[0].1, 0, "{name} {tag}: TestMaps reference point");
                 }
                 if projection == "XPH" {
@@ -133,15 +139,12 @@ fn matches_astropy_wcs() {
                     }
                 }
                 compared_rows += count;
-                for (i, (actual, (want, mask))) in actual.into_iter().zip(expected).enumerate() {
+                for (i, (actual, (want, mask))) in actual.rows().zip(expected).enumerate() {
                     if mask != 0 {
-                        assert_eq!(
-                            actual,
-                            Err(CoordinateError::InvalidCoordinate {
-                                fits_axis_mask: mask
-                            }),
-                            "{name} {tag} row {i}"
-                        );
+                        let Err(CoordinateError::InvalidCoordinate { status }) = actual else {
+                            panic!("{name} {tag} row {i}: {actual:?}");
+                        };
+                        assert_eq!(status.bits(), mask, "{name} {tag} row {i}");
                         continue;
                     }
                     let actual =
@@ -159,7 +162,7 @@ fn matches_astropy_wcs() {
                         error <= tolerance,
                         "{name} {tag} row {i}: {actual:?} vs {want:?}"
                     );
-                    if is_map && i == 0 && origin == PixelOrigin::FitsOneBased {
+                    if is_map && i == 0 && origin == PixelOrigin::OneBased {
                         let (point, tolerance) = if to_sky {
                             ([285., -66.25], 0.15)
                         } else {
@@ -192,7 +195,7 @@ fn matches_astropy_wcs() {
             let mut corrupted = raw;
             corrupted[(end + 1) * 80..(end + 1) * 80 + 7].copy_from_slice(b"COMMENT");
             assert_eq!(
-                Wcs::from_header_bytes_with_key(&corrupted, key).err(),
+                alternate(&corrupted, key).err(),
                 Some(Error::InvalidCard(end + 1)),
                 "{name}: nonblank padding card"
             );
@@ -214,6 +217,12 @@ fn matches_astropy_wcs() {
         "Input coverage: {cases} headers, {} distinct projections, {compared_rows} compared rows",
         projections.len()
     );
+}
+
+fn alternate(header: &[u8], key: char) -> Result<CelestialWcs, Error> {
+    WcsHeader::parse_bytes(header, &ParseOptions::default())?
+        .wcs(key)?
+        .try_into()
 }
 
 fn max_axis_error(a: [f64; 2], b: [f64; 2]) -> f64 {

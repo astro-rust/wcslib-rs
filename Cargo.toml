@@ -5,9 +5,14 @@ edition = "2024"
 rust-version.workspace = true
 publish = false
 license = "MIT OR Apache-2.0"
-description = "Safe Rust bindings for two-dimensional celestial FITS WCS"
+description = "FITS world coordinates (WCS): a safe wrapper of the C library WCSLIB, with projections, distortions, spectral axes, lookup tables and units"
+documentation = "https://docs.rs/wcslib_rust"
+readme = "README.md"
+keywords = ["astronomy", "fits", "wcs", "wcslib", "coordinates"]
+categories = ["science", "api-bindings"]
 repository = "https://github.com/astro-rust/wcslib_rust"
 include = [
+    "/CHANGELOG.md",
     "/LICENSE-APACHE",
     "/LICENSE-MIT",
     "/README.md",
@@ -16,11 +21,13 @@ include = [
     "/examples/**",
     "/scripts/check-browser.sh",
     "/src/**",
-    "/tests/astropy/README.md",
-    "/tests/astropy/main.rs",
-    "/tests/astropy/reference.py",
-    "/tests/transforms.rs",
+    "/tests/**/*.md",
+    "/tests/**/*.py",
+    "/tests/**/*.rs",
 ]
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [workspace]
 members = ["wcslib-src"]
