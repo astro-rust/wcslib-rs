@@ -727,6 +727,57 @@ fn column_numbers_choose_the_form_of_the_header() {
     assert!(keywords(&params).unwrap().contains("1CTY7   "));
 }
 
+/// WCSLIB reads native TPV through column parameters but ignores
+/// image keywords for SIP and TPD in a table.
+#[test]
+fn table_headers_require_column_distortion_keywords() -> Result<(), Error> {
+    for (projection, records, x) in [
+        (
+            "TAN-SIP",
+            "A_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1E-4\nB_0_2   = 1E-4",
+            0.8064_f64,
+        ),
+        (
+            "TAN",
+            "CPDIS1  = 'TPD'\nDP1     = 'NAXES: 2'\nDP1     = 'TPD.FWD.4: 1E-4'",
+            0.8064,
+        ),
+        ("TPV", "PV1_1   = 1\nPV2_1   = 1\nPV1_4   = 0.1", 0.864),
+    ] {
+        let header = format!(
+            "NAXIS   = 2\nCTYPE1  = 'RA---{projection}'\nCTYPE2  = 'DEC--{projection}'\n\
+             CD1_1   = 0.01\nCD2_2   = 0.01\n{records}"
+        );
+        let image = Wcs::from_header_cards(&cards(&header))?;
+        // At pixel (80, 0), SIP and TPD add 1e-4 * 80² pixels before CD,
+        // TPV adds 0.1 * 0.8² degrees after CD. Then invert the TAN projection.
+        let check = |wcs: Wcs| -> Result<(), Error> {
+            let [lon, lat] = wcs.pixel_to_world_one([80.0, 0.0], PixelOrigin::OneBased)?;
+            assert!((lon - x.to_radians().atan().to_degrees()).abs() < 1e-12);
+            assert!(lat.abs() < 1e-12);
+            Ok(())
+        };
+        check(Wcs::from_header_cards(&image.to_header()?)?)?;
+        let mut array = image.to_params()?;
+        array.set_image_array_column(Some(5))?;
+        let mut list = image.to_params()?;
+        list.set_pixel_list_columns(&[Some(3), Some(4)])?;
+        for params in [array, list] {
+            let mut table = params.into_wcs()?;
+            if projection == "TPV" {
+                let written = table.to_header()?;
+                let parsed = WcsHeader::parse_table_cards(&written, &ParseOptions::standard())?;
+                assert_eq!(parsed.representations().len(), 1);
+                check(parsed.iter().next().unwrap().1?.into_wcs()?)?;
+                table.write_distortion_as_tpd()?;
+            }
+            assert!(table.to_header().is_err(), "{projection}");
+            assert!(table.to_header_string().is_err(), "{projection}");
+        }
+    }
+    Ok(())
+}
+
 /// The long forms of keywords in a table.
 #[test]
 fn write_flags_choose_the_keywords_of_tables() {

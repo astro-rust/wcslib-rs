@@ -138,6 +138,11 @@ impl Wcs {
     /// with [`WcsParams::set_image_array_column`] or
     /// [`WcsParams::set_pixel_list_columns`].
     ///
+    /// For an image array or pixel list, WCSLIB can write a distortion as
+    /// native TPV column parameters. It reads SIP and distortion records
+    /// such as TPD only from image headers. Requesting those forms for
+    /// a table returns an error.
+    ///
     /// The cards contain only WCS keywords and a comment, without `NAXIS` and
     /// `END`. They differ from the original ones:
     ///
@@ -180,9 +185,9 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for text that does not fit on a card
-    /// because it contains quotes, for values that are infinite or NaN, and if
-    /// only some axes have a column number, and [`Error::Library`] for a failure
-    /// in WCSLIB.
+    /// because it contains quotes, for infinite or NaN values, for a pixel list
+    /// with missing column numbers or for a table that would lose a distortion.
+    /// Returns [`Error::Library`] for a failure in WCSLIB.
     #[doc(alias = "wcshdo")]
     pub fn to_header(&self) -> Result<Vec<[u8; 80]>, Error> {
         self.to_header_with(&WriteOptions::new())
@@ -236,10 +241,9 @@ impl Wcs {
                 }
             })?;
         let columns = self.pixel_list_columns();
-        if self.image_array_column().is_none()
-            && columns.iter().any(Option::is_some)
-            && columns.iter().any(Option::is_none)
-        {
+        let image_array = self.image_array_column().is_some();
+        let pixel_list = columns.iter().any(Option::is_some);
+        if !image_array && pixel_list && columns.iter().any(Option::is_none) {
             return Err(Error::invalid(
                 "pixel_list_columns",
                 "are given for some axes only",
@@ -264,7 +268,13 @@ impl Wcs {
             (0, Ok(count)) if !cards.is_null() => {
                 // SAFETY: WCSLIB allocated count cards.
                 let bytes = unsafe { std::slice::from_raw_parts(cards.cast::<u8>(), count * 80) };
-                if bytes.as_chunks::<80>().0.iter().any(has_non_finite_value) {
+                let records = bytes.as_chunks::<80>().0;
+                if (image_array || pixel_list) && records.iter().any(has_image_distortion) {
+                    Err(Error::invalid(
+                        "distortion",
+                        "needs image keywords that cannot be read back from a table",
+                    ))
+                } else if records.iter().any(has_non_finite_value) {
                     Err(Error::invalid(
                         "keywords",
                         "have an infinite or NaN value, which a FITS header cannot express",
@@ -284,6 +294,14 @@ impl Wcs {
         unsafe { native::wcsr_header_free(cards) };
         result
     }
+}
+
+/// Check what `wcshdo` actually wrote. Even TPV can be written as TPD.
+/// The table parser reads column parameters but ignores these image keywords.
+fn has_image_distortion(card: &[u8; 80]) -> bool {
+    matches!(&card[..8], b"A_ORDER " | b"B_ORDER ")
+        || card.starts_with(b"CPDIS")
+        || card.starts_with(b"CQDIS")
 }
 
 /// Whether a card has infinity or NaN as its number, also in a record such as
