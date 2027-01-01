@@ -1,3 +1,4 @@
+// Access to struct prjprm of prj.h, for src/projection.rs.
 #include "projection.h"
 
 #include <stdlib.h>
@@ -38,9 +39,7 @@ const char *wcsr_prj_code(int index)
 
 const char *wcsr_prj_text(int status)
 {
-    return status >= PRJERR_SUCCESS && status <= PRJERR_BAD_WORLD
-               ? prj_errmsg[status]
-               : NULL;
+    return status >= 0 && status <= PRJERR_BAD_WORLD ? prj_errmsg[status] : NULL;
 }
 
 int wcsr_prj_kind(int status)

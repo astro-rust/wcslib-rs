@@ -7,8 +7,6 @@
 #include <stdlib.h>
 #include <wcslimits.h>
 
-void wcsr_free(struct wcsprm *wcs);
-
 // Name CNAMEia of axis index, 72 characters, or null.
 const char *wcsr_ops_cname(const struct wcsprm *wcs, int index)
 {

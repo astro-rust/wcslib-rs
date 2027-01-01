@@ -11,12 +11,12 @@ enum { WCSR_SPC_NO_MEMORY = -2 };
 
 const char *wcsr_spx_text(int status)
 {
-    return status < 0 || status > SPXERR_BAD_INSPEC_COORD ? NULL : spx_errmsg[status];
+    return status >= 0 && status <= SPXERR_BAD_INSPEC_COORD ? spx_errmsg[status] : NULL;
 }
 
 const char *wcsr_spc_text(int status)
 {
-    return status < 0 || status > SPCERR_BAD_SPEC ? NULL : spc_errmsg[status];
+    return status >= 0 && status <= SPCERR_BAD_SPEC ? spc_errmsg[status] : NULL;
 }
 
 int wcsr_spx_kind(int status)
@@ -48,13 +48,6 @@ int wcsr_spc_kind(int status)
     default:
         return WCSR_KIND_OTHER;
     }
-}
-
-static int finish(int status, struct wcserr **err, struct wcsr_error *error)
-{
-    wcsr_copy_error(*err, error);
-    wcserr_clear(err);
-    return status;
 }
 
 // The 13 pairs of directly related variables, in the order of PAIRS in
@@ -97,7 +90,7 @@ int wcsr_specx(const char *type, double value, double restfrq, double restwav,
 #undef DERIVATIVES
         memcpy(derivatives, pairs, sizeof(pairs));
     }
-    return finish(status, &spx.err, error);
+    return wcsr_take_error(status, &spx.err, error);
 }
 
 typedef int (*converter)(SPX_ARGS);
@@ -120,7 +113,7 @@ int wcsr_spctype(const char ctype[9], char stype[5], char name[22],
 {
     struct wcserr *err = NULL;
     int status = spctype(ctype, stype, NULL, name, units, NULL, xtype, restreq, &err);
-    return finish(status, &err, error);
+    return wcsr_take_error(status, &err, error);
 }
 
 int wcsr_spcspxe(const char ctype[9], double crval, double restfrq,
@@ -132,7 +125,7 @@ int wcsr_spcspxe(const char ctype[9], double crval, double restfrq,
     int restreq;
     int status = spcspxe(ctype, crval, restfrq, restwav, &ptype, &xtype,
                          &restreq, value, derivative, &err);
-    return finish(status, &err, error);
+    return wcsr_take_error(status, &err, error);
 }
 
 int wcsr_spcxpse(const char ctype[9], double value, double restfrq,
@@ -144,7 +137,7 @@ int wcsr_spcxpse(const char ctype[9], double value, double restfrq,
     int restreq;
     int status = spcxpse(ctype, value, restfrq, restwav, &ptype, &xtype,
                          &restreq, crval, derivative, &err);
-    return finish(status, &err, error);
+    return wcsr_take_error(status, &err, error);
 }
 
 // target holds the new variable and "-???", and receives the complete type.
@@ -155,7 +148,7 @@ int wcsr_spctrne(const char ctype[9], double crval, double cdelt,
     struct wcserr *err = NULL;
     int status = spctrne(ctype, crval, cdelt, restfrq, restwav, target,
                          new_crval, new_cdelt, &err);
-    return finish(status, &err, error);
+    return wcsr_take_error(status, &err, error);
 }
 
 // Returns SPCERR_NO_CHANGE for a type that needs no translation.
@@ -225,12 +218,12 @@ int wcsr_spcx2s(struct spcprm *spc, int count, const double *x, double *spec,
                 int *stat, struct wcsr_error *error)
 {
     int status = spcx2s(spc, count, 1, 1, x, spec, stat);
-    return finish(status, &spc->err, error);
+    return wcsr_take_error(status, &spc->err, error);
 }
 
 int wcsr_spcs2x(struct spcprm *spc, int count, const double *spec, double *x,
                 int *stat, struct wcsr_error *error)
 {
     int status = spcs2x(spc, count, 1, 1, spec, x, stat);
-    return finish(status, &spc->err, error);
+    return wcsr_take_error(status, &spc->err, error);
 }

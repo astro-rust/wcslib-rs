@@ -32,9 +32,7 @@ int wcsr_lin_kind(int status)
 
 const char *wcsr_lin_text(int status)
 {
-    return status >= LINERR_NULL_POINTER && status <= LINERR_DEDISTORT
-               ? lin_errmsg[status]
-               : NULL;
+    return status >= 0 && status <= LINERR_DEDISTORT ? lin_errmsg[status] : NULL;
 }
 
 // Copy the error of lin with the more detailed one of its distortions.
@@ -169,15 +167,6 @@ const struct disprm *wcsr_lin_distortion(const struct linprm *lin, int sequence)
     return sequence == 1 ? lin->dispre : lin->disseq;
 }
 
-static int mask_not_finite(const double *row, int naxis)
-{
-    int mask = 0;
-    for (int axis = 0; axis < naxis; ++axis) {
-        mask |= isfinite(row[axis]) ? 0 : 1 << axis;
-    }
-    return mask;
-}
-
 // Transform count rows. offset is the difference between FITS pixel
 // coordinates and those of the caller. A row that WCSLIB cannot transform,
 // or with input that is not finite, gets NaN and a bit mask in row_status. The
@@ -209,7 +198,7 @@ int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
             return status;
         }
         for (int row = 0; row < chunk; ++row, input += naxis, output += naxis) {
-            int mask = mask_not_finite(input, naxis);
+            int mask = wcsr_mask_not_finite(input, naxis);
             if (mask == 0) {
                 mask = failed ? (int)((1U << naxis) - 1U) : 0;
             }

@@ -1,3 +1,4 @@
+// Access to struct celprm of cel.h, for src/celestial.rs.
 #include "projection.h"
 
 #include <cel.h>
@@ -41,9 +42,7 @@ _Static_assert(sizeof(struct wcsr_cel_info) ==
 
 const char *wcsr_cel_text(int status)
 {
-    return status >= CELERR_SUCCESS && status <= CELERR_BAD_WORLD
-               ? cel_errmsg[status]
-               : NULL;
+    return status >= 0 && status <= CELERR_BAD_WORLD ? cel_errmsg[status] : NULL;
 }
 
 int wcsr_cel_kind(int status)

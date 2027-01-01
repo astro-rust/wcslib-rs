@@ -24,9 +24,7 @@ int wcsr_dis_kind(int status)
 
 const char *wcsr_dis_text(int status)
 {
-    return status >= DISERR_NULL_POINTER && status <= DISERR_DEDISTORT
-               ? dis_errmsg[status]
-               : NULL;
+    return status >= 0 && status <= DISERR_DEDISTORT ? dis_errmsg[status] : NULL;
 }
 
 void wcsr_dis_free(struct disprm *dis)
@@ -144,15 +142,6 @@ const char *wcsr_dis_record(const struct disprm *dis, int index, int *axis,
     return field == NULL ? record->field : field + 1;
 }
 
-static int mask_not_finite(const double *row, int naxis)
-{
-    int mask = 0;
-    for (int axis = 0; axis < naxis; ++axis) {
-        mask |= isfinite(row[axis]) ? 0 : 1 << axis;
-    }
-    return mask;
-}
-
 // Transform count rows. A row that WCSLIB cannot transform, or with input that is
 // not finite, gets NaN and a bit mask in row_status. The caller checks that the
 // output is finite.
@@ -164,7 +153,7 @@ int wcsr_dis_transform(const struct disprm *shared, int inverse, int count,
     struct disprm *dis = (struct disprm *)shared;
     const int naxis = dis->naxis;
     for (int row = 0; row < count; ++row, input += naxis, output += naxis) {
-        int mask = mask_not_finite(input, naxis);
+        int mask = wcsr_mask_not_finite(input, naxis);
         if (mask == 0) {
             const int status =
                 inverse ? disx2p(dis, input, output) : disp2x(dis, input, output);
