@@ -329,8 +329,8 @@ impl Tabular {
     ///
     /// `intermediate` holds [`row_width`](Self::row_width) values per row.
     /// Elements that belong to no axis are copied to the output. A row is
-    /// invalid if an element is NaN or infinite, if it is more than half an element outside the table or if a
-    /// table element is not finite.
+    /// invalid if an element is NaN or infinite, if it is more than half an
+    /// element outside the table or if a table element is not finite.
     ///
     /// # Errors
     ///
@@ -484,6 +484,16 @@ impl Tabular {
     ///
     /// The tolerance is the largest allowed absolute difference of reference
     /// values, index vectors and coordinates. NaN equals NaN.
+    ///
+    /// ```
+    /// use wcslib_rust::tabular::{TableAxis, Tabular};
+    ///
+    /// let table = Tabular::new(&[TableAxis::new(2)], &[1.0, 2.0])?;
+    /// let other = Tabular::new(&[TableAxis::new(2)], &[1.0, 2.001])?;
+    /// assert!(table.approx_eq(&other, 0.01));
+    /// assert!(table != other);
+    /// # Ok::<(), wcslib_rust::Error>(())
+    /// ```
     #[doc(alias = "tabcmp")]
     #[must_use]
     pub fn approx_eq(&self, other: &Self, tolerance: f64) -> bool {
@@ -743,9 +753,9 @@ impl WcsParams {
 
     /// Supply one array of [`Self::table_requests`]. WCSLIB gets a copy.
     ///
-    /// The shape of a coordinate array is `[M, K1, ..., KM]` for `M` table axes. `[K1]` is
-    /// accepted for a table with one axis. The shape of an index vector is
-    /// the length of its table axis.
+    /// The shape of a coordinate array is `[M, K1, ..., KM]` for `M` table axes.
+    /// `[K1]` is accepted for a table with one axis. The shape of an index vector
+    /// is the length of its table axis.
     ///
     /// # Errors
     ///

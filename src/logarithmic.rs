@@ -56,7 +56,8 @@ pub fn intermediate_to_world(crval: f64, intermediate: &[f64]) -> Result<Coordin
 /// # Errors
 ///
 /// As [`intermediate_to_world`], and [`Error::InvalidArgument`] if the slices
-/// differ in length. After an error the output holds NaN and every status is invalid.
+/// differ in length. After an error the output holds NaN and every status is
+/// invalid.
 pub fn intermediate_to_world_into(
     crval: f64,
     intermediate: &[f64],
@@ -93,7 +94,8 @@ pub fn world_to_intermediate(crval: f64, world: &[f64]) -> Result<Coordinates, E
 /// # Errors
 ///
 /// As [`world_to_intermediate`], and [`Error::InvalidArgument`] if the slices
-/// differ in length. After an error the output holds NaN and every status is invalid.
+/// differ in length. After an error the output holds NaN and every status is
+/// invalid.
 pub fn world_to_intermediate_into(
     crval: f64,
     world: &[f64],

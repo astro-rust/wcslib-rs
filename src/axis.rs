@@ -225,8 +225,8 @@ impl Wcs {
     /// [`NonSeparableSubimage`](crate::error::ErrorKind::NonSeparableSubimage) if
     /// the selected axes depend on the others through the matrix, a table or
     /// a distortion, or are a part only of the longitude, latitude and
-    /// `CUBEFACE` axes of a quad-cube, and with another kind if they form no valid WCS, such as
-    /// a projected longitude without its latitude.
+    /// `CUBEFACE` axes of a quad-cube, and with another kind if they form no
+    /// valid WCS, such as a projected longitude without its latitude.
     #[doc(alias = "wcssub")]
     #[doc(alias = "sub")]
     #[doc(alias = "swapaxes")]

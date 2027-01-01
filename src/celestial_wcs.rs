@@ -93,7 +93,8 @@ impl CelestialWcs {
         [self.longitude_axis, 1 - self.longitude_axis]
     }
 
-    /// The RADESYS reference system for equatorial or ecliptic axes, when applicable.
+    /// The reference system `RADESYS`, such as `ICRS`. `None` if the axes are
+    /// neither equatorial nor ecliptic.
     #[must_use]
     pub fn radesys(&self) -> Option<&str> {
         Some(self.wcs.radesys()).filter(|radesys| !radesys.is_empty())
@@ -115,9 +116,9 @@ impl CelestialWcs {
 
     /// Transform `[axis_1, axis_2]` pixels to `[longitude_deg, latitude_deg]`.
     ///
-    /// Wraps `wcsp2s`. World coordinates use the frame in the header. Each row has an
-    /// independent result, in input order. Image dimensions do not clip the
-    /// coordinates. The projection's domain still applies.
+    /// Wraps `wcsp2s`. World coordinates use the frame in the header. Each row
+    /// has an independent result, in input order. Image dimensions do not clip
+    /// the coordinates. The projection's domain still applies.
     ///
     /// # Errors
     ///
@@ -140,8 +141,8 @@ impl CelestialWcs {
 
     /// Transform `[longitude_deg, latitude_deg]` to `[axis_1, axis_2]` pixels.
     ///
-    /// Wraps `wcss2p`. Supply angles in the frame in the header. Each row has an independent
-    /// result, in input order.
+    /// Wraps `wcss2p`. Supply angles in the frame in the header. Each row has an
+    /// independent result, in input order.
     ///
     /// # Errors
     ///

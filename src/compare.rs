@@ -62,9 +62,9 @@ impl Wcs {
     /// equal numbers.
     ///
     /// WCSLIB does not compare distortions. A lookup table with NaN, for
-    /// positions without coordinates, does not equal its own copy. If a header gives a parameter
-    /// `PVi_m` or `PSi_m` twice with different values, its WCS does not even
-    /// equal itself. The setters refuse such parameters.
+    /// positions without coordinates, does not equal its own copy. If a header
+    /// gives a parameter `PVi_m` or `PSi_m` twice with different values, its WCS
+    /// does not even equal itself. The setters refuse such parameters.
     ///
     /// ```
     /// use wcslib_rust::compare::{CompareOptions, CrpixComparison};

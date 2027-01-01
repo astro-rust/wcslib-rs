@@ -212,7 +212,8 @@ impl Wcs {
     ///
     /// Returns [`Error::InvalidArgument`] unless the pixel has one value per
     /// axis, [`Error::Coordinate`] if the pixel or a point next to it is
-    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB fails otherwise.
+    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB
+    /// fails otherwise.
     #[doc(alias = "local_partial_pixel_derivatives")]
     pub fn pixel_derivatives(&self, pixel: &[f64], origin: PixelOrigin) -> Result<Vec<f64>, Error> {
         let naxis = self.naxis();
@@ -615,7 +616,8 @@ impl CelestialWcs {
     /// # Errors
     ///
     /// Returns [`Error::Coordinate`] if the pixel or a point next to it is
-    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB fails otherwise.
+    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB
+    /// fails otherwise.
     #[doc(alias = "local_partial_pixel_derivatives")]
     pub fn pixel_derivatives(
         &self,
@@ -736,6 +738,19 @@ impl CelestialWcs {
     ///
     /// The sides of a wide image are curves on the sky, which the corners do
     /// not show.
+    ///
+    /// ```
+    /// use wcslib_rust::image::ImageCorners;
+    /// use wcslib_rust::{CelestialWcs, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
+    /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
+    /// let outline = wcs.footprint_outline([20, 10], ImageCorners::PixelEdges, 50)?;
+    /// assert_eq!(outline.len(), 4 * 50);
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// # Errors
     ///

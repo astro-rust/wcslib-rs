@@ -563,7 +563,8 @@ impl WcsParams {
     /// Set or remove the value of [`Self::velref`].
     ///
     /// The code is a reference frame from 1 to 7, plus 256 for a radio
-    /// velocity. 256 alone is a radio velocity without a frame. See `spcaips` in `spc.h`.
+    /// velocity. 256 alone is a radio velocity without a frame. See
+    /// [`translate_aips`](crate::spectral::translate_aips) for the frames.
     ///
     /// # Errors
     ///
@@ -742,6 +743,24 @@ impl WcsParams {
     }
 
     /// The parameters `PVi_m`.
+    ///
+    /// ```
+    /// use wcslib_rust::WcsParams;
+    /// use wcslib_rust::keywords::PvCard;
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let mut params = WcsParams::new(2)?;
+    /// params.set_ctype(&["RA---COE", "DEC--COE"])?;
+    /// // Conic with its standard parallels at 30 and 60 degrees.
+    /// let parallels = [
+    ///     PvCard { fits_axis: 2, index: 1, value: 45.0 },
+    ///     PvCard { fits_axis: 2, index: 2, value: 15.0 },
+    /// ];
+    /// params.set_pv(&parallels)?;
+    /// assert_eq!(params.pv(), parallels);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[doc(alias = "PV")]
     #[must_use]
     pub fn pv(&self) -> Vec<PvCard> {

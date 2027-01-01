@@ -195,7 +195,8 @@ impl WcsBuilder {
     ///
     /// Returns the first error of an earlier call, which is
     /// [`Error::InvalidArgument`] for a wrong number of axes or values, for
-    /// values that are not finite and for invalid text, or an error of [`WcsParams::into_wcs`].
+    /// values that are not finite and for invalid text, or an error of
+    /// [`WcsParams::into_wcs`].
     pub fn build(self) -> Result<Wcs, Error> {
         self.into_params()?.into_wcs()
     }

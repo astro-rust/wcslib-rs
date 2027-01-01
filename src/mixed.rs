@@ -124,8 +124,8 @@ impl Wcs {
     /// celestial longitude or latitude. Wraps `wcsmix`.
     ///
     /// Typical use: where does the parallel at 30° cross the left edge of an
-    /// image? `pixel` is the given element of the pixel coordinate. `world` holds `naxis`
-    /// values in FITS axis order and the units of
+    /// image? `pixel` is the given element of the pixel coordinate. `world`
+    /// holds `naxis` values in FITS axis order and the units of
     /// [`cunit`](crate::WcsParams::cunit). Its element of the unknown celestial
     /// coordinate is ignored.
     ///
@@ -162,8 +162,8 @@ impl Wcs {
     /// Returns [`Error::InvalidArgument`] if an argument does not fit the
     /// WCS or is not finite, or the search interval or step is out of range.
     /// Returns [`Error::Coordinate`] if a given world coordinate on another axis
-    /// has no pixel. Returns [`Error::Unsupported`] without a celestial projection. Returns [`Error::Library`]
-    /// with [`NoSolution`](crate::error::ErrorKind::NoSolution), or with
+    /// has no pixel. Returns [`Error::Unsupported`] without a celestial
+    /// projection. Returns [`Error::Library`] with [`NoSolution`](crate::error::ErrorKind::NoSolution), or with
     /// [`InvalidWorld`](crate::error::ErrorKind::InvalidWorld) if the search meets a
     /// position that the projection does not cover.
     #[doc(alias = "wcsmix")]

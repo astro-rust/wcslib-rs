@@ -217,13 +217,12 @@ impl fmt::Display for SpectralVariable {
 }
 
 /// Reads the four-letter FITS code.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidArgument`] for an unknown code.
 impl FromStr for SpectralVariable {
     type Err = Error;
 
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] for an unknown code.
     fn from_str(code: &str) -> Result<Self, Error> {
         Self::from_code(code).ok_or(Error::invalid("code", "is not a spectral variable"))
     }
@@ -1002,15 +1001,14 @@ impl fmt::Display for SpectralType {
 /// Trailing blanks are ignored. A code such as `F2F` in `FREQ-F2F` means a
 /// linear axis and is dropped. The form `FREQ-F2?`, in which WCSLIB functions
 /// accept an open last letter, is an error.
-///
-/// # Errors
-///
-/// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] for an
-/// unknown variable or an algorithm that does not fit it, and
-/// [`Error::InvalidArgument`] for an unknown algorithm code.
 impl FromStr for SpectralType {
     type Err = Error;
 
+    /// # Errors
+    ///
+    /// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] for an
+    /// unknown variable or an algorithm that does not fit it, and
+    /// [`Error::InvalidArgument`] for an unknown algorithm code.
     #[doc(alias = "spctype")]
     #[doc(alias = "spctyp")]
     fn from_str(text: &str) -> Result<Self, Error> {

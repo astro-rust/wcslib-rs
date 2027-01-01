@@ -5,6 +5,8 @@ use std::ptr;
 use crate::error::Error;
 use crate::ffi::{ShimError, WCS};
 use crate::flags::flags;
+#[cfg(doc)]
+use crate::params::WcsParams;
 use crate::wcs::Wcs;
 
 flags! {
@@ -133,8 +135,8 @@ impl Wcs {
     /// [`Self::to_header_with`] for other forms. The cards describe an
     /// image, an image array in a table column or a pixel list, as the header
     /// did that the WCS was read from. To change that, set the column numbers
-    /// with [`WcsParams::set_image_array_column`](crate::WcsParams::set_image_array_column) or
-    /// [`WcsParams::set_pixel_list_columns`](crate::WcsParams::set_pixel_list_columns).
+    /// with [`WcsParams::set_image_array_column`] or
+    /// [`WcsParams::set_pixel_list_columns`].
     ///
     /// The cards contain only WCS keywords and a comment, without `NAXIS` and
     /// `END`. They differ from the original ones:
@@ -177,9 +179,10 @@ impl Wcs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidArgument`] for text that does not fit on a card because it contains quotes, for
-    /// values that are infinite or NaN, and if only some axes have a column
-    /// number, and [`Error::Library`] for a failure in WCSLIB.
+    /// Returns [`Error::InvalidArgument`] for text that does not fit on a card
+    /// because it contains quotes, for values that are infinite or NaN, and if
+    /// only some axes have a column number, and [`Error::Library`] for a failure
+    /// in WCSLIB.
     #[doc(alias = "wcshdo")]
     pub fn to_header(&self) -> Result<Vec<[u8; 80]>, Error> {
         self.to_header_with(&WriteOptions::new())

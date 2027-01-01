@@ -407,6 +407,31 @@ impl Wcs {
     /// origin. Without distortion the number of samples and all measures are
     /// zero.
     ///
+    /// ```
+    /// use wcslib_rust::distortion::Domain;
+    /// use wcslib_rust::{PixelOrigin, Wcs, header};
+    ///
+    /// let cards = header::cards([
+    ///     "CTYPE1  = 'RA---TAN-SIP'",
+    ///     "CTYPE2  = 'DEC--TAN-SIP'",
+    ///     "CRPIX1  = 0.0",
+    ///     "CRPIX2  = 0.0",
+    ///     "CDELT1  = -0.001",
+    ///     "CDELT2  = 0.001",
+    ///     "A_ORDER = 2",
+    ///     "A_2_0   = 1.0E-5",
+    ///     "B_ORDER = 0",
+    /// ])?;
+    /// let wcs = Wcs::from_header_cards(&cards)?;
+    /// let image = [Domain::new(1.0, 200.0), Domain::new(1.0, 100.0)];
+    /// let statistics = wcs.distortion_statistics(&image, PixelOrigin::OneBased)?;
+    /// assert_eq!(statistics.samples, 20_000);
+    /// // x^2 / 100 000 at the last column.
+    /// assert!((statistics.axes[0].max - 0.4).abs() < 1e-9);
+    /// assert_eq!(statistics.axes[1].max, 0.0);
+    /// # Ok::<(), wcslib_rust::Error>(())
+    /// ```
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for a domain that does not fit the

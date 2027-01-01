@@ -85,7 +85,7 @@ pub enum Error {
         /// Patch number.
         patch: i32,
     },
-    /// Allocation of the native WCS handle failed.
+    /// There is no memory for a struct or a text of WCSLIB.
     Allocation,
     /// An argument cannot be passed to WCSLIB.
     InvalidArgument {
@@ -146,7 +146,7 @@ impl fmt::Display for Error {
                 f,
                 "WCSLIB {major}.{minor}.{patch} is loaded, 8.10 or later is required"
             ),
-            Self::Allocation => f.write_str("could not allocate WCS handle"),
+            Self::Allocation => f.write_str("could not allocate memory for WCSLIB"),
             Self::InvalidArgument { what, reason } => {
                 write!(f, "invalid argument: `{what}` {reason}")
             }
@@ -265,15 +265,18 @@ impl std::error::Error for LibraryError {}
 /// What went wrong in a WCSLIB function.
 ///
 /// Each WCSLIB header numbers its status codes separately. This enum gives
-/// them common names. [`LibraryError::status`] holds the original number.
+/// them common names. [`LibraryError::status`] holds the original number. The
+/// codes of `wcsfix.h`, `FIXERR_*`, belong to the kinds of the `WCSERR_*` codes
+/// with the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// Memory allocation failed (`WCSERR_MEMORY` and `*_MEMORY` of other headers).
+    /// Memory allocation failed in WCSLIB (`WCSERR_MEMORY` and `*_MEMORY` of other
+    /// headers). See also [`Error::Allocation`].
     Memory,
     /// Invalid parameter value (`WCSERR_BAD_PARAM`, `PRJERR_BAD_PARAM`,
-    /// `CELERR_BAD_PARAM`, `SPCERR_BAD_SPEC_PARAMS`, `DISERR_BAD_PARAM`,
-    /// `WCSHDRERR_BAD_COLUMN`).
+    /// `CELERR_BAD_PARAM`, `SPCERR_BAD_SPEC_PARAMS`, `LINERR_BAD_PARAM`,
+    /// `DISERR_BAD_PARAM`, `LOGERR_BAD_LOG_REF_VAL`, `WCSHDRERR_BAD_COLUMN`).
     InvalidParameter,
     /// Singular linear transformation matrix (`WCSERR_SINGULAR_MTX`,
     /// `LINERR_SINGULAR_MTX`).
@@ -287,11 +290,13 @@ pub enum ErrorKind {
     /// (`WCSERR_ILL_COORD_TRANS`, `CELERR_ILL_COORD_TRANS`).
     IllConditionedTransformation,
     /// Invalid pixel or projection plane coordinates (`WCSERR_BAD_PIX`,
-    /// `PRJERR_BAD_PIX`, `CELERR_BAD_PIX`, `SPCERR_BAD_X`, `TABERR_BAD_X`).
+    /// `PRJERR_BAD_PIX`, `CELERR_BAD_PIX`, `SPCERR_BAD_X`, `TABERR_BAD_X`,
+    /// `LOGERR_BAD_X`, `FIXERR_BAD_CORNER_PIX`, `FIXERR_NO_REF_PIX_COORD`).
     InvalidPixel,
     /// Invalid world coordinates (`WCSERR_BAD_WORLD`, `WCSERR_BAD_WORLD_COORD`,
     /// `PRJERR_BAD_WORLD`, `CELERR_BAD_WORLD`, `SPCERR_BAD_SPEC`,
-    /// `TABERR_BAD_WORLD`).
+    /// `SPXERR_BAD_INSPEC_COORD`, `TABERR_BAD_WORLD`, `LOGERR_BAD_WORLD`,
+    /// `FIXERR_NO_REF_PIX_VAL`).
     InvalidWorld,
     /// No solution in the given interval (`WCSERR_NO_SOLUTION`).
     NoSolution,

@@ -29,8 +29,8 @@
 //!
 //! `linini` and `lindis` use limits that are set for the whole process, `lininit`
 //! and `lindist` get them as an argument. `linsize` and `linenq` report internal
-//! state of the C struct. `linperr` prints what [`Error`] shows. `matinv` inverts any
-//! matrix, [`Linear::inverse_matrix`] has the one in use.
+//! state of the C struct. `linperr` prints what [`Error`] shows. `matinv` inverts
+//! any matrix, [`Linear::inverse_matrix`] has the one in use.
 
 use std::ffi::{c_int, c_void};
 use std::fmt;

@@ -223,6 +223,22 @@ impl Wcs {
     ///
     /// A clone and the operations that derive another WCS keep the choice.
     /// [`WcsParams::into_wcs`] starts with all checks on.
+    ///
+    /// ```
+    /// use wcslib_rust::projection::BoundsChecks;
+    /// use wcslib_rust::{PixelOrigin, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let mut wcs = Wcs::builder(2).ctype(["RA---CAR", "DEC--CAR"]).build()?;
+    /// // 200 degrees from the reference point is beyond the map of the sky.
+    /// let pixel = [200.0, 0.0];
+    /// assert!(wcs.pixel_to_world_one(pixel, PixelOrigin::OneBased).is_err());
+    /// wcs.set_bounds_checks(BoundsChecks::ALL.without(BoundsChecks::NATIVE_RANGE));
+    /// let [longitude, _] = wcs.pixel_to_world_one(pixel, PixelOrigin::OneBased)?;
+    /// assert!((longitude - 200.0).abs() < 1e-10);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[doc(alias = "wcsbchk")]
     pub fn set_bounds_checks(&mut self, checks: BoundsChecks) {
         // SAFETY: self owns a struct that is set up, borrowed exclusively.
