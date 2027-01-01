@@ -210,7 +210,7 @@ impl Wcs {
         solution.pixel[pixel_axis] = pixel + offset;
         let [phi, theta] = &mut solution.native;
         // SAFETY: the struct is set up and used by this thread alone, and
-        // the call changes nothing in it but its error records. The vectors
+        // the call changes only its scratch members and error records. The vectors
         // hold naxis values and pixel_axis is below naxis.
         WCS.call("wcsmix", |error| unsafe {
             native::wcsr_ops_mix(

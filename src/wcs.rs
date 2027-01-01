@@ -687,9 +687,9 @@ impl Wcs {
         let count = c_int::try_from(rows)
             .map_err(|_| Error::invalid("input", "has too many rows for one call"))?;
         let inverse = direction == Direction::WorldToPixel;
-        // SAFETY: the struct is set up, used by this thread alone and not
-        // changed beyond err. The lengths are checked above. u32 and c_int
-        // have the same layout.
+        // SAFETY: the struct is set up and used by this thread alone. WCSLIB
+        // changes only its scratch members and err, see as_call_ptr. The lengths
+        // are checked above. u32 and c_int have the same layout.
         let result = unsafe {
             native::wcsr_transform(
                 self.as_call_ptr(),
