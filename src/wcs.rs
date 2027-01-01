@@ -29,7 +29,8 @@ pub(crate) enum Direction {
 /// dereferences. They are WCSLIB's normalized values, not those of the header:
 ///
 /// - `cunit` is in degrees for celestial and in SI units for spectral axes,
-///   with `crval`, `cdelt` and `cd` scaled to match.
+///   with `crval`, `cdelt` and `cd` scaled to match. A `-TAB` axis keeps the
+///   units of the table.
 /// - `pc` is the matrix in use. For a `CD` matrix it is that matrix, and
 ///   `cdelt` is 1. For `CROTA` it is the rotation.
 /// - `ctype` of the TPV, TPU, TNX and ZPX conventions names the plain
