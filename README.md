@@ -99,14 +99,9 @@ without a header.
 
 ## Build
 
-You need the latest stable Rust and a C11 compiler.
-
-| System | C compiler |
-| --- | --- |
-| Linux | GCC or Clang |
-| macOS | Xcode command line tools |
-| Windows | Visual Studio C++ Build Tools, for the MSVC target |
-| Browser | [Emscripten](#browser) |
+You need the latest stable Rust and a C11 compiler: GCC or Clang on Linux, the
+Xcode command line tools on macOS, the Visual Studio C++ Build Tools on Windows
+(MSVC target). For the browser, see [below](#browser).
 
 The bundled library is WCSLIB 8.10 with
 [fixes](https://github.com/astro-rust/wcslib-mirror/blob/faa31ea6a503b888ae172837695ae2615b93e9ff/FIXES.md). The
