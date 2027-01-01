@@ -180,8 +180,8 @@ static int mask_not_finite(const double *row, int naxis)
 
 // Transform count rows. offset is the difference between FITS pixel
 // coordinates and those of the caller. A row that WCSLIB cannot transform,
-// or with input or output that is not finite, gets NaN and a bit mask in
-// row_status.
+// or with input that is not finite, gets NaN and a bit mask in row_status. The
+// caller checks that the output is finite.
 int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
                        double offset, const double *input, double *output,
                        int *row_status, struct wcsr_error *error)
@@ -211,8 +211,7 @@ int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
         for (int row = 0; row < chunk; ++row, input += naxis, output += naxis) {
             int mask = mask_not_finite(input, naxis);
             if (mask == 0) {
-                mask = failed ? (int)((1U << naxis) - 1U)
-                              : mask_not_finite(output, naxis);
+                mask = failed ? (int)((1U << naxis) - 1U) : 0;
             }
             for (int axis = 0; axis < naxis; ++axis) {
                 if (mask != 0) {

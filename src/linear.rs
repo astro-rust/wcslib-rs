@@ -46,7 +46,7 @@ use crate::params::slice;
 use crate::wcs::Wcs;
 
 /// Rows in one call into the shim.
-const CHUNK: usize = 4096;
+const CHUNK: usize = 1024;
 
 /// A linear transformation with optional distortions. Wraps a
 /// `struct linprm` after `linset`.
@@ -406,7 +406,7 @@ impl Linear {
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: self owns an initialized struct, and capture holds the
         // print lock.
-        let ((), text) = ffi::capture(|| unsafe { native::wcsr_lin_print(self.native.as_ptr()) })?;
+        let ((), text) = ffi::describe(|| unsafe { native::wcsr_lin_print(self.native.as_ptr()) })?;
         Ok(text)
     }
 
@@ -558,7 +558,7 @@ pub(crate) fn for_chunks(
             "does not match the length of the input",
         ));
     }
-    let mut row_status = vec![0; status.len().min(CHUNK)];
+    let mut row_status = [0; CHUNK];
     let coords = input
         .chunks(CHUNK * naxis)
         .zip(output.chunks_mut(CHUNK * naxis));
@@ -569,14 +569,19 @@ pub(crate) fn for_chunks(
             output: output.as_mut_ptr(),
             status: row_status.as_mut_ptr(),
         })?;
-        for ((status, row), &bits) in status
-            .iter_mut()
-            .zip(input.chunks_exact(naxis))
-            .zip(&row_status)
-        {
-            *status = Status::of_input(row);
+        let rows = input
+            .chunks_exact(naxis)
+            .zip(output.chunks_exact_mut(naxis));
+        for (((input, output), status), &bits) in rows.zip(status).zip(&row_status) {
+            *status = Status::of_input(input);
             if status.is_valid() {
                 *status = Status::from_wcslib(bits.cast_unsigned());
+            }
+            if status.is_valid() {
+                *status = Status::of_output(output);
+            }
+            if !status.is_valid() {
+                output.fill(f64::NAN);
             }
         }
     }

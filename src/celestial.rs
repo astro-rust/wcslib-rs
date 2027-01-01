@@ -497,7 +497,7 @@ impl Celestial {
             for (i, input) in input.iter().enumerate() {
                 status[i] = point_status(input, &output[i], stat[i]);
                 if !to_sky && status[i].is_valid() && input[1].abs() > 90.0 {
-                    status[i] = Status::latitude_out_of_range();
+                    status[i] = Status::latitude_of_input();
                 }
                 native[i] = [phi[i], theta[i]];
                 if !status[i].is_valid() {
@@ -520,7 +520,7 @@ impl Celestial {
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: the transformation is valid, and capture holds the print
         // lock.
-        let (_, text) = ffi::capture(|| unsafe { native::wcsr_cel_print(self.native.as_ptr()) })?;
+        let (_, text) = ffi::describe(|| unsafe { native::wcsr_cel_print(self.native.as_ptr()) })?;
         Ok(text)
     }
 }
@@ -561,8 +561,11 @@ impl fmt::Debug for Celestial {
 }
 
 impl Wcs {
-    /// An independent copy of the celestial transformation, with the reference
-    /// point, poles and rotation in use.
+    /// The step between the plane of projection and the sky alone, without pixels,
+    /// as a copy with the reference point, poles and rotation in use.
+    ///
+    /// For the WCS of the sky plane, from pixels to the sky, see
+    /// [`Wcs::celestial`].
     ///
     /// `None` without celestial axes, and if they are linear or tabular.
     ///

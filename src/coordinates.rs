@@ -9,8 +9,9 @@
 //! | Pairs on the sky or in a plane | `&[[f64; 2]]` | [`Points`] | [`PointSteps`] |
 //!
 //! An invalid row does not fail the call. Its values are NaN and its status
-//! says why. The methods that end with `_into` write into slices of the caller
-//! and allocate nothing.
+//! says why. The methods that end with `_into` write into slices of the caller.
+//! This crate allocates nothing for them. WCSLIB does for each row with a
+//! distortion.
 //!
 //! ```
 //! use wcslib_rust::error::CoordinateError;
@@ -59,8 +60,10 @@ impl PixelOrigin {
 /// Whether a row of coordinates is valid, and if not, which of its elements
 /// are to blame.
 ///
-/// The elements are those of the input row. All are flagged if the row as a
-/// whole has no result. [`Status::error`] gives the reason.
+/// The elements are those of the input row, whatever the order of the FITS axes.
+/// A value that is NaN, infinite or a latitude out of range is flagged alone. All
+/// elements are flagged if the row as a whole has no valid result, and WCSLIB
+/// can say which axes it rejects. [`Status::error`] gives the reason.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[doc(alias = "stat")]
 pub struct Status {
@@ -147,14 +150,15 @@ impl Status {
         }
     }
 
-    /// Flag the second element of a pair.
-    pub(crate) const fn latitude_out_of_range() -> Self {
+    /// Flag the latitude of a `[longitude, latitude]` input.
+    pub(crate) const fn latitude_of_input() -> Self {
         Self::new(0b10, Cause::Latitude)
     }
 
-    /// Exchange the flags of the elements of a pair.
-    pub(crate) const fn swapped(self) -> Self {
-        Self::new(self.bits >> 1 | (self.bits & 1) << 1, self.cause)
+    /// Flag a pair whose result has a latitude out of range. Both elements
+    /// can contribute to it.
+    pub(crate) const fn latitude_of_output() -> Self {
+        Self::new(0b11, Cause::Latitude)
     }
 }
 
@@ -451,4 +455,25 @@ impl PointSteps {
     }
 
     step_methods!(points, [f64; 2], [f64; 2]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_flags_the_elements_of_the_input() {
+        let axes = |status: Status| status.axes().collect::<Vec<_>>();
+        let first = Status::of_input(&[f64::NAN, 1.0]);
+        assert_eq!(axes(first), [0]);
+        assert_eq!(first.error(), Some(CoordinateError::NonFiniteInput));
+        // A result belongs to all elements of its row.
+        let output = Status::of_output(&[0.0, f64::INFINITY, 0.0]);
+        assert_eq!(axes(output), [0, 1, 2]);
+        assert_eq!(output.error(), Some(CoordinateError::NonFiniteOutput));
+        let mut widest = [0.0; 32];
+        widest[31] = f64::NAN;
+        assert_eq!(axes(Status::of_input(&widest)), [31]);
+        assert_eq!(axes(Status::of_output(&widest)).len(), 32);
+    }
 }

@@ -158,13 +158,13 @@ impl WcsBuilder {
     /// Rest frequency in Hz, `RESTFRQ`.
     #[doc(alias = "RESTFRQ")]
     pub fn restfrq(self, hertz: f64) -> Self {
-        self.with(|params| params.set_restfrq(hertz))
+        self.with(|params| params.set_restfrq(Some(hertz)))
     }
 
     /// Rest wavelength in vacuum in m, `RESTWAV`.
     #[doc(alias = "RESTWAV")]
     pub fn restwav(self, meters: f64) -> Self {
-        self.with(|params| params.set_restwav(meters))
+        self.with(|params| params.set_restwav(Some(meters)))
     }
 
     /// Spectral reference frame `SPECSYS`, for example `BARYCENT`.

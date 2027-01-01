@@ -232,6 +232,32 @@ fn celestial_wcs_takes_one_sky_position_per_pixel() {
     );
 }
 
+#[test]
+fn status_of_a_sky_image_is_about_its_input() {
+    // The pixel that leads beyond the pole is on the first FITS axis.
+    let linear = Wcs::builder(2).ctype(["DEC", "RA"]).crval([80.0, 0.0]);
+    let linear = CelestialWcs::try_from(linear.build().unwrap()).unwrap();
+    let beyond = linear.pixel_to_world(&[[50.0, 1.0]], FITS).unwrap();
+    assert!(beyond.status()[0].axes().eq([0, 1]));
+    assert_eq!(
+        beyond.status()[0].error(),
+        Some(CoordinateError::LatitudeOutOfRange)
+    );
+    // In the other direction, the latitude is the second element.
+    let input = [[1.0, 91.0], [f64::NAN, 1.0], [1.0, f64::NAN]];
+    let pixels = linear.world_to_pixel(&input, FITS).unwrap();
+    assert_eq!(common::bits(pixels.status()), [0b10, 0b01, 0b10]);
+
+    // An overflow is no rejection.
+    let steep = Wcs::builder(2).ctype(["RA", "DEC"]).cdelt([1e300, 1.0]);
+    let steep = CelestialWcs::try_from(steep.build().unwrap()).unwrap();
+    let row = steep.pixel_to_world_one([1e10, 1.0], FITS);
+    assert_eq!(
+        row,
+        Err(Error::Coordinate(CoordinateError::NonFiniteOutput))
+    );
+}
+
 /// The two ways out that the documentation of `CelestialWcs` gives.
 #[test]
 fn distortion_parameters_of_a_tan_projection() {
@@ -297,7 +323,7 @@ fn builder_sets_every_keyword_and_keeps_the_first_error() {
     assert_eq!(set.cunit(), ["deg", "deg"]);
     assert_eq!(set.pc(), [1.0, 0.0, 0.0, 2.0]);
     assert_eq!([set.lonpole(), set.equinox()], [Some(170.0), Some(2000.0)]);
-    assert_eq!([set.restfrq(), set.restwav()], [1.4e9, 0.21]);
+    assert_eq!([set.restfrq(), set.restwav()], [Some(1.4e9), Some(0.21)]);
     assert_eq!(set.latpole(), 80.0);
     assert_eq!((set.pv(), set.ps()), (vec![pv], vec![ps]));
     assert_eq!(

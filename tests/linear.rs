@@ -3,6 +3,10 @@
 mod common;
 
 use wcslib_rust::distortion::Domain;
+use wcslib_rust::distortion::{
+    AxisDistortion, Distortion, DistortionKind, DistortionParams, Stage,
+};
+use wcslib_rust::error::CoordinateError;
 use wcslib_rust::error::{ErrorKind, LibraryError};
 use wcslib_rust::linear::Linear;
 use wcslib_rust::{Error, PixelOrigin};
@@ -119,4 +123,23 @@ fn invalid_parameters_are_errors() {
         tlin().pixel_to_intermediate(&[1.0; 7], FITS),
         Err(Error::InvalidArgument { .. })
     ));
+}
+
+/// An overflow has the same error as in every other transform.
+#[test]
+fn an_overflow_is_a_result_that_is_not_finite() {
+    let error = Some(Err(CoordinateError::NonFiniteOutput));
+    let linear = Linear::new(&[0.0; 2], &[1.0, 0.0, 0.0, 1.0], &[1e300, 1.0]).unwrap();
+    let world = linear.pixel_to_intermediate(&[1e10, 1.0], FITS).unwrap();
+    assert_eq!(world.get(0), error);
+    assert!(world.status()[0].axes().eq([0, 1]));
+    assert!(world.values().iter().all(|value| value.is_nan()));
+    let mut params = DistortionParams::new(Stage::Prior, 1);
+    params.axes[0] = Some(
+        AxisDistortion::new(DistortionKind::Tpd)
+            .with("NAXES", 1)
+            .with("TPD.FWD.1", 1e300),
+    );
+    let distortion = Distortion::new(&params).unwrap();
+    assert_eq!(distortion.distort(&[1e10]).unwrap().get(0), error);
 }

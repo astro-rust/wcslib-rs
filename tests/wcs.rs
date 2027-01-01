@@ -156,6 +156,64 @@ fn invalid_rows_hold_nan_and_keep_their_place() {
     assert!(wcs.pixel_to_world(&[], FITS).unwrap().is_empty());
 }
 
+/// Rows after an invalid one get their own values of every step.
+#[test]
+fn steps_stay_with_their_rows() {
+    let wcs = Wcs::from_header_cards(&cards(&format!("{SKY}{FREQUENCY}"))).unwrap();
+    let rows = [
+        [100.0, 50.0, 1.0],
+        [f64::NAN, 50.0, 1.0],
+        [140.0, 70.0, 5.0],
+        [1e5, 50.0, 1.0],
+        [150.0, 20.0, 9.0],
+    ];
+    let pixels = rows.as_flattened();
+    let all = wcs.pixel_to_world_steps(pixels, FITS).unwrap();
+    assert_eq!(common::bits(all.status()), [0, 0b001, 0, 0b011, 0]);
+    let back = wcs.world_to_pixel_steps(all.values(), FITS).unwrap();
+    for (index, row) in rows.iter().enumerate() {
+        let values = index * 3..index * 3 + 3;
+        if !all.status()[index].is_valid() {
+            assert!(all.intermediate()[values].iter().all(|x| x.is_nan()));
+            continue;
+        }
+        let one = wcs.pixel_to_world_steps(row, FITS).unwrap();
+        assert_near(&all.values()[values.clone()], one.values(), 0.0);
+        assert_near(&all.intermediate()[values.clone()], one.intermediate(), 0.0);
+        assert_eq!(all.native()[index], one.native()[0]);
+        let one = wcs.world_to_pixel_steps(one.values(), FITS).unwrap();
+        assert_near(&back.values()[values.clone()], one.values(), 0.0);
+        assert_near(&back.intermediate()[values], one.intermediate(), 0.0);
+        assert_eq!(back.native()[index], one.native()[0]);
+    }
+}
+
+/// An error of an earlier setup does not become the cause of a later one.
+#[test]
+fn a_second_setup_has_its_own_cause() {
+    let mut params = WcsParams::new(3).unwrap();
+    params.set_ctype(&["RA---TAN", "DEC--TAN", "FREQ"]).unwrap();
+    let wcs = params.into_wcs().unwrap();
+    // The record of this failure stays in the projection.
+    assert!(
+        !wcs.pixel_to_world(&[1.0, 1.0, 1.0], FITS)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !wcs.world_to_pixel(&[180.0, 0.0, 1.0], FITS)
+            .unwrap()
+            .all_valid()
+    );
+    // The unit Hz of the first setup does not fit a velocity.
+    let mut params = wcs.into_params();
+    params
+        .set_ctype(&["RA---TAN", "DEC--TAN", "VOPT-F2W"])
+        .unwrap();
+    let error = params.into_wcs().unwrap_err().to_string();
+    assert!(error.contains("CUNIT3"), "{error}");
+}
+
 #[test]
 fn parameters_and_header_describe_the_same_wcs() {
     let base = || {
@@ -222,6 +280,10 @@ fn failed_setup_reports_the_innermost_cause() {
             "conic perspective",
         ),
         (setup(&["MASS-LOG"], &[-1.0]), "needs a positive CRVAL"),
+        (setup(&["MASS-LOG"], &[0.0]), "needs a positive CRVAL"),
+        // A projection is for both axes, on which the crate relies.
+        (setup(&["RA---TAN", "DEC"], &[0.0; 2]), "celestial axes"),
+        (setup(&["RA", "DEC--TAN"], &[0.0; 2]), "celestial axes"),
     ] {
         assert!(error.contains(cause), "{error}");
     }
@@ -305,8 +367,8 @@ fn defaults_are_those_of_a_header_without_the_keywords() {
     let mut params = WcsParams::new(2).unwrap();
     assert_eq!([params.lonpole(), params.equinox()], [None; 2]);
     assert_eq!(
-        [params.latpole(), params.restfrq(), params.restwav()],
-        [90.0, 0.0, 0.0]
+        (params.latpole(), params.restfrq(), params.restwav()),
+        (90.0, None, None)
     );
 
     // LATPOLE chooses one of two solutions when CRVAL is on the equator.
@@ -473,7 +535,7 @@ fn twcs_closure() {
     params.set_crval(&[0.214982042, -30.0, 1.0, 150.0]).unwrap();
     params.set_lonpole(Some(150.0)).unwrap();
     params.set_latpole(999.0).unwrap();
-    params.set_restfrq(1.42040575e9).unwrap();
+    params.set_restfrq(Some(1.42040575e9)).unwrap();
     params
         .set_pv(
             &[(4, 1, 0.0), (4, 2, 90.0), (2, 1, -30.0)].map(|(axis, index, value)| PvCard {

@@ -78,6 +78,25 @@ pub(crate) fn capture<R, F: FnOnce() -> R>(call: F) -> Result<(R, String), Error
     Ok((result, output))
 }
 
+/// WCSLIB's printout of a struct by `print`, for the `describe` methods, and the
+/// result of `print`. As [`capture`].
+///
+/// An error record in the struct names a C source file as the compiler saw it.
+/// Keep the name without its directory, so that the text does not depend on the
+/// machine that built the library.
+pub(crate) fn describe<R>(print: impl FnOnce() -> R) -> Result<(R, String), Error> {
+    const FILE: &str = " of file ";
+    let (result, text) = capture(print)?;
+    let lines = text.split('\n').map(|line| match line.rsplit_once(FILE) {
+        Some((before, path)) => {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            format!("{before}{FILE}{name}")
+        }
+        None => line.to_owned(),
+    });
+    Ok((result, lines.collect::<Vec<_>>().join("\n")))
+}
+
 /// The linked WCSLIB version as major, minor and patch number.
 pub(crate) fn version() -> [i32; 3] {
     let mut version = [0; 3];

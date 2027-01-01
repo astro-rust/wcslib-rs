@@ -150,6 +150,18 @@ fn two_axes_with_index_close() {
     assert_eq!(common::bits(x.status()), [1]);
 }
 
+/// A valid row is finite, also in an element that no table axis uses.
+#[test]
+fn an_unused_element_must_be_finite_too() {
+    let table = Tabular::new(&[TableAxis::new(3).element(1)], &[0.0, 1.0, 2.0]).unwrap();
+    let world = table
+        .intermediate_to_world(&[f64::NAN, 1.0, 7.0, 2.0])
+        .unwrap();
+    assert_eq!(common::bits(world.status()), [0b01, 0]);
+    assert!(world.values()[..2].iter().all(|value| value.is_nan()));
+    assert_eq!(world.get(1), Some(Ok(&[7.0, 1.0][..])));
+}
+
 // More rows than one call into WCSLIB takes.
 #[test]
 fn large_batches_keep_their_order() {
@@ -646,6 +658,40 @@ PS1_1A  = 'WAVELENGTH'";
             value(&params.into_wcs_with_tables(load).unwrap()).values(),
             [20.0]
         );
+    }
+
+    /// A second `-TAB` axis, added to a WCS that has the table of the first.
+    #[test]
+    fn an_added_axis_gets_its_table() {
+        let text = "CTYPE1  = 'LIN--TAB'\nCRVAL1  = 1.0\nPS1_0   = 'T'\nPS1_1   = 'C'\n\
+                    CRVAL2  = 1.0\nPS2_0   = 'T'\nPS2_1   = 'D'";
+        let mut params = WcsParams::from_header_cards(&cards(text)).unwrap();
+        let load = |request: &TableRequest| {
+            let scale = if request.column == "D" { 10.0 } else { 1.0 };
+            Ok(TableData::new([scale, 2.0 * scale, 4.0 * scale], [3]))
+        };
+        params.load_tables(load).unwrap();
+        params.set_ctype(&["LIN--TAB", "LIN--TAB"]).unwrap();
+        let error = params.clone().into_wcs().unwrap_err();
+        assert!(error.to_string().contains("load_tables"), "{error}");
+        params.load_tables(load).unwrap();
+        let wcs = params.into_wcs().unwrap();
+        let world = wcs.pixel_to_world_one([1.0, 1.0], PixelOrigin::OneBased);
+        assert_eq!(world, Ok([2.0, 20.0]));
+    }
+
+    #[test]
+    fn a_table_that_cannot_be_loaded_keeps_the_reason() {
+        let error = one_table()
+            .load_tables(|_| Err("no such extension".into()))
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::TableNotLoaded { table, .. } if table.contains("column C"))
+        );
+        assert!(error.to_string().ends_with("no such extension"), "{error}");
+        // An error of this crate stays what it is.
+        let error = one_table().load_tables(|_| Err(Error::EmptyHeader.into()));
+        assert_eq!(error, Err(Error::EmptyHeader));
     }
 
     #[test]

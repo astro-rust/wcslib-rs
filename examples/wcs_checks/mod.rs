@@ -129,7 +129,7 @@ pub fn check_sin_invalid_rows() {
 pub fn check_alternate() {
     let header = cards(ALTERNATE);
     let header = WcsHeader::parse_cards(&header, &ParseOptions::default()).unwrap();
-    let wcs = CelestialWcs::try_from(header.wcs('A').unwrap()).unwrap();
+    let wcs = header.celestial('A').unwrap();
     assert_eq!(
         [wcs.longitude_ctype(), wcs.latitude_ctype()],
         ["RA---TAN", "DEC--TAN"]

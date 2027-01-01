@@ -7,7 +7,7 @@
 use std::ffi::c_int;
 
 use crate::coordinates::PixelOrigin;
-use crate::error::Error;
+use crate::error::{CoordinateError, Error};
 use crate::ffi::ShimError;
 use crate::wcs::{Wcs, check_status};
 
@@ -160,7 +160,8 @@ impl Wcs {
     ///
     /// Returns [`Error::InvalidArgument`] if an argument does not fit the
     /// WCS or is not finite, or the search interval or step is out of range.
-    /// Returns [`Error::Unsupported`] without a celestial projection. Returns [`Error::Library`]
+    /// Returns [`Error::Coordinate`] if a given world coordinate on another axis
+    /// has no pixel. Returns [`Error::Unsupported`] without a celestial projection. Returns [`Error::Library`]
     /// with [`NoSolution`](crate::error::ErrorKind::NoSolution), or with
     /// [`InvalidWorld`](crate::error::ErrorKind::InvalidWorld) if the search meets a
     /// position that the projection does not cover.
@@ -228,6 +229,12 @@ impl Wcs {
             )
         };
         check_status("wcsmix", status, error)?;
+        // For example a world coordinate without a pixel on another axis.
+        let found = [&solution.world, &solution.pixel, &solution.intermediate];
+        let found = found.into_iter().flatten().chain(&solution.native);
+        if !found.into_iter().all(|value| value.is_finite()) {
+            return Err(Error::Coordinate(CoordinateError::NonFiniteOutput));
+        }
         for value in &mut solution.pixel {
             *value -= offset;
         }

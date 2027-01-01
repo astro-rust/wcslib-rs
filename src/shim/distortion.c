@@ -153,8 +153,9 @@ static int mask_not_finite(const double *row, int naxis)
     return mask;
 }
 
-// Transform count rows. A row that WCSLIB cannot transform, or with input or
-// output that is not finite, gets NaN and a bit mask in row_status.
+// Transform count rows. A row that WCSLIB cannot transform, or with input that is
+// not finite, gets NaN and a bit mask in row_status. The caller checks that the
+// output is finite.
 int wcsr_dis_transform(const struct disprm *shared, int inverse, int count,
                        const double *input, double *output, int *row_status,
                        struct wcsr_error *error)
@@ -172,8 +173,6 @@ int wcsr_dis_transform(const struct disprm *shared, int inverse, int count,
             } else if (status != 0) {
                 wcsr_copy_error(dis->err, error);
                 return status;
-            } else {
-                mask = mask_not_finite(output, naxis);
             }
         }
         if (mask != 0) {

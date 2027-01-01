@@ -261,7 +261,7 @@ fn invalid_points_and_bounds() {
     let input = [[0.0, 60.0], [0.0, -60.0], [f64::NAN, 60.0], [10.0, 60.0]];
     let points = tan.native_to_plane(&input).unwrap();
     let (plane, status) = (points.values(), points.status());
-    assert_eq!(common::invalid(status), [0, 1, 1, 0]);
+    assert_eq!(common::bits(status), [0, 0b11, 0b01, 0]);
     assert!(plane[1].iter().chain(&plane[2]).all(|value| value.is_nan()));
     assert!(plane[3].iter().all(|value| value.is_finite()));
 

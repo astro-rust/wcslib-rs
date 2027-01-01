@@ -235,7 +235,7 @@ impl Wcs {
     #[doc(alias = "wcsprt")]
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: self owns a struct that is set up and only read.
-        let (status, text) = ffi::capture(|| unsafe { native::wcsr_ops_print(self.as_ptr()) })?;
+        let (status, text) = ffi::describe(|| unsafe { native::wcsr_ops_print(self.as_ptr()) })?;
         check_status("wcsprt", status, ShimError::new())?;
         Ok(text)
     }
