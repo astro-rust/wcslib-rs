@@ -850,3 +850,33 @@ mod native {
         pub fn wcsr_last_error(wcs: *const c_void, error: *mut ShimError);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::LibraryError;
+
+    /// The public API does not get here, because every `Wcs` is set up.
+    #[test]
+    fn a_failed_transform_has_the_message_of_wcslib() {
+        let mut wcs = Wcs::builder(2).build().unwrap();
+        // WCSLIB repeats the setup in the transform, where these axes fail with
+        // a text of their own.
+        wcs.params.set_ctype(&["RA---TAN", "X"]).unwrap();
+        for (inverse, name) in [(false, "wcsp2s"), (true, "wcss2p")] {
+            let result = if inverse {
+                wcs.world_to_pixel_one([1.0, 2.0], PixelOrigin::OneBased)
+            } else {
+                wcs.pixel_to_world_one([1.0, 2.0], PixelOrigin::OneBased)
+            };
+            let Err(Error::Library(LibraryError {
+                function, message, ..
+            })) = result
+            else {
+                panic!("{result:?}");
+            };
+            assert_eq!(function, name);
+            assert!(message.contains("Unmatched celestial axes"), "{message}");
+        }
+    }
+}
