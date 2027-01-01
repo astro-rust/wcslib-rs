@@ -52,8 +52,8 @@
 //!
 //! # Turn channels into frequencies
 //!
-//! [`Wcs::spectral`] returns a [`Wcs`] with one axis. WCSLIB converts
-//! spectral axes to SI units: [`cunit`](WcsParams::cunit) says `Hz`.
+//! [`Wcs::spectral`] keeps all spectral axes. This cube has one. WCSLIB
+//! converts its frequency from GHz to Hz. Check [`cunit`](WcsParams::cunit).
 //!
 //! ```
 //! use wcslib::{PixelOrigin, Wcs};

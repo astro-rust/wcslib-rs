@@ -2,7 +2,7 @@
 //!
 //! [`Wcs::axes`] describes each axis. [`Wcs::select_axes`] extracts, reorders and adds
 //! axes, [`Wcs::celestial`] takes the plane of the sky and [`Wcs::spectral`]
-//! the spectral axis.
+//! the spectral axes.
 //!
 //! ```
 //! use wcslib::axis::AxisKind;
@@ -316,13 +316,14 @@ impl Wcs {
         self.select_axes(&[AxisSelector::Celestial])?.0.try_into()
     }
 
-    /// Extract the spectral axis, for example from a cube. Wraps `wcssub` with
-    /// `WCSSUB_SPECTRAL`.
+    /// Extract all spectral axes in FITS order. Equivalent to `wcssub` with
+    /// `WCSSUB_SPECTRAL`. To select just one, use [`Self::select_axes`] with
+    /// [`AxisSelector::Axis`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::Unsupported`] if the WCS has no spectral axis,
-    /// and [`Error::Library`] if it is not separable from the other axes, see
+    /// and [`Error::Library`] if the spectral axes depend on other axes, see
     /// [`Wcs::select_axes`].
     #[doc(alias = "WCSSUB_SPECTRAL")]
     pub fn spectral(&self) -> Result<Self, Error> {
