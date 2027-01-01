@@ -179,6 +179,8 @@ pub enum Unsupported {
     TooManyTables,
     /// A lookup table with more than [`MAX_TABLE_AXES`](crate::tabular::MAX_TABLE_AXES) axes.
     TooManyTableAxes,
+    /// Pixels of another size with a distortion before the matrix, such as SIP.
+    ResampledDistortion,
     /// A [`CelestialWcs`](crate::CelestialWcs) needs two axes.
     NotTwoAxes,
     /// A [`CelestialWcs`](crate::CelestialWcs) has no `-TAB` axes.
@@ -202,6 +204,9 @@ impl fmt::Display for Unsupported {
             Self::Velref => "VELREF outside the AIPS convention",
             Self::TooManyTables => "more than 10 lookup tables",
             Self::TooManyTableAxes => "lookup tables with more than 8 axes",
+            Self::ResampledDistortion => {
+                "another pixel size with a distortion of pixel coordinates"
+            }
             Self::NotTwoAxes => "expected two image axes",
             Self::TabularAxes => "tabular coordinates",
             Self::NotOneSkyPosition => "expected a celestial longitude and latitude of one system",

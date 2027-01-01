@@ -10,6 +10,13 @@
 #include <string.h>
 #include <wcs.h>
 #include <wcserr.h>
+#include <wcshdr.h>
+
+// wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of
+// https://github.com/astro-rust/wcslib-mirror. If the compiler stops here, the
+// installed WCSLIB does not have them, although WCSLIB_SYSTEM_HAS_FIXES=1 is
+// set. See https://github.com/astro-rust/wcslib_rust#system-library.
+_Static_assert(WCSHDRERR_BAD_NAXIS > 0, "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of astro-rust/wcslib-mirror; see the README, System library");
 
 // Copy of a struct wcserr with fixed-size, NUL-terminated strings.
 // src/ffi.rs mirrors this layout as ShimError.

@@ -234,6 +234,7 @@ impl Wcs {
     /// a projected longitude without its latitude.
     #[doc(alias = "wcssub")]
     #[doc(alias = "sub")]
+    #[doc(alias = "swapaxes")]
     pub fn select_axes(
         &self,
         axes: &[AxisSelector<'_>],

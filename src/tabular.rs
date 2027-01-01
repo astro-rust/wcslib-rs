@@ -976,6 +976,13 @@ impl WcsParams {
         }
     }
 
+    /// Zero-based WCS axes of each lookup table.
+    pub(crate) fn table_axes(&self) -> Vec<Vec<usize>> {
+        (0..self.table_count())
+            .map(|table| self.table_view(table).map)
+            .collect()
+    }
+
     /// The last parameter `PSi_m` of an axis, counted from 1, or empty text.
     fn table_text(&self, axis: usize, index: usize) -> String {
         self.ps()

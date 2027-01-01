@@ -118,6 +118,9 @@ impl CelestialWcs {
     /// Returns [`Error::Library`] if WCSLIB fails the whole batch. Invalid
     /// input or output coordinates are reported in [`Points::status`].
     #[doc(alias = "wcsp2s")]
+    #[doc(alias = "all_pix2world")]
+    #[doc(alias = "wcs_pix2world")]
+    #[doc(alias = "pixel_to_world_values")]
     pub fn pixel_to_world(
         &self,
         pixels: &[[f64; 2]],
@@ -139,6 +142,9 @@ impl CelestialWcs {
     /// Returns [`Error::Library`] if WCSLIB fails the whole batch. Invalid
     /// sky coordinates or transformed pixels are reported in [`Points::status`].
     #[doc(alias = "wcss2p")]
+    #[doc(alias = "all_world2pix")]
+    #[doc(alias = "wcs_world2pix")]
+    #[doc(alias = "world_to_pixel_values")]
     pub fn world_to_pixel(&self, world: &[[f64; 2]], origin: PixelOrigin) -> Result<Points, Error> {
         let mut output = Points::new(world.len());
         let (pixels, status) = output.slices();
@@ -327,6 +333,7 @@ impl CelestialWcs {
     /// Returns [`Error::Coordinate`] if the pixel has no sky position, and
     /// [`Error::Library`] if WCSLIB fails otherwise.
     #[doc(alias = "wcsp2s")]
+    #[doc(alias = "pixel_to_world_values")]
     pub fn pixel_to_world_one(
         &self,
         pixel: [f64; 2],
@@ -345,6 +352,7 @@ impl CelestialWcs {
     /// Returns [`Error::Coordinate`] if the position is invalid or has no
     /// pixel, and [`Error::Library`] if WCSLIB fails otherwise.
     #[doc(alias = "wcss2p")]
+    #[doc(alias = "world_to_pixel_values")]
     pub fn world_to_pixel_one(
         &self,
         world: [f64; 2],

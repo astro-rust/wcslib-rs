@@ -270,6 +270,9 @@ impl Wcs {
     /// [`Error::Library`] if WCSLIB fails the whole batch. Invalid
     /// coordinates are reported in [`Coordinates::status`].
     #[doc(alias = "wcsp2s")]
+    #[doc(alias = "all_pix2world")]
+    #[doc(alias = "wcs_pix2world")]
+    #[doc(alias = "pixel_to_world_values")]
     pub fn pixel_to_world(
         &self,
         pixels: &[f64],
@@ -287,6 +290,9 @@ impl Wcs {
     ///
     /// As for [`Self::pixel_to_world`].
     #[doc(alias = "wcss2p")]
+    #[doc(alias = "all_world2pix")]
+    #[doc(alias = "wcs_world2pix")]
+    #[doc(alias = "world_to_pixel_values")]
     pub fn world_to_pixel(&self, world: &[f64], origin: PixelOrigin) -> Result<Coordinates, Error> {
         self.allocate(world, origin, Direction::WorldToPixel)
     }
@@ -319,6 +325,7 @@ impl Wcs {
     /// [`naxis`](WcsParams::naxis) elements, [`Error::Coordinate`] if the
     /// pixel is invalid and [`Error::Library`] if WCSLIB fails otherwise.
     #[doc(alias = "wcsp2s")]
+    #[doc(alias = "pixel_to_world_values")]
     pub fn pixel_to_world_one<const N: usize>(
         &self,
         pixel: [f64; N],
@@ -336,6 +343,7 @@ impl Wcs {
     ///
     /// As for [`Self::pixel_to_world_one`].
     #[doc(alias = "wcss2p")]
+    #[doc(alias = "world_to_pixel_values")]
     pub fn world_to_pixel_one<const N: usize>(
         &self,
         world: [f64; N],
