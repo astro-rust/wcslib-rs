@@ -8,6 +8,7 @@ use wcslib_rust::distortion::{
     AxisDistortion, Distortion, DistortionKind, DistortionParams, RecordValue, Stage,
 };
 use wcslib_rust::linear::{Domain, Linear, Sampling};
+use wcslib_rust::ops::AxisSelector;
 use wcslib_rust::{CelestialWcs, Error, ErrorKind, LibraryError, PixelOrigin, Wcs};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
@@ -314,6 +315,11 @@ fn conventions_apply_their_defaults() {
     let tnx = tangent("TNX", &more).unwrap();
     assert_near(intermediate(&tnx, [1.0, 20.0]), [0.4949, -0.3]);
 
+    // Without WATi_nnn, TNX is TAN.
+    let bare = tangent("TNX", "").unwrap();
+    assert_near(intermediate(&bare, [1.0, 20.0]), [0.49, -0.3]);
+    assert_eq!(bare.ctype(), ["RA---TAN", "DEC--TAN"]);
+
     // IRAF writes WATi_nnn for undistorted images too.
     let plain = tangent("TAN", "WAT1_001= 'wtype=tan axtype=ra'\n").unwrap();
     assert_near(intermediate(&plain, [1.0, 20.0]), [0.49, -0.3]);
@@ -379,10 +385,6 @@ fn unusable_distortions_are_errors() {
             "{card}"
         );
     }
-
-    // TNX needs its polynomial.
-    let error = tangent("TNX", "").unwrap_err();
-    assert!(matches!(error, Error::Library(_)), "{error}");
 
     // Records that do not describe a function.
     let base = || AxisDistortion::new(DistortionKind::Tpd).with("NAXES", 2);
@@ -486,4 +488,65 @@ fn statistics_use_the_pixel_origin() {
     // The largest offset from CRPIX1 = 50 is at the first pixel.
     assert!((largest(0.0, PixelOrigin::ZeroBased) - 1e-3 * 49.0 * 49.0).abs() < 1e-12);
     assert!((largest(0.0, FITS) - 1e-3 * 50.0 * 50.0).abs() < 1e-12);
+}
+
+/// A prior and a sequent distortion on the last of several representations,
+/// with gaps in the letters before it.
+#[test]
+fn alternates_with_gaps_keep_their_distortions() {
+    for keys in [" ", "B", "Z", " B", "BD", " CZ", " ABC"] {
+        let last = keys.chars().last().unwrap();
+        let mut header = String::from("NAXIS   = 2\n");
+        for key in keys.chars() {
+            header += &format!(
+                "CTYPE1{key} = 'RA---TAN'\nCTYPE2{key} = 'DEC--TAN'\n\
+                 CDELT1{key} = -0.01\nCDELT2{key} = 0.01\n"
+            );
+        }
+        for stage in ["P", "Q"] {
+            header += &format!(
+                "C{stage}DIS1{last} = 'TPD'\nD{stage}1{last}    = 'NAXES: 2'\n\
+                 D{stage}1{last}    = 'TPD.FWD.4: 1E-3'\n"
+            );
+        }
+        header += &format!("DVERR{last}  = 1.5\n");
+        let header = cards(&header);
+        for key in keys.chars() {
+            let wcs = Wcs::from_fits_cards_with_key(&header, key)
+                .unwrap_or_else(|error| panic!("{keys:?} {key:?}: {error}"));
+            let found = [wcs.prior_distortion(), wcs.sequent_distortion()]
+                .map(|params| params.map(|params| params.max_correction));
+            let expected = (key == last).then_some(1.5);
+            assert_eq!(found, [expected; 2], "{keys:?} {key:?}");
+        }
+    }
+}
+
+/// A plate solution keeps its two polynomials when the axes change places.
+#[test]
+fn swapped_axes_keep_every_distortion() {
+    for file in [
+        "DSS.keyrec",
+        "TNX.keyrec",
+        "ZPX.keyrec",
+        "TPV7.keyrec",
+        "SIPTPV.keyrec",
+    ] {
+        let wcs = wcs(file, ' ');
+        let (swapped, _) = wcs
+            .sub(&[AxisSelector::Axis(1), AxisSelector::Axis(0)])
+            .unwrap();
+        let pixels = grid([400, 400], 10);
+        let swap = |coords: &[f64]| -> Vec<f64> {
+            coords.chunks(2).flat_map(|row| [row[1], row[0]]).collect()
+        };
+        let expected = wcs.pixel_to_world(&pixels, FITS).unwrap();
+        let actual = swapped.pixel_to_world(&swap(&pixels), FITS).unwrap();
+        for (actual, expected) in swap(&actual.coords).iter().zip(&expected.coords) {
+            assert!(
+                (actual - expected).abs() < 1e-11,
+                "{file}: {actual} {expected}"
+            );
+        }
+    }
 }

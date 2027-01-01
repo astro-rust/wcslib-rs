@@ -90,6 +90,8 @@
 //! - **TPV without `PVi_1a`.** The convention defines a default of 1. The
 //!   WCSLIB bundled with this crate applies it. An unmodified WCSLIB 8.10 uses
 //!   0: with no `PVi_ma` at all, every pixel gets the position `CRVALia`.
+//! - **TNX and ZPX without `WATi_nnn`** are read as TAN and ZPN, as there is
+//!   no correction to apply.
 //! - **The inverse is iterative** and assumes that the distortion is small
 //!   and smooth. A row that does not converge in 30 steps is invalid.
 //! - **Speed.** WCSLIB transforms coordinates with a distortion one row at a
