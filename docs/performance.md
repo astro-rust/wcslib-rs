@@ -29,72 +29,78 @@ differ. The programs are [`examples/throughput.rs`](../examples/throughput.rs) a
 | Slices | `pixel_to_world_into`, `world_to_pixel_into`, with slices that are allocated before |
 | New result | `pixel_to_world`, `world_to_pixel`, which allocate their result. For `header`, `from_header_cards` |
 
-Times are per row, or per header. Each is the shortest of ten runs of about a million
-rows (4000 headers). The ratio to C is in parentheses.
+Times are per row, or per header. The command reports the shortest of ten runs of about a
+million rows (4000 headers), and the ratio to C in parentheses. The tables have the median of
+each cell in five such measurements. The spread is between the smallest and the largest of the five.
 
 ## Results
 
-January 2027, one thread, with the release profile of Cargo and Rust 1.101. Other programs
-were running on both machines.
+1 January 2027, commit `9609080`, one thread, with the release profile of Cargo and Rust 1.101.0.
 
-Apple M5 Pro, macOS, Apple Clang 21:
-
-| Image | Work | Rows | C | One point | Slices | New result |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| tan | header | 1 | 13886 ns |  |  | 15558 ns (1.12) |
-| cube | header | 1 | 26665 ns |  |  | 31298 ns (1.17) |
-| tan | forward | 1 | 54 ns | 58 ns (1.07) | 64 ns (1.18) | 85 ns (1.57) |
-| tan | inverse | 1 | 60 ns | 63 ns (1.06) | 71 ns (1.19) | 98 ns (1.64) |
-| tan | forward | 10 | 35 ns |  | 39 ns (1.11) | 43 ns (1.22) |
-| tan | inverse | 10 | 37 ns |  | 42 ns (1.13) | 45 ns (1.20) |
-| tan | forward | 1000 | 34 ns |  | 36 ns (1.06) | 36 ns (1.08) |
-| tan | inverse | 1000 | 36 ns |  | 39 ns (1.07) | 40 ns (1.09) |
-| tan | forward | 100000 | 35 ns |  | 36 ns (1.04) | 39 ns (1.12) |
-| tan | inverse | 100000 | 38 ns |  | 41 ns (1.08) | 41 ns (1.07) |
-| cube | forward | 1 | 113 ns | 122 ns (1.08) | 130 ns (1.16) | 160 ns (1.42) |
-| cube | inverse | 1 | 372 ns | 350 ns (0.94) | 357 ns (0.96) | 388 ns (1.04) |
-| cube | forward | 10 | 73 ns |  | 79 ns (1.08) | 90 ns (1.23) |
-| cube | inverse | 10 | 334 ns |  | 316 ns (0.95) | 353 ns (1.06) |
-| cube | forward | 1000 | 71 ns |  | 78 ns (1.09) | 78 ns (1.10) |
-| cube | inverse | 1000 | 347 ns |  | 312 ns (0.90) | 320 ns (0.92) |
-| cube | forward | 100000 | 73 ns |  | 76 ns (1.04) | 79 ns (1.07) |
-| cube | inverse | 100000 | 318 ns |  | 292 ns (0.92) | 294 ns (0.92) |
-
-Intel Core i5-14600K, Linux, GCC 16.2:
+Apple M5 Pro, macOS 27.3.1, Apple Clang 21.0.0. Another program used one of the 18 cores:
 
 | Image | Work | Rows | C | One point | Slices | New result |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| tan | header | 1 | 14083 ns |  |  | 16160 ns (1.15) |
-| cube | header | 1 | 29986 ns |  |  | 34497 ns (1.15) |
-| tan | forward | 1 | 81 ns | 83 ns (1.03) | 88 ns (1.09) | 102 ns (1.27) |
-| tan | inverse | 1 | 94 ns | 100 ns (1.06) | 104 ns (1.11) | 120 ns (1.28) |
-| tan | forward | 10 | 62 ns |  | 67 ns (1.09) | 70 ns (1.13) |
+| tan | header | 1 | 13037 ns |  |  | 15128 ns (1.16) |
+| cube | header | 1 | 26062 ns |  |  | 30872 ns (1.18) |
+| tan | forward | 1 | 52 ns | 57 ns (1.09) | 63 ns (1.21) | 84 ns (1.60) |
+| tan | inverse | 1 | 58 ns | 61 ns (1.04) | 65 ns (1.11) | 90 ns (1.53) |
+| tan | forward | 10 | 33 ns |  | 36 ns (1.11) | 39 ns (1.20) |
+| tan | inverse | 10 | 37 ns |  | 39 ns (1.08) | 42 ns (1.16) |
+| tan | forward | 1000 | 31 ns |  | 34 ns (1.09) | 34 ns (1.10) |
+| tan | inverse | 1000 | 34 ns |  | 36 ns (1.07) | 37 ns (1.08) |
+| tan | forward | 100000 | 32 ns |  | 34 ns (1.06) | 35 ns (1.07) |
+| tan | inverse | 100000 | 36 ns |  | 38 ns (1.06) | 38 ns (1.06) |
+| cube | forward | 1 | 111 ns | 105 ns (0.95) | 109 ns (0.98) | 135 ns (1.22) |
+| cube | inverse | 1 | 391 ns | 306 ns (0.78) | 311 ns (0.79) | 338 ns (0.87) |
+| cube | forward | 10 | 74 ns |  | 79 ns (1.07) | 85 ns (1.15) |
+| cube | inverse | 10 | 332 ns |  | 274 ns (0.82) | 304 ns (0.94) |
+| cube | forward | 1000 | 70 ns |  | 74 ns (1.04) | 74 ns (1.04) |
+| cube | inverse | 1000 | 340 ns |  | 279 ns (0.82) | 275 ns (0.81) |
+| cube | forward | 100000 | 71 ns |  | 74 ns (1.05) | 74 ns (1.05) |
+| cube | inverse | 100000 | 321 ns |  | 250 ns (0.78) | 250 ns (0.78) |
+
+Spread: for the inverse of the cube up to 27% in the times and 0.31 in the ratios, for all other
+rows up to 8% and 0.14.
+
+Intel Core i5-14600K, Linux 7.3.11, GCC 16.2.1. No other program was busy:
+
+| Image | Work | Rows | C | One point | Slices | New result |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| tan | header | 1 | 13963 ns |  |  | 16027 ns (1.15) |
+| cube | header | 1 | 29434 ns |  |  | 34108 ns (1.16) |
+| tan | forward | 1 | 82 ns | 84 ns (1.02) | 89 ns (1.08) | 101 ns (1.23) |
+| tan | inverse | 1 | 94 ns | 99 ns (1.06) | 103 ns (1.10) | 116 ns (1.24) |
+| tan | forward | 10 | 61 ns |  | 68 ns (1.10) | 68 ns (1.12) |
 | tan | inverse | 10 | 76 ns |  | 80 ns (1.06) | 83 ns (1.09) |
-| tan | forward | 1000 | 64 ns |  | 67 ns (1.06) | 68 ns (1.06) |
-| tan | inverse | 1000 | 73 ns |  | 76 ns (1.05) | 77 ns (1.06) |
-| tan | forward | 100000 | 63 ns |  | 65 ns (1.03) | 66 ns (1.04) |
+| tan | forward | 1000 | 64 ns |  | 68 ns (1.07) | 68 ns (1.08) |
+| tan | inverse | 1000 | 73 ns |  | 77 ns (1.05) | 77 ns (1.06) |
+| tan | forward | 100000 | 63 ns |  | 66 ns (1.04) | 66 ns (1.06) |
 | tan | inverse | 100000 | 74 ns |  | 77 ns (1.04) | 77 ns (1.05) |
-| cube | forward | 1 | 120 ns | 134 ns (1.12) | 146 ns (1.22) | 160 ns (1.33) |
-| cube | inverse | 1 | 235 ns | 256 ns (1.09) | 272 ns (1.16) | 293 ns (1.25) |
-| cube | forward | 10 | 93 ns |  | 107 ns (1.15) | 109 ns (1.17) |
-| cube | inverse | 10 | 214 ns |  | 227 ns (1.06) | 232 ns (1.08) |
-| cube | forward | 1000 | 86 ns |  | 95 ns (1.10) | 96 ns (1.10) |
-| cube | inverse | 1000 | 217 ns |  | 224 ns (1.03) | 225 ns (1.04) |
-| cube | forward | 100000 | 87 ns |  | 92 ns (1.07) | 93 ns (1.07) |
-| cube | inverse | 100000 | 204 ns |  | 210 ns (1.03) | 212 ns (1.04) |
+| cube | forward | 1 | 115 ns | 131 ns (1.14) | 146 ns (1.27) | 165 ns (1.44) |
+| cube | inverse | 1 | 234 ns | 253 ns (1.08) | 268 ns (1.14) | 286 ns (1.22) |
+| cube | forward | 10 | 92 ns |  | 106 ns (1.14) | 109 ns (1.17) |
+| cube | inverse | 10 | 213 ns |  | 226 ns (1.06) | 231 ns (1.08) |
+| cube | forward | 1000 | 88 ns |  | 96 ns (1.09) | 97 ns (1.10) |
+| cube | inverse | 1000 | 216 ns |  | 225 ns (1.04) | 225 ns (1.04) |
+| cube | forward | 100000 | 86 ns |  | 94 ns (1.08) | 95 ns (1.10) |
+| cube | inverse | 100000 | 204 ns |  | 211 ns (1.03) | 211 ns (1.04) |
 
-In the tables above, the wrapper took at most 22% longer than C for one point or with slices of
-the caller, and with slices at most 10% longer for 1000 rows or more (a new result: at most 12%). The extra work is the check of each row
-for values that are not finite, the pixel origin, and the status of each row. A new result for
-a single row costs up to 64% more, because of its allocations.
+Spread: up to 2% in the times and 0.01 in the ratios.
+
+In the tables above, the wrapper took at most 27% longer than C for one point or with slices of
+the caller, and for 1000 rows or more at most 10% longer, also with a new result.
+The extra work is the check of each row for values that are not finite, the pixel origin,
+and the status of each row. A new result for a single row costs up to 60% more, because of
+its allocations.
 
 ## What the numbers do not say
 
-- On the Mac, the shortest times of the inverse of the cube varied by up to 27% between five
-  measurements with the same programs, for C too (277 to 352 ns for 1000 rows), and the ratio
-  for slices went from 0.90 to 1.08. Ratios on the Mac that differ by less than about 0.1, and
-  all of them for the inverse of the cube, show no difference. On Linux two more measurements
-  gave the same ratios within 0.04.
+- The Mac does not show whether the wrapper or C is faster for the inverse of the cube. The
+  ratio for slices and 100000 rows was between 0.68 and 0.99, and the time of C between 288 and
+  366 ns. The wrapper calls the same functions of WCSLIB and does more work, and it is slower
+  on Linux, so the ratios below 1 are no advantage of it. Their cause is not known. The ratios
+  below 1 for one point of the cube forward are within the spread: no difference.
 - All coordinates are valid. Rows that WCSLIB rejects are not measured.
 - Other projections, lookup tables and other distortions have other times in WCSLIB. The cost of
   the wrapper is per row and call, so its share is smaller where WCSLIB has more work.
