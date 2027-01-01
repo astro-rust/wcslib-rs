@@ -34,7 +34,7 @@ use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
 use crate::projection::{
     BoundsChecks, CHUNK, Projection, ProjectionBuilder, ProjectionCode, check_fiducial_point,
-    check_offset, finite_points, is_finite,
+    finite_points, is_finite,
 };
 use crate::sphere::EulerAngles;
 
@@ -170,16 +170,10 @@ impl CelestialBuilder {
                 "set the fiducial point on the celestial builder, not on its projection",
             ));
         }
-        if self.offset {
-            match (self.phi0, self.theta0) {
-                (None, None) => {}
-                (Some(phi), Some(theta)) => check_offset(self.projection.code(), [phi, theta])?,
-                _ => {
-                    return Err(Error::InvalidArgument(
-                        "an offset needs both phi0 and theta0",
-                    ));
-                }
-            }
+        if self.offset && self.phi0.is_some() != self.theta0.is_some() {
+            return Err(Error::InvalidArgument(
+                "an offset needs both phi0 and theta0",
+            ));
         }
         Ok(Settings {
             reference: self.reference,

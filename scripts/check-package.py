@@ -58,9 +58,8 @@ def package_pair(root: Path, scratch: Path) -> tuple[Path, Path]:
     target = scratch / "target"
     archives = scratch / "archives"
     provider = unpack(package(root, target, PROVIDER, "--locked"), archives)
-    fixes = ("FIXES.md",) if (root / PROVIDER / "wcslib/FIXES.md").is_file() else ()
     required = (
-        *fixes,
+        "FIXES.md",
         "COPYING",
         "COPYING.LESSER",
         "C/fitshdr.l",

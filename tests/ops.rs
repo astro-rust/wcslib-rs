@@ -183,7 +183,6 @@ fn celestial_is_the_sky_plane_of_a_cube() {
     assert!(matches!(rest.celestial(), Err(Error::UnsupportedHeader(_))));
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn sub_takes_a_distortion_along() {
     let header = "WCSAXES = 2\nCTYPE1  = 'RA---TAN-SIP'\nCTYPE2  = 'DEC--TAN-SIP'\n\
@@ -346,13 +345,11 @@ fn translate_spectral_follows_the_definitions() {
     let pixels: Vec<f64> = (0..50)
         .flat_map(|i| [f64::from(i), f64::from(i * 7), 5.0])
         .collect();
-    let mut matrices = vec![
+    let matrices = [
         "CDELT1  = -0.1\nCDELT2  = 0.5\nCDELT3  = 0.1\nPC1_3   = 0.2\n",
         "CDELT1  = -0.1\nCDELT2  = 0.5\nCDELT3  = 0.1\n",
+        "CD1_1   = -0.1\nCD2_2   = 0.5\nCD3_3   = 0.1\nCD1_3   = 0.02\n",
     ];
-    if cfg!(wcslib_fixes) {
-        matrices.push("CD1_1   = -0.1\nCD2_2   = 0.5\nCD3_3   = 0.1\nCD1_3   = 0.02\n");
-    }
     for matrix in matrices {
         let mut wcs = frequency_cube(matrix);
         let original = world(&wcs, &pixels);
@@ -403,18 +400,6 @@ fn translate_spectral_follows_the_definitions() {
 }
 
 #[test]
-fn spectral_translation_with_a_cd_matrix() {
-    let mut wcs = frequency_cube("CD1_1   = -0.1\nCD2_2   = 0.5\nCD3_3   = 0.1\n");
-    // Refused with a library that would lose the increment.
-    assert_eq!(
-        wcs.translate_spectral(SpectralVariable::RadioVelocity)
-            .is_ok(),
-        cfg!(wcslib_fixes)
-    );
-}
-
-#[cfg(wcslib_fixes)]
-#[test]
 fn a_translated_velocity_ignores_velref() {
     let mut params = WcsParams::new(1).unwrap();
     params.set_ctype(&["FREQ-V2F"]).unwrap();
@@ -444,15 +429,15 @@ fn to_galactic(rotation: &CelestialRotation, [ra, dec]: [f64; 2]) -> [f64; 2] {
 #[test]
 fn change_of_celestial_system_keeps_the_sky() {
     let rotation = CelestialRotation::FK5_TO_GALACTIC;
-    let mut cases = vec![("TAN", ""), ("ZEA", "LONPOLE = 150.0\n"), ("CAR", "")];
-    if cfg!(wcslib_fixes) {
-        cases.extend([
-            ("TAN", "PV1_3   = 150.0\n"),
-            ("CAR", "PV1_4   = 60.0\n"),
-            ("GLS", ""),
-            ("NCP", ""),
-        ]);
-    }
+    let cases = [
+        ("TAN", ""),
+        ("ZEA", "LONPOLE = 150.0\n"),
+        ("CAR", ""),
+        ("TAN", "PV1_3   = 150.0\n"),
+        ("CAR", "PV1_4   = 60.0\n"),
+        ("GLS", ""),
+        ("NCP", ""),
+    ];
     let pixels: Vec<f64> = (-8..8)
         .flat_map(|i| [f64::from(i * 9), f64::from(i * i)])
         .collect();
@@ -500,7 +485,6 @@ fn change_of_celestial_system_keeps_the_sky() {
 
 /// Pixel (-20, 5) of a map with its reference point at the north (1) or south
 /// (-1) galactic pole. Astropy's `SkyCoord` gave the galactic coordinates.
-#[cfg(wcslib_fixes)]
 #[test]
 fn reference_point_at_a_pole_of_the_new_system() {
     let rotation = CelestialRotation::FK5_TO_GALACTIC;
@@ -578,7 +562,6 @@ fn galactic_pole_and_frequency_as_twcsfix() {
     assert_near(&world[2..], &[1_394_500_000.01], 0.02);
 }
 
-#[cfg(wcslib_fixes)]
 mod mixed {
     use super::*;
     use wcslib_rust::ops::{KnownCelestial, MixedSearch, MixedSolution};

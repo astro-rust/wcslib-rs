@@ -348,16 +348,6 @@ impl CelestialRotation<'static> {
     };
 }
 
-/// Refuse an operation that is only right with the fixes in `FIXES.md` of
-/// the bundled WCSLIB.
-fn needs_fixes(needed: bool, reason: &'static str) -> Result<(), Error> {
-    if needed && cfg!(not(wcslib_fixes)) {
-        Err(Error::UnsupportedHeader(reason))
-    } else {
-        Ok(())
-    }
-}
-
 fn axis_kind(code: i32) -> AxisKind {
     match (code / 1000, code % 10) {
         (1, _) => AxisKind::Stokes,
@@ -614,7 +604,6 @@ impl Wcs {
     /// params.set_crval(&[45.0, 30.0])?;
     /// params.set_cdelt(&[-0.1, 0.1])?;
     /// let wcs = params.set()?;
-    /// # if cfg!(wcslib_fixes) {
     /// let edge = wcs.solve_mixed(
     ///     (0, 0.5),
     ///     KnownCelestial::Latitude,
@@ -624,7 +613,6 @@ impl Wcs {
     /// )?;
     /// assert!((edge.pixel[0] - 0.5).abs() < 1e-9);
     /// assert!((edge.world[0] - 56.45).abs() < 0.05);
-    /// # }
     /// # Ok(())
     /// # }
     /// ```
@@ -633,8 +621,7 @@ impl Wcs {
     ///
     /// Returns [`Error::InvalidArgument`] if an argument does not fit the
     /// WCS or is not finite, or the search interval or step is out of range.
-    /// Returns [`Error::UnsupportedHeader`] without a celestial projection or
-    /// with a system library that lacks a fix. Returns [`Error::Library`]
+    /// Returns [`Error::UnsupportedHeader`] without a celestial projection. Returns [`Error::Library`]
     /// with [`NoSolution`](crate::ErrorKind::NoSolution), or with
     /// [`InvalidWorld`](crate::ErrorKind::InvalidWorld) if the search meets a
     /// position that the projection does not cover.
@@ -647,7 +634,6 @@ impl Wcs {
         search: MixedSearch,
         origin: PixelOrigin,
     ) -> Result<MixedSolution, Error> {
-        needs_fixes(true, "mixed solutions need WCSLIB with fixes")?;
         let [longitude, latitude] = self.projected_axes()?;
         let naxis = self.naxis();
         let mut world = world.to_vec();
@@ -768,15 +754,9 @@ impl Wcs {
     ///
     /// Returns [`Error::Library`] without a spectral axis, for a logarithmic
     /// or tabular one, or if the translation needs a rest frequency or
-    /// wavelength that is not given. Returns [`Error::UnsupportedHeader`] for
-    /// a `CD` matrix with a system library that lacks a fix. The WCS is
-    /// unchanged after an error.
+    /// wavelength that is not given. The WCS is unchanged after an error.
     #[doc(alias = "wcssptr")]
     pub fn translate_spectral(&mut self, variable: SpectralVariable) -> Result<(), Error> {
-        needs_fixes(
-            self.cd().is_some(),
-            "spectral translation with a CD matrix needs WCSLIB with fixes",
-        )?;
         // WCSLIB fills in the code that fits the axis.
         let mut ctype: [c_char; 9] = ffi::field_from_str(&format!("{}-???", variable.code()))?;
         *self = self.changed("wcssptr", |wcs, error| {
@@ -816,9 +796,7 @@ impl Wcs {
     /// Returns [`Error::InvalidArgument`] for angles that are not finite, a
     /// pole latitude outside ±90°, an equinox of zero and names that are
     /// invalid or in the order latitude, longitude.
-    /// Returns [`Error::UnsupportedHeader`] without a celestial projection,
-    /// and with a system library that lacks a fix for `PVi_3` and `PVi_4` of
-    /// the longitude axis and the `NCP` and `GLS` projections. Returns
+    /// Returns [`Error::UnsupportedHeader`] without a celestial projection, and
     /// [`Error::Library`] if the names are no celestial axis types. The WCS
     /// is unchanged after an error.
     #[doc(alias = "wcsccs")]
@@ -826,7 +804,7 @@ impl Wcs {
         &mut self,
         rotation: &CelestialRotation<'_>,
     ) -> Result<(), Error> {
-        let [longitude, _] = self.projected_axes()?;
+        self.projected_axes()?;
         let angles = [
             rotation.old_pole_longitude,
             rotation.pole_latitude,
@@ -853,15 +831,6 @@ impl Wcs {
         {
             return Err(Error::InvalidArgument("the equinox is not a year"));
         }
-        let pole_parameters = self
-            .pv()
-            .iter()
-            .any(|card| card.axis == longitude + 1 && matches!(card.index, 3 | 4));
-        let projection = self.ctype()[longitude].get(5..8).map(str::to_owned);
-        needs_fixes(
-            pole_parameters || matches!(projection.as_deref(), Some("NCP" | "GLS")),
-            "changing this celestial system needs WCSLIB with fixes",
-        )?;
         let names: [[c_char; 5]; 2] = [
             ffi::field_from_str(rotation.axes[0])?,
             ffi::field_from_str(rotation.axes[1])?,

@@ -28,9 +28,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-#[cfg(wcslib_fixes)]
-use crate::distortion::Distortion;
-use crate::distortion::{DistortionParams, Stage};
+use crate::distortion::{Distortion, DistortionParams, Stage};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
 use crate::params::slice;
@@ -64,9 +62,8 @@ impl Linear {
     ///
     /// Returns [`Error::InvalidArgument`] if the lengths do not match or a
     /// value is not finite, and [`Error::Library`] for a singular matrix or
-    /// more axes than WCSLIB supports. An unmodified WCSLIB 8.10 recognizes a
-    /// singular matrix only by a row of zeros, the bundled one also by rows that
-    /// are linearly dependent within rounding error.
+    /// more axes than WCSLIB supports. A matrix is singular if its rows are
+    /// linearly dependent within rounding error.
     #[doc(alias = "lininit")]
     #[doc(alias = "linset")]
     pub fn new(crpix: &[f64], pc: &[f64], cdelt: &[f64]) -> Result<Self, Error> {
@@ -130,7 +127,6 @@ impl Linear {
     ///
     /// Returns [`Error::InvalidArgument`] if the numbers of axes differ, and
     /// [`Error::Library`] if WCSLIB cannot set up the result.
-    #[cfg(wcslib_fixes)]
     #[doc(alias = "lindist")]
     #[allow(
         clippy::needless_pass_by_value,
@@ -682,7 +678,6 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_lin_free(lin: *mut c_void);
-        #[cfg(wcslib_fixes)]
         pub fn wcsr_lin_attach(
             lin: *mut c_void,
             sequence: c_int,

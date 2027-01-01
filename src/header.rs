@@ -227,17 +227,11 @@ pub(crate) fn parse(
 ) -> Result<ParsedHeader, Error> {
     ffi::init()?;
     let cards = check_cards(cards)?;
-    let mut parsed = run(
-        "wcspih",
-        cards,
-        relax,
-        ctrl,
-        |header, count, rejected, list| {
-            // SAFETY: count describes the writable cards, which have room for a
-            // terminator. The outputs refer to local values of the caller.
-            unsafe { native::wcsr_parse(header, count, relax, ctrl, rejected, list) }
-        },
-    )?;
+    let mut parsed = run("wcspih", cards, ctrl, |header, count, rejected, list| {
+        // SAFETY: count describes the writable cards, which have room for a
+        // terminator. The outputs refer to local values of the caller.
+        unsafe { native::wcsr_parse(header, count, relax, ctrl, rejected, list) }
+    })?;
     if parsed.is_made_up(cards) {
         parsed.count = 0;
     }
@@ -256,26 +250,17 @@ pub(crate) fn parse_table(
     mut columns: Option<Vec<c_int>>,
 ) -> Result<ParsedHeader, Error> {
     ffi::init()?;
-    if cfg!(not(wcslib_fixes)) {
-        return Err(Error::UnsupportedHeader("binary table headers"));
-    }
     let cards = check_cards(cards)?;
     let columns = columns.as_mut().map_or(ptr::null_mut(), |columns| {
         debug_assert_eq!(columns[0].unsigned_abs() as usize + 1, columns.len());
         columns.as_mut_ptr()
     });
-    run(
-        "wcsbth",
-        cards,
-        relax,
-        ctrl,
-        |header, count, rejected, list| {
-            // SAFETY: as in parse, and columns is null or starts with its length.
-            unsafe {
-                native::wcsr_parse_table(header, count, relax, ctrl, types, columns, rejected, list)
-            }
-        },
-    )
+    run("wcsbth", cards, ctrl, |header, count, rejected, list| {
+        // SAFETY: as in parse, and columns is null or starts with its length.
+        unsafe {
+            native::wcsr_parse_table(header, count, relax, ctrl, types, columns, rejected, list)
+        }
+    })
 }
 
 /// Guard the cards, call a parser with its header, card count and outputs, and
@@ -283,11 +268,10 @@ pub(crate) fn parse_table(
 fn run(
     function: &'static str,
     cards: &[[u8; CARD]],
-    relax: c_int,
     ctrl: c_int,
     parser: impl Fn(*mut c_char, c_int, &mut c_int, &mut *mut c_void) -> c_int,
 ) -> Result<ParsedHeader, Error> {
-    guard_cards(cards, relax)?;
+    guard_cards(cards)?;
     let count = cards.len() as c_int;
     // The parsers can edit the header and append a NUL. Keep the caller's
     // cards unchanged.
@@ -396,87 +380,11 @@ fn is_end_keyword(key: &str) -> bool {
 
 /// Validate parameters that WCSLIB's parsers assume to be consistent.
 ///
-/// No card reaches a WCSLIB parser without passing this function. `relax` is
-/// the argument for the parser. Without `cfg(wcslib_fixes)` the rules are
-/// conservative and refuse whole conventions.
-pub(crate) fn guard_cards(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
+/// No card reaches a WCSLIB parser without passing this function.
+fn guard_cards(cards: &[[u8; CARD]]) -> Result<(), Error> {
     cards.iter().try_for_each(guard_axis_count)?;
     cards.iter().try_for_each(guard_velref)?;
-    cards.iter().try_for_each(guard_lookup_distortion)?;
-    #[cfg(not(wcslib_fixes))]
-    guard_conventions(cards, relax)?;
-    #[cfg(wcslib_fixes)]
-    let _ = relax;
-    Ok(())
-}
-
-/// Validate table and distortion parameters before WCSLIB parses them.
-#[cfg(not(wcslib_fixes))]
-fn guard_conventions(cards: &[[u8; CARD]], relax: c_int) -> Result<(), Error> {
-    // SAFETY: the shim accepts any integer.
-    let accepts_projp = unsafe { native::wcsr_relax_accepts_projp(relax) } != 0;
-    // An unterminated string continues on the next card for the parser.
-    let mut open = false;
-    for card in cards {
-        let key = keyword(card);
-        let continued = open;
-        open = false;
-        if !continued && matches!(key, "COMMENT" | "HISTORY") {
-            continue;
-        }
-        open = card.iter().filter(|&&byte| byte == b'\'').count() % 2 == 1;
-        if quoted_parts(card, continued).any(|text| text.contains("-TAB")) {
-            return Err(Error::UnsupportedHeader("tabular coordinates"));
-        }
-        if accepts_projp && starts_with_number(key, "PROJP") {
-            return Err(Error::UnsupportedHeader("PROJPn parameters"));
-        }
-        // CTYPEia, and TCTYPn or iCTYPn of a table.
-        let names_distortion = (continued || key.contains("CTY"))
-            && quoted_parts(card, continued).any(names_distortion);
-        if names_distortion || is_distortion_keyword(key) {
-            return Err(Error::UnsupportedHeader("image distortions"));
-        }
-    }
-    Ok(())
-}
-
-/// The quoted parts of a card. In a card that continues a string, the whole
-/// card counts as quoted.
-#[cfg(not(wcslib_fixes))]
-fn quoted_parts(card: &[u8; CARD], continued: bool) -> impl Iterator<Item = &str> {
-    let text = str::from_utf8(card).unwrap_or_default();
-    let step = if continued { 1 } else { 2 };
-    text.split('\'').skip(step - 1).step_by(step)
-}
-
-/// Whether an axis type has the code of a distorted projection. Used for
-/// `CTYPE` cards and for values set through [`WcsParams`].
-#[cfg(not(wcslib_fixes))]
-pub(crate) fn names_distortion(ctype: &str) -> bool {
-    ["-TPV", "-TPU", "-TNX", "-ZPX"]
-        .iter()
-        .any(|code| ctype.contains(code))
-}
-
-/// Whether the keyword belongs to a distortion convention that WCSLIB reads:
-/// FITS Paper IV, SIP, DSS plate solutions, or TNX and ZPX.
-#[cfg(not(wcslib_fixes))]
-fn is_distortion_keyword(key: &str) -> bool {
-    const PREFIXES: [&str; 14] = [
-        "CPDIS", "CQDIS", "CPERR", "CQERR", "DP", "DQ", "A_", "B_", "AP_", "BP_", "WAT1_", "WAT2_",
-        "AMDX", "AMDY",
-    ];
-    const KEYWORDS: [&str; 19] = [
-        "A_ORDER", "B_ORDER", "AP_ORDER", "BP_ORDER", "A_DMAX", "B_DMAX", "CNPIX1", "CNPIX2",
-        "PPO3", "PPO6", "XPIXELSZ", "YPIXELSZ", "PLTRAH", "PLTRAM", "PLTRAS", "PLTDECSN",
-        "PLTDECD", "PLTDECM", "PLTDECS",
-    ];
-    KEYWORDS.contains(&key)
-        || PREFIXES
-            .iter()
-            .any(|prefix| starts_with_number(key, prefix))
-        || key.starts_with("DVERR")
+    cards.iter().try_for_each(guard_lookup_distortion)
 }
 
 /// Refuse lookup-table distortions, which WCSLIB does not evaluate.
@@ -592,8 +500,6 @@ mod native {
 
     unsafe extern "C" {
         pub fn wcsr_max_axes() -> c_int;
-        #[cfg(not(wcslib_fixes))]
-        pub fn wcsr_relax_accepts_projp(relax: c_int) -> c_int;
         pub fn wcsr_parse(
             header: *mut c_char,
             count: c_int,

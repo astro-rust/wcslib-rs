@@ -218,14 +218,6 @@ impl Wcs {
                 "only some axes of a pixel list have a column number",
             ));
         }
-        #[cfg(not(wcslib_fixes))]
-        if self
-            .pv()
-            .iter()
-            .any(|card| card.index == 0 && Some(card.axis) == self.longitude_axis().map(|i| i + 1))
-        {
-            return Err(Error::UnsupportedHeader("PVi_0 of the longitude axis"));
-        }
 
         let mut count = 0;
         let mut cards = ptr::null_mut();

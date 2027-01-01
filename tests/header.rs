@@ -3,12 +3,10 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
-#[cfg(wcslib_fixes)]
 use wcslib_rust::header_parse::{Alternate, Columns, KeywordTypes, Location};
 use wcslib_rust::header_parse::{
     FitsValue, ParseFlags, ParseOptions, RecordDefect, WcsHeader, fits_records,
 };
-#[cfg(wcslib_fixes)]
 use wcslib_rust::header_write::WriteFlags;
 use wcslib_rust::header_write::WriteOptions;
 use wcslib_rust::{Error, PixelOrigin, PsCard, Wcs, WcsParams};
@@ -151,14 +149,9 @@ fn assert_same_transform(wcs: &Wcs, copy: &Wcs) {
 /// `tpih1.c`: an image header with three representations.
 #[test]
 fn image_header_of_wcslib() {
-    // The program accepts all extensions. PROJPn needs the fixes.
-    let mut cards = without_comments("pih.keyrec");
-    let mut flags = ParseFlags::ALL;
-    if cfg!(not(wcslib_fixes)) {
-        cards.retain(|card| !card.starts_with(b"PROJP"));
-        flags = flags.without(ParseFlags::PROJP);
-    }
-    let header = WcsHeader::parse(&cards, &ParseOptions::relaxed().flags(flags)).unwrap();
+    // The program accepts all extensions.
+    let cards = without_comments("pih.keyrec");
+    let header = WcsHeader::parse(&cards, &ParseOptions::relaxed()).unwrap();
     let expected = wcslib_test_text("tpih1.out");
 
     let keys: String = header.alternates().map(char::from).collect();
@@ -173,7 +166,6 @@ fn image_header_of_wcslib() {
 
 /// The test headers with distortions: SIP, the sequent polynomials, and those
 /// that are written as TPD.
-#[cfg(wcslib_fixes)]
 #[test]
 fn distorted_headers_keep_their_transform() {
     for name in ["SIP", "SIPTPV", "TPV7", "DSS", "TNX", "ZPX"] {
@@ -188,7 +180,6 @@ fn distorted_headers_keep_their_transform() {
 
 /// Combinations of distortions and projections, of which WCSLIB can write only
 /// some in the form they were given.
-#[cfg(wcslib_fixes)]
 #[test]
 fn combined_distortions_keep_their_transform() {
     const SIP: &str = "A_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1E-3\nB_0_2   = 1E-3\n";
@@ -252,7 +243,6 @@ fn rejected_cards_of_wcslib() {
 }
 
 /// `tbth1.c`: image arrays and a pixel list in one table.
-#[cfg(wcslib_fixes)]
 #[test]
 fn table_header_of_wcslib() {
     let cards = without_comments("bth.keyrec");
@@ -310,7 +300,6 @@ fn table_header_of_wcslib() {
     });
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn selects_columns_and_keyword_types_of_a_table() {
     let cards = without_comments("bth.keyrec");
@@ -366,7 +355,6 @@ fn selects_columns_and_keyword_types_of_a_table() {
 
 /// The primary pixel list is not the first representation of this header, and
 /// the image arrays inherit parameters.
-#[cfg(wcslib_fixes)]
 #[test]
 fn table_with_primary_pixel_list_and_inherited_parameters() {
     let header = WcsHeader::parse_table(
@@ -385,15 +373,6 @@ fn table_with_primary_pixel_list_and_inherited_parameters() {
     assert_eq!(list.crpix(), [10.0, 20.0]);
 }
 
-#[cfg(not(wcslib_fixes))]
-#[test]
-fn table_headers_need_the_fixes() {
-    assert_eq!(
-        WcsHeader::parse_table(&cards("TFIELDS = 1"), &ParseOptions::default()).err(),
-        Some(Error::UnsupportedHeader("binary table headers"))
-    );
-}
-
 /// The table in the module documentation.
 #[test]
 fn levels_treat_nonstandard_cards_as_documented() {
@@ -405,7 +384,7 @@ fn levels_treat_nonstandard_cards_as_documented() {
     }
     use Effect::{Accepted, Ignored, Rejected};
 
-    let mut rows = vec![
+    let rows = [
         ("CROTA2  = 30.0", [Rejected, Accepted, Accepted, Accepted]),
         ("EPOCH   = 1950.0", [Rejected, Accepted, Accepted, Accepted]),
         ("VELREF  = 257", [Rejected, Accepted, Accepted, Accepted]),
@@ -421,15 +400,8 @@ fn levels_treat_nonstandard_cards_as_documented() {
             "CD1_2   = 0.5\nPC1_2   = 0.5",
             [Accepted, Accepted, Accepted, Accepted],
         ),
+        ("PROJP1  = 1.0", [Rejected, Ignored, Accepted, Rejected]),
     ];
-    if cfg!(wcslib_fixes) {
-        rows.push(("PROJP1  = 1.0", [Rejected, Ignored, Accepted, Rejected]));
-    }
-    #[cfg(not(wcslib_fixes))]
-    assert_eq!(
-        WcsHeader::parse(&cards("PROJP1  = 1.0"), &ParseOptions::relaxed()).err(),
-        Some(Error::UnsupportedHeader("PROJPn parameters"))
-    );
     for (card, expected) in rows {
         let header = format!("{IMAGE}CTYPE1A = 'X'\n{card}");
         let options = [
@@ -438,14 +410,6 @@ fn levels_treat_nonstandard_cards_as_documented() {
             ParseOptions::relaxed(),
             ParseOptions::default(),
         ];
-        // Without the fixes, all extensions include a refused one.
-        let options = options.map(|options| {
-            if options == ParseOptions::relaxed() && cfg!(not(wcslib_fixes)) {
-                options.flags(ParseFlags::ALL.without(ParseFlags::PROJP))
-            } else {
-                options
-            }
-        });
         let actual = options.map(|options| {
             let parsed = parse(&header, &options);
             if !parsed.rejected().is_empty() {
@@ -471,7 +435,6 @@ fn levels_treat_nonstandard_cards_as_documented() {
 }
 
 /// Each flag accepts its extension and no other one does.
-#[cfg(wcslib_fixes)]
 #[test]
 fn parse_flags_accept_one_extension_each() {
     let image = format!("{IMAGE}CTYPE1A = 'X'\n");
@@ -519,7 +482,6 @@ fn parse_flags_accept_one_extension_each() {
 }
 
 /// FITS allows `D` in the exponent of a number.
-#[cfg(wcslib_fixes)]
 #[test]
 fn reads_exponents_with_the_letter_d() {
     let image = "NAXIS   = 1\nCRVAL1  = 1.5D2\nCRPIX1  = -25d-1\nCDELT1  = 3.D+00\n\
@@ -541,7 +503,6 @@ fn reads_exponents_with_the_letter_d() {
     assert_eq!(records[1].value, Some(FitsValue::Complex(150.0, -0.25)));
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn values_out_of_range_are_rejected() {
     let header = IMAGE.replace("CRPIX1  = 10.0", "CRPIX1  = 1E400");
@@ -557,7 +518,6 @@ fn values_out_of_range_are_rejected() {
 }
 
 /// Some keywords of a digitized sky survey plate do not replace the WCS.
-#[cfg(wcslib_fixes)]
 #[test]
 fn ignores_an_incomplete_plate_solution() {
     let stray = "PLTRAH  = 5\nCNPIX1  = 1\nAMDX1   = 67.0\nPLATEID = 'A2OP'";
@@ -569,7 +529,6 @@ fn ignores_an_incomplete_plate_solution() {
     assert_eq!(alone.wcs(' ').err(), Some(Error::NoPrimaryWcs));
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn too_many_axes_are_an_error() {
     let refused = Some(Error::UnsupportedHeader("more axes than WCSLIB supports"));
@@ -615,7 +574,6 @@ fn header_without_wcs_has_no_representation() {
     );
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn string_without_closing_quote_does_not_hide_the_next_card() {
     let header = IMAGE
@@ -709,7 +667,6 @@ fn column_numbers_choose_the_form_of_the_header() {
 }
 
 /// The long forms of keywords in a table.
-#[cfg(wcslib_fixes)]
 #[test]
 fn write_flags_choose_the_keywords_of_tables() {
     let header =

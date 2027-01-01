@@ -3,7 +3,7 @@
 //! Both call WCSLIB, so this checks how the wrapper passes on the tables and
 //! coordinates, not the interpolation. Run with
 //! `uv run --locked cargo test --locked --test astropy_tabular -- --ignored`.
-#![cfg(all(wcslib_fixes, not(target_family = "wasm")))]
+#![cfg(not(target_family = "wasm"))]
 
 use std::process::Command;
 use std::str::Lines;

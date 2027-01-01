@@ -68,10 +68,6 @@
 //! writing the header. They work on the values only: keywords with
 //! non-standard names are the parser's task.
 //!
-//! With a system WCSLIB that lacks the fixes of the bundled source, some
-//! values are not passed on, for example many long dates in one header. The
-//! report then has [`Error::UnsupportedHeader`] for that fixer.
-//!
 //! [`WcsParams::split_cd`] is a separate operation. It replaces a `CDi_j`
 //! matrix by `PCi_j` and meaningful `CDELTi`.
 
@@ -416,9 +412,7 @@ impl WcsParams {
     /// away. Wraps `cylfix`.
     ///
     /// Such parts have no valid coordinates otherwise. See section 7.3.4 of
-    /// [WCS Paper I](https://doi.org/10.1051/0004-6361:20021326). An
-    /// unmodified WCSLIB 8.10, for example a system library, reports a
-    /// failure instead of the repair.
+    /// [WCS Paper I](https://doi.org/10.1051/0004-6361:20021326).
     ///
     /// `image_size` has the number of pixels along each axis, `NAXISj`. At
     /// most 15 axes are possible. A repair does not move any pixel on the
@@ -485,13 +479,6 @@ impl WcsParams {
     /// matrices with a strong skew.
     #[doc(alias = "wcspcx")]
     pub fn split_cd(&mut self, options: SplitCdOptions) -> Result<Option<[f64; 2]>, Error> {
-        #[cfg(not(wcslib_fixes))]
-        // SAFETY: self owns an initialized struct.
-        if options.permute_axes && unsafe { native::wcsr_split_cd_supported(self.as_ptr()) } == 0 {
-            return Err(Error::UnsupportedHeader(
-                "this WCSLIB cannot reorder parameters without an axis",
-            ));
-        }
         self.check_conventions()?;
         let mut copy = self.try_clone()?;
         let mut angles = [0.0; 2];
@@ -541,13 +528,6 @@ impl WcsParams {
     }
 
     fn run(&mut self, fixer: Fixer, control: c_int, size: &[c_int]) -> FixOutcome {
-        #[cfg(not(wcslib_fixes))]
-        // SAFETY: self owns an initialized struct.
-        if unsafe { native::wcsr_fix_supported(self.as_ptr(), fixer as c_int) } == 0 {
-            return FixOutcome::Failed {
-                error: Error::UnsupportedHeader("this WCSLIB cannot repair values of this form"),
-            };
-        }
         let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct. Only cylfix reads size,
         // which then has naxis elements.
@@ -611,10 +591,6 @@ mod native {
             celestial: *mut c_int,
             error: *mut ShimError,
         ) -> c_int;
-        #[cfg(not(wcslib_fixes))]
-        pub fn wcsr_fix_supported(wcs: *const c_void, fixer: c_int) -> c_int;
-        #[cfg(not(wcslib_fixes))]
-        pub fn wcsr_split_cd_supported(wcs: *const c_void) -> c_int;
     }
 }
 

@@ -310,15 +310,7 @@ fn aips_velocity_codes_survive_a_copy() {
         }
     };
     check(spectral("FREQ-LOG", 0).unwrap());
-    #[cfg(wcslib_fixes)]
     check(spectral("FREQ-LOG", 1).unwrap());
-    #[cfg(not(wcslib_fixes))]
-    for (ctype, velref) in [("FREQ-LOG", 1), ("FREQ-----SIP", 0)] {
-        assert!(matches!(
-            spectral(ctype, velref),
-            Err(Error::UnsupportedHeader(_))
-        ));
-    }
 }
 
 /// A row with constant y must equal the same pixels one by one.
@@ -381,9 +373,6 @@ fn inconsistent_table_parameters_are_an_error() {
         CelestialWcs::from_fits_cards(&header).unwrap_err(),
     ];
     for error in errors {
-        #[cfg(not(wcslib_fixes))]
-        assert_eq!(error, Error::UnsupportedHeader("tabular coordinates"));
-        #[cfg(wcslib_fixes)]
         assert!(matches!(
             error,
             Error::Library(LibraryError {
@@ -395,11 +384,6 @@ fn inconsistent_table_parameters_are_an_error() {
     }
 
     // An unterminated string continues on the next card.
-    #[cfg(not(wcslib_fixes))]
-    assert_eq!(
-        Wcs::from_fits_cards(&cards(&format!("CTYPE1  = {:>70}\nWAV-TAB'", "'"))).unwrap_err(),
-        Error::UnsupportedHeader("tabular coordinates")
-    );
 }
 
 #[test]
@@ -420,16 +404,6 @@ fn header_validation_names_what_is_not_supported() {
         ("WCSAXESB= 32", "more axes than WCSLIB supports"),
         ("NAXIS   = 99999999999", "more axes than WCSLIB supports"),
         ("VELREF  = 1024", "VELREF outside the AIPS convention"),
-        #[cfg(not(wcslib_fixes))]
-        ("A_2_0   = 1E-5", "image distortions"),
-        #[cfg(not(wcslib_fixes))]
-        ("WAT1_001= 'wtype=tnx'", "image distortions"),
-        #[cfg(not(wcslib_fixes))]
-        ("DQ1     = 'NAXES: 2'", "image distortions"),
-        #[cfg(not(wcslib_fixes))]
-        ("PLTRAH  = 1.0", "image distortions"),
-        #[cfg(not(wcslib_fixes))]
-        ("CTYPE1A = 'RA---TPV'", "image distortions"),
     ] {
         assert_eq!(
             WcsParams::from_fits_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
@@ -439,17 +413,6 @@ fn header_validation_names_what_is_not_supported() {
     }
 
     // The same axis types are refused when they are set directly.
-    #[cfg(not(wcslib_fixes))]
-    for code in ["TPV", "TPU", "TNX", "ZPX"] {
-        let mut params = WcsParams::new(2).unwrap();
-        params
-            .set_ctype(&[format!("RA---{code}"), format!("DEC--{code}")])
-            .unwrap();
-        assert_eq!(
-            params.set().unwrap_err(),
-            Error::UnsupportedHeader("image distortions")
-        );
-    }
 }
 
 /// Port of the closure test in WCSLIB's `C/test/twcs.c`: an oblique slice

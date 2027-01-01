@@ -38,16 +38,17 @@ the development environment, see the [contribution guide](https://github.com/ast
 
 ### System WCSLIB
 
-Disable default features to use WCSLIB 8.10 or later found by `pkg-config`.
-
-On macOS, install the [Homebrew WCSLIB formula](https://formulae.brew.sh/formula/wcslib)
-and `pkgconf`. On Linux, use a WCSLIB development package at 8.10 or later or
-build from the [release source](https://github.com/astro-rust/wcslib-mirror/tree/v8.10).
+The crate needs WCSLIB 8.10 with the
+[fixes of the astro-rust mirror](https://github.com/astro-rust/wcslib-mirror/compare/v8.10...fixes),
+which the bundled source includes. WCSLIB releases and the packages of
+distributions do not have them yet. To link an installed library, build it from
+the [`fixes` branch](https://github.com/astro-rust/wcslib-mirror/tree/fixes),
+disable default features and confirm the choice with an environment variable.
+The library is found by `pkg-config`.
 
 ```sh
-brew install wcslib pkgconf
 pkg-config --modversion wcslib
-cargo test --locked --no-default-features
+WCSLIB_SYSTEM_HAS_FIXES=1 cargo test --locked --no-default-features
 ```
 
 For a custom installation, add its `lib/pkgconfig` directory to `PKG_CONFIG_PATH` and
@@ -251,7 +252,7 @@ columns to check the sample coordinates.
 pkg-config --modversion wcslib
 cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o /tmp/wcs-direct
 /tmp/wcs-direct
-cargo run --release --no-default-features --example throughput
+WCSLIB_SYSTEM_HAS_FIXES=1 cargo run --release --no-default-features --example throughput
 ```
 
 ## License

@@ -4,7 +4,7 @@ Native linkage for the `wcslib_rust` crate. With `bundled` enabled, compile
 the C library of WCSLIB 8.10 with fixes into a static library. Its
 CFITSIO-dependent `getwcstab.c`, the Fortran wrappers, PGSBOX and the utility
 programs are not included. With default features disabled, use an installed
-WCSLIB 8.10 or later found through `pkg-config`.
+WCSLIB 8.10 or later with the same fixes, found through `pkg-config`.
 
 ## Bundled source
 
@@ -17,9 +17,10 @@ Calabretta, the author of WCSLIB, has not reviewed them.
 - [All changes to the release](https://github.com/astro-rust/wcslib-mirror/compare/v8.10...fixes),
   or `git diff v8.10..fixes` in the submodule.
 
-A system library is used as it is. `wcslib_rust` then refuses headers with
-lookup tables or distortions, which depend on the fixes. If you link your own
-WCSLIB built from the `fixes` branch, set `WCSLIB_SYSTEM_HAS_FIXES=1` for the build.
+`wcslib_rust` needs these fixes. WCSLIB releases do not have them yet, and the
+version number does not tell. To link your own library, build it from the
+`fixes` branch and set `WCSLIB_SYSTEM_HAS_FIXES=1`. Without this setting the
+build of a system library stops.
 
 The crate archive contains the C sources and headers of the library, with
 the Flex sources and the C scanners generated from them.

@@ -58,8 +58,6 @@
 //! them: radio velocities above c, and redshifts below −1. The results have
 //! status 0 but no physical meaning.
 //!
-//! With a WCSLIB 8.10 without later fixes, a call with an invalid element can
-//! return an error instead if the conversion has more than one step in WCSLIB.
 //! If a function that writes into slices returns an error, all values in them
 //! are NaN and every status is 1.
 //!
@@ -590,14 +588,9 @@ impl Step {
         if status == 0 {
             return Ok(());
         }
-        let (a, b, functions) = PAIRS[self.converter / 2];
+        let (_, _, functions) = PAIRS[self.converter / 2];
         let error = spx_error(functions[self.converter % 2], status, ShimError::new());
-        // WCSLIB converts these pairs through the wavelength in vacuum.
-        let two_steps = matches!(
-            (a, b),
-            (Frequency, AirWavelength) | (AirWavelength, Velocity)
-        );
-        if error.kind == ErrorKind::InvalidWorld && (cfg!(wcslib_fixes) || !two_steps) {
+        if error.kind == ErrorKind::InvalidWorld {
             return Ok(());
         }
         Err(error.into())
@@ -1559,7 +1552,7 @@ impl Spectral {
             let error = spc_error(function, status, error);
             match error.kind {
                 // The status of each element tells which ones are invalid.
-                ErrorKind::InvalidPixel | ErrorKind::InvalidWorld if cfg!(wcslib_fixes) => Ok(()),
+                ErrorKind::InvalidPixel | ErrorKind::InvalidWorld => Ok(()),
                 _ => Err(error.into()),
             }
         };

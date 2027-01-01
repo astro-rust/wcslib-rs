@@ -243,9 +243,6 @@ fn invalid_units() {
     }
     // An exponent beyond the range of a C int.
     let large = units::parse("m^4294967297");
-    #[cfg(not(wcslib_fixes))]
-    assert!(matches!(large, Err(Error::InvalidArgument(_))));
-    #[cfg(wcslib_fixes)]
     assert_eq!(large.unwrap().exponent(Dimension::Length), 4294967297.0);
     for unit in ["µm", "m\n", &"m ".repeat(36)] {
         assert!(matches!(units::parse(unit), Err(Error::InvalidArgument(_))));
@@ -253,7 +250,6 @@ fn invalid_units() {
 }
 
 /// A blank that means multiplication survives the translation.
-#[cfg(wcslib_fixes)]
 #[test]
 fn translated_products_parse() {
     for (text, product) in [
@@ -269,7 +265,6 @@ fn translated_products_parse() {
 }
 
 /// Definitions of the derived units in the FITS standard 4.0, tables 3 and 4.
-#[cfg(wcslib_fixes)]
 #[test]
 fn electromagnetic_units() {
     for (unit, definition, scale) in [

@@ -504,23 +504,6 @@ impl WcsParams {
             if code == Some("-TAB") && self.table_count() == 0 {
                 return Err(Error::UnsupportedHeader("tabular coordinates"));
             }
-            #[cfg(not(wcslib_fixes))]
-            {
-                if crate::header::names_distortion(ctype) {
-                    return Err(Error::UnsupportedHeader("image distortions"));
-                }
-                if ctype.get(4..9) == Some("-----") {
-                    return Err(Error::UnsupportedHeader("distortion code of a linear axis"));
-                }
-                if matches!(code, Some("-LOG" | "-TAB"))
-                    && ["FREQ", "VELO", "FELO"].contains(&&ctype[..4])
-                    && self.velref() != 0
-                {
-                    return Err(Error::UnsupportedHeader(
-                        "VELREF for a logarithmic or tabular axis",
-                    ));
-                }
-            }
         }
         Ok(())
     }

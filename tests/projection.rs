@@ -74,11 +74,6 @@ fn longitude_difference(a: f64, b: f64) -> f64 {
     }
 }
 
-/// An unmodified WCSLIB 8.10 cannot deproject the central meridian of `PCO`.
-fn on_unsupported_meridian(code: ProjectionCode, x: f64) -> bool {
-    !cfg!(wcslib_fixes) && code == ProjectionCode::Pco && x == 0.0
-}
-
 /// Port of `tprj1.c`: closure over the sphere, then near the reference point.
 #[test]
 fn closure_of_all_projections() {
@@ -94,9 +89,6 @@ fn closure_of_all_projections() {
         assert!(status.iter().all(|&status| status == 0), "{code}");
         let Points { coords: back, .. } = projection.plane_to_native(&plane).unwrap();
         for (native, back) in native.iter().zip(&back) {
-            if on_unsupported_meridian(code, native[0]) {
-                continue;
-            }
             let latitude = (native[1] - back[1]).abs();
             assert!(latitude <= tolerance, "{code} {native:?} {back:?}");
             if native[1].abs() != 90.0 {
@@ -125,9 +117,6 @@ fn closure_of_all_projections() {
             status: forward,
         } = projection.native_to_plane(&native).unwrap();
         for (i, (plane, back)) in plane.iter().zip(&back).enumerate() {
-            if on_unsupported_meridian(code, plane[0]) {
-                continue;
-            }
             assert_eq!((inverse[i], forward[i]), (0, 0), "{code} {plane:?}");
             let distance = (plane[0] - back[0]).hypot(plane[1] - back[1]);
             assert!(distance <= tolerance, "{code} {plane:?} {back:?}");
@@ -240,14 +229,10 @@ fn radius_and_fiducial_point() {
             .unwrap()
             .native_to_plane(&native)
             .unwrap();
-        let mut variants = Vec::new();
-        if cfg!(wcslib_fixes) || !matches!(code, ProjectionCode::Hpx | ProjectionCode::Cod) {
-            variants.push((builder(case).r0(100.0), 100.0 / DEGREE));
-        }
-        if cfg!(wcslib_fixes) || code != ProjectionCode::Hpx {
-            variants.push((builder(case).fiducial_point([30.0, 60.0]), 1.0));
-        }
-        for (variant, scale) in variants {
+        for (variant, scale) in [
+            (builder(case).r0(100.0), 100.0 / DEGREE),
+            (builder(case).fiducial_point([30.0, 60.0]), 1.0),
+        ] {
             let projection = variant.build().unwrap();
             let [x0, y0] = projection.offset();
             let Points { coords: moved, .. } = projection.native_to_plane(&native).unwrap();
@@ -333,10 +318,6 @@ fn rejected_settings() {
             matches!(builder.build(), Err(Error::InvalidArgument(_))),
             "{builder:?}"
         );
-    }
-    if !cfg!(wcslib_fixes) {
-        assert!(hpx().r0(1.0).build().is_err());
-        assert!(hpx().fiducial_point([30.0, 0.0]).build().is_err());
     }
     assert!("XYZ".parse::<ProjectionCode>().is_err());
 

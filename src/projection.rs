@@ -151,8 +151,7 @@ projection_codes! {
     /// Bonne. `PVi_1` is the standard parallel θ_1. The value 0 gives the
     /// Sanson-Flamsteed projection.
     Bon "BON" Polyconic 1..2;
-    /// Polyconic. An unmodified WCSLIB 8.10 does not convert plane points on
-    /// the central meridian, `x` = 0, and they are reported as invalid.
+    /// Polyconic.
     Pco "PCO" Polyconic 0..0;
     /// Tangential spherical cube.
     Tsc "TSC" QuadCube 0..0;
@@ -304,8 +303,7 @@ impl ProjectionBuilder {
     /// Set the radius of the generating sphere, a scale factor of the plane.
     ///
     /// The default 180/π gives plane coordinates in degrees, as FITS
-    /// requires. For `HPX` and `COD` an unmodified WCSLIB 8.10 supports the
-    /// default only.
+    /// requires.
     pub fn r0(mut self, radius: f64) -> Self {
         self.r0 = Some(radius);
         self
@@ -314,8 +312,6 @@ impl ProjectionBuilder {
     /// Shift the plane so that `[phi, theta]` falls on its origin.
     ///
     /// Without this call the origin is the projection's own reference point.
-    /// For `HPX` an unmodified WCSLIB 8.10 supports only its default
-    /// `[0.0, 0.0]`.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
     pub fn fiducial_point(mut self, native: [f64; 2]) -> Self {
@@ -357,10 +353,6 @@ impl ProjectionBuilder {
         self.fiducial_point.is_some()
     }
 
-    pub(crate) fn code(&self) -> ProjectionCode {
-        self.code
-    }
-
     /// Checked settings in the layout of the shim.
     pub(crate) fn settings(&self) -> Result<Settings, Error> {
         let mut settings = Settings {
@@ -391,20 +383,11 @@ impl ProjectionBuilder {
             if !(radius.is_finite() && radius > 0.0) {
                 return Err(Error::InvalidArgument("r0 must be positive and finite"));
             }
-            if !cfg!(wcslib_fixes)
-                && radius != DEFAULT_R0
-                && matches!(self.code, ProjectionCode::Hpx | ProjectionCode::Cod)
-            {
-                return Err(Error::InvalidArgument(
-                    "the linked WCSLIB supports HPX and COD with the default r0 only",
-                ));
-            }
             // Zero selects the default, for which WCSLIB has exact factors.
             settings.r0 = if radius == DEFAULT_R0 { 0.0 } else { radius };
         }
         if let Some([phi, theta]) = self.fiducial_point {
             check_fiducial_point(phi, theta)?;
-            check_offset(self.code, [phi, theta])?;
             settings.phi0 = phi;
             settings.theta0 = theta;
             settings.fiducial_given = 1;
@@ -440,16 +423,6 @@ pub(crate) fn check_fiducial_point(phi: f64, theta: f64) -> Result<(), Error> {
             "the fiducial point needs a finite longitude and a latitude within [-90, 90] degrees",
         ))
     }
-}
-
-/// Reject an offset that the linked WCSLIB does not support.
-pub(crate) fn check_offset(code: ProjectionCode, native: [f64; 2]) -> Result<(), Error> {
-    if !cfg!(wcslib_fixes) && code == ProjectionCode::Hpx && native != [0.0, 0.0] {
-        return Err(Error::InvalidArgument(
-            "the linked WCSLIB does not support HPX with an offset",
-        ));
-    }
-    Ok(())
 }
 
 /// A map projection that is ready to use.

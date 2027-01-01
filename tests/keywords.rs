@@ -5,7 +5,6 @@ mod common;
 mod pih;
 
 use pih::pih_cards;
-#[cfg(wcslib_fixes)]
 use wcslib_rust::Wcs;
 use wcslib_rust::celestial::{Celestial, LatpoleUse};
 use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
@@ -385,7 +384,6 @@ fn linear_celestial_axes_have_types_but_no_projection() {
 }
 
 /// WCSLIB applies `CDELT` after a distortion that follows the matrix.
-#[cfg(wcslib_fixes)]
 #[test]
 fn a_sequent_distortion_leaves_the_scales_out_of_the_matrix() {
     let header = "\
@@ -418,7 +416,6 @@ PV2_1   = 1.0
     }
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn reads_jdref_and_converts_the_errors_of_an_axis() {
     let header = "\

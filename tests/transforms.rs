@@ -242,9 +242,6 @@ fn refuses_a_third_image_or_wcs_axis() {
 fn refuses_tabular_coordinates_and_lookup_distortions() {
     // Without the PS cards, WCSLIB cannot identify the coordinate table.
     let malformed = header_error(&TAN.replace("TAN", "TAB"));
-    #[cfg(not(wcslib_fixes))]
-    assert_eq!(malformed, Error::UnsupportedHeader("tabular coordinates"));
-    #[cfg(wcslib_fixes)]
     assert!(matches!(
         malformed,
         Error::Library(LibraryError {

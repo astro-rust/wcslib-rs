@@ -88,8 +88,6 @@ fn mix(wcs: &Wcs, arguments: &[&str]) -> Option<Vec<f64>> {
     match result {
         Ok(solution) => Some([solution.world, solution.pixel].concat()),
         Err(Error::Library(_)) => Some(Vec::new()),
-        // A system library without the fixes.
-        Err(Error::UnsupportedHeader(_)) => None,
         Err(error) => panic!("{error}"),
     }
 }

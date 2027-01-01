@@ -136,9 +136,6 @@ pub(crate) enum Direction {
 /// WCSLIB writes to its internals when it transforms. Give each thread a
 /// [`Clone`].
 ///
-/// Depending on the linked WCSLIB, `TSC`, `CSC`, `QSC` and `HPX` coordinates
-/// are transformed one at a time.
-///
 /// ```
 /// use wcslib_rust::{PixelOrigin, Wcs};
 ///
@@ -170,9 +167,6 @@ pub(crate) enum Direction {
 #[doc(alias = "wcsprm")]
 pub struct Wcs {
     params: WcsParams,
-    /// Give WCSLIB one point per call.
-    #[cfg(not(wcslib_fixes))]
-    single_points: bool,
 }
 
 impl Clone for Wcs {
@@ -198,14 +192,7 @@ impl Deref for Wcs {
 impl Wcs {
     /// Wrap parameters after a successful `wcsset` in bypass mode.
     pub(crate) fn from_set_params(params: WcsParams) -> Self {
-        Self {
-            #[cfg(not(wcslib_fixes))]
-            single_points: params
-                .ctype()
-                .iter()
-                .any(|ctype| matches!(ctype.get(4..8), Some("-TSC" | "-CSC" | "-QSC" | "-HPX"))),
-            params,
-        }
+        Self { params }
     }
 
     /// Take ownership of a struct allocated by the shim and set up in bypass
@@ -234,11 +221,6 @@ impl Wcs {
     ///
     /// The values are the normalized ones, see [`Wcs`].
     pub fn into_params(self) -> WcsParams {
-        // A second setup of the same struct does not release the matrices of
-        // the first, but freeing the struct does.
-        #[cfg(not(wcslib_fixes))]
-        let mut params = self.params.clone();
-        #[cfg(wcslib_fixes)]
         let mut params = self.params;
         params.unset();
         params
@@ -737,23 +719,6 @@ impl Wcs {
                 && [phi.len(), theta.len()] == [rows; 2],
             "array lengths of a WCSLIB transform"
         );
-        #[cfg(not(wcslib_fixes))]
-        if self.single_points && rows > 1 {
-            let naxis = self.naxis();
-            for row in 0..rows {
-                let values = row * naxis..(row + 1) * naxis;
-                self.call(
-                    direction,
-                    &input[values.clone()],
-                    &mut output[values.clone()],
-                    &mut intermediate[values],
-                    &mut phi[row..=row],
-                    &mut theta[row..=row],
-                    &mut status[row..=row],
-                )?;
-            }
-            return Ok(());
-        }
         let count = c_int::try_from(rows)
             .map_err(|_| Error::InvalidArgument("too many coordinates for one call"))?;
         let inverse = direction == Direction::WorldToPixel;

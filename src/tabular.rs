@@ -49,9 +49,6 @@
 //!     card[..text.len()].copy_from_slice(text.as_bytes());
 //!     card
 //! });
-//! # if matches!(WcsParams::from_fits_cards(&cards), Err(Error::UnsupportedHeader(_))) {
-//! #     return Ok(());
-//! # }
 //! let params = WcsParams::from_fits_cards(&cards)?;
 //! let wcs = params.set_with_tables(|request| {
 //!     assert_eq!((request.extname.as_str(), request.extver), ("WCS-TABLE", 1));
@@ -67,9 +64,6 @@
 //! # Ok(())
 //! # }
 //! ```
-//!
-//! With a system WCSLIB, tabular coordinates in headers are refused until a
-//! WCSLIB release checks their parameters while parsing.
 
 use std::ffi::{c_int, c_void};
 use std::fmt;
@@ -370,9 +364,7 @@ impl Tabular {
     ///
     /// # Errors
     ///
-    /// As for [`Self::intermediate_to_world`]. With a system WCSLIB the
-    /// inverse of a one-axis table with an index vector is refused until a
-    /// WCSLIB release defines it for the whole table.
+    /// As for [`Self::intermediate_to_world`].
     #[doc(alias = "tabs2x")]
     pub fn world_to_intermediate(&self, world: &[f64]) -> Result<Coordinates, Error> {
         self.allocate(world, true)
@@ -436,12 +428,6 @@ impl Tabular {
         if output.len() != input.len() || status.len() != input.len() / width {
             return Err(Error::InvalidArgument(
                 "an output slice does not match the length of the input",
-            ));
-        }
-        #[cfg(not(wcslib_fixes))]
-        if inverse && self.has_single_index() {
-            return Err(Error::InvalidArgument(
-                "this WCSLIB version cannot invert a one-axis table with an index vector",
             ));
         }
         // SAFETY: self owns a struct that is set up.
@@ -516,15 +502,6 @@ impl Tabular {
             }
         }
         Ok(())
-    }
-
-    #[cfg(not(wcslib_fixes))]
-    fn has_single_index(&self) -> bool {
-        // SAFETY: self owns a struct that is set up with at least one axis.
-        unsafe {
-            native::wcsr_tab_axes(self.as_ptr()) == 1
-                && !native::wcsr_tab_index(self.as_ptr(), 0).is_null()
-        }
     }
 
     /// Whether two tables have the same axes and values within `tolerance`.
@@ -917,21 +894,15 @@ impl WcsParams {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if the parameters of the `-TAB` axes are
-    /// incomplete or inconsistent, and [`Error::UnsupportedHeader`] if the
-    /// linked WCSLIB does not check them.
+    /// incomplete or inconsistent.
     #[doc(alias = "wcstab")]
     pub fn find_tables(&mut self) -> Result<(), Error> {
-        #[cfg(not(wcslib_fixes))]
-        return Err(Error::UnsupportedHeader("tabular coordinates"));
-        #[cfg(wcslib_fixes)]
-        {
-            let mut error = ShimError::new();
-            // SAFETY: self owns an initialized struct. The setters keep the
-            // axis numbers of the parameters in range.
-            match unsafe { native::wcsr_wcs_find_tables(self.as_mut_ptr(), &mut error) } {
-                0 => Ok(()),
-                status => Err(ffi::wcshdr_error("wcstab", status, error)),
-            }
+        let mut error = ShimError::new();
+        // SAFETY: self owns an initialized struct. The setters keep the axis
+        // numbers of the parameters in range.
+        match unsafe { native::wcsr_wcs_find_tables(self.as_mut_ptr(), &mut error) } {
+            0 => Ok(()),
+            status => Err(ffi::wcshdr_error("wcstab", status, error)),
         }
     }
 
@@ -1082,7 +1053,6 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_wcs_table(wcs: *const c_void, index: c_int) -> *const c_void;
-        #[cfg(wcslib_fixes)]
         pub fn wcsr_wcs_find_tables(wcs: *mut c_void, error: *mut ShimError) -> c_int;
         pub fn wcsr_wcs_supply_coord(
             wcs: *mut c_void,

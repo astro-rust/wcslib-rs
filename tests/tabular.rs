@@ -3,7 +3,6 @@
 mod common;
 
 use common::cards;
-#[cfg(wcslib_fixes)]
 use wcslib_rust::ErrorKind;
 use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
 use wcslib_rust::tabular::{TableAxis, Tabular};
@@ -79,16 +78,9 @@ fn one_axis_with_index() {
         let expected = TIME_COORDS[bin] + x.fract() * (TIME_COORDS[bin + 1] - TIME_COORDS[bin]);
         assert!((world - expected).abs() < 1e-9);
     }
-    #[cfg(wcslib_fixes)]
     assert_closes(&table, &x);
-    #[cfg(not(wcslib_fixes))]
-    assert!(matches!(
-        table.world_to_intermediate(&world.coords),
-        Err(Error::InvalidArgument(_))
-    ));
 }
 
-#[cfg(wcslib_fixes)]
 #[test]
 fn indexed_tables_extrapolate_and_handle_constant_intervals() {
     let axis = TableAxis::with_index([1.0, 2.0, 3.0]);
@@ -229,19 +221,15 @@ fn inconsistent_table_parameters_are_errors() {
             CelestialWcs::from_fits_cards(&cards).err().unwrap(),
             CelestialWcs::from_header_bytes(&bytes).err().unwrap(),
         ] {
-            #[cfg(wcslib_fixes)]
             assert!(
                 matches!(&error, Error::Library(error) if error.kind == ErrorKind::InvalidTable)
                     || matches!(error, Error::RejectedWcsCards { count: 1, .. }),
                 "{error}"
             );
-            #[cfg(not(wcslib_fixes))]
-            assert_eq!(error, Error::UnsupportedHeader("tabular coordinates"));
         }
     }
 }
 
-#[cfg(wcslib_fixes)]
 mod header {
     use super::*;
     use common::{keyrec_cards, wcslib_test_text};

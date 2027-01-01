@@ -33,12 +33,6 @@
 //! WCSLIB reduces units to SI base units, with degrees for plane angles and
 //! the coulomb instead of the ampere. Counts, pixels, beams and other
 //! FITS units are dimensions of their own, see [`Dimension`].
-//!
-//! An unmodified WCSLIB 8.10, for example a system library, assigns `V`, `F`,
-//! `H`, `T`, `G` and `Wb` dimensions that differ from their SI definitions.
-//! With such a library, conversions between multiples of the same unit, such as
-//! `mV` to `V`, are not affected, but conversions to an expansion in other
-//! units, such as `V` to `J/C`, fail.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt;
@@ -111,35 +105,6 @@ impl UnitConversion {
 #[doc(alias = "wcsunitse")]
 #[doc(alias = "wcsunits")]
 pub fn conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
-    let result = raw_conversion(have, want)?;
-    #[cfg(not(wcslib_fixes))]
-    let result = with_offset_in_target_base(result, have, want)?;
-    Ok(result)
-}
-
-#[cfg(not(wcslib_fixes))]
-fn with_offset_in_target_base(
-    result: UnitConversion,
-    have: &str,
-    want: &str,
-) -> Result<UnitConversion, Error> {
-    // From ln() to log() the offset must be a base 10 logarithm. Invert the
-    // conversion from log() to ln() to get it.
-    if result.offset != 0.0
-        && parse(have)?.function == Some(UnitFunction::Ln)
-        && parse(want)?.function == Some(UnitFunction::Log10)
-    {
-        let inverse = raw_conversion(want, have)?;
-        return Ok(UnitConversion {
-            scale: 1.0 / inverse.scale,
-            offset: -inverse.offset / inverse.scale,
-            power: 1.0,
-        });
-    }
-    Ok(result)
-}
-
-fn raw_conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
     let have = unit_field(have)?;
     let want = unit_field(want)?;
     ffi::init()?;
@@ -446,9 +411,7 @@ pub struct Translation {
 /// The spellings `Ohm` and `ohm` are unified to one of them, depending on the
 /// WCSLIB version. WCSLIB accepts both.
 ///
-/// A blank after a number or a closing parenthesis means multiplication. An
-/// unmodified WCSLIB 8.10, for example a system library, removes it: `10 s`
-/// becomes `10s`, which [`parse`] refuses. Write `10.s` or `10*s` instead.
+/// A blank after a number or a closing parenthesis means multiplication.
 ///
 /// ```
 /// use wcslib_rust::units::{self, AmbiguousUnits};
@@ -506,30 +469,7 @@ pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<Translation, E
 
 /// Check a unit string for the parser and copy it into a C character array.
 fn unit_field(unit: &str) -> Result<[c_char; FIELD], Error> {
-    #[cfg(not(wcslib_fixes))]
-    check_integers(unit)?;
     ffi::field_from_str(unit)
-}
-
-/// Refuse integers that do not fit the C int into which WCSLIB reads
-/// exponents. Decimal places are not limited.
-#[cfg(not(wcslib_fixes))]
-fn check_integers(unit: &str) -> Result<(), Error> {
-    let mut digits = 0;
-    let mut previous = b' ';
-    for byte in unit.bytes().take_while(|&byte| byte != b']') {
-        let starts_decimals = digits == 0 && previous == b'.';
-        digits = match byte {
-            b'0'..=b'9' if starts_decimals => i32::MIN,
-            b'0'..=b'9' => digits + 1,
-            _ => 0,
-        };
-        if digits > 9 {
-            return Err(Error::InvalidArgument("number in the unit is too long"));
-        }
-        previous = byte;
-    }
-    Ok(())
 }
 
 fn library_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {

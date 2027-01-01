@@ -3,7 +3,7 @@
 
 use wcslib_rust::spectral::{
     GrismParameters, RestValue, Spectral, SpectralAxis, SpectralType, SpectralVariable,
-    SpectralVariables, convert, convert_into, translate_aips,
+    SpectralVariables, convert, translate_aips,
 };
 use wcslib_rust::{Error, ErrorKind};
 
@@ -219,30 +219,7 @@ fn invalid_elements_of_a_conversion() {
     let faster_than_light = convert(Velocity, Frequency, rest, &[2.0 * C, 0.0]).unwrap();
     assert_eq!(faster_than_light.status, [1, 0]);
 
-    if cfg!(wcslib_fixes) {
-        check_batch(AirWavelength, rest, &input);
-    } else {
-        let error = library_error(convert(Frequency, AirWavelength, rest, &input));
-        assert_eq!(error.function, "freqawav");
-        assert_eq!(error.kind, ErrorKind::InvalidWorld);
-        let error = library_error(convert(AirWavelength, Velocity, rest, &[0.2, 0.0]));
-        assert_eq!(error.function, "awavvelo");
-
-        // Nothing in the output looks valid after an error.
-        let (mut values, mut status) = ([0.0; 2], [0; 2]);
-        let input = [6e14, 0.0];
-        convert_into(
-            Frequency,
-            AirWavelength,
-            rest,
-            &input,
-            &mut values,
-            &mut status,
-        )
-        .unwrap_err();
-        assert!(values.iter().all(|value| value.is_nan()));
-        assert_eq!(status, [1, 1]);
-    }
+    check_batch(AirWavelength, rest, &input);
 
     // Infinite input is invalid although 1 / inf is finite.
     let infinite = convert(Frequency, VacuumWavelength, rest, &[f64::INFINITY]).unwrap();
@@ -464,13 +441,6 @@ fn invalid_elements_of_an_axis() {
     let reference = ctype.reference_from_linear(1.0e9, rest).unwrap();
     let step = 1.0e9 * reference.derivative;
     let axis = Spectral::new(ctype, reference.value, rest).unwrap();
-    if cfg!(not(wcslib_fixes)) {
-        let error = library_error(axis.intermediate_to_world(&[0.0, -step]));
-        assert_eq!(error.kind, ErrorKind::InvalidPixel);
-        let error = library_error(axis.world_to_intermediate(&[-0.5, -1.0]));
-        assert_eq!(error.kind, ErrorKind::InvalidWorld);
-        return;
-    }
     let world = axis
         .intermediate_to_world(&[0.0, -step, step, f64::NAN])
         .unwrap();

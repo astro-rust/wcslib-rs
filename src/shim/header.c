@@ -68,11 +68,6 @@ int wcsr_header_write_format(int digits, int exponent)
     return values[digits - 12] | (exponent ? WCSHDO_EFMT : 0);
 }
 
-int wcsr_relax_accepts_projp(int relax)
-{
-    return (relax & WCSHDR_PROJPn) != 0;
-}
-
 // Parsing --------------------------------------------------------------------
 
 struct wcsr_list {

@@ -3,7 +3,7 @@
 //! ```text
 //! uv run --locked cargo test --locked --test astropy_distortion -- --ignored --nocapture
 //! ```
-#![cfg(all(wcslib_fixes, not(target_family = "wasm")))]
+#![cfg(not(target_family = "wasm"))]
 
 use std::{env, process::Command};
 

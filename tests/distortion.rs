@@ -1,5 +1,4 @@
 //! Distortions in headers and on their own, against the tests of WCSLIB.
-#![cfg(wcslib_fixes)]
 
 mod common;
 
