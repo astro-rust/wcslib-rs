@@ -4,6 +4,7 @@
 //! | Task | Item |
 //! | --- | --- |
 //! | Read the primary representation, and accept no mistakes | [`Wcs::from_header_cards`], [`Wcs::from_header_bytes`] |
+//! | Read the primary representation, and repair what departs from the standard | [`Wcs::from_header_cards_lenient`], [`Wcs::from_header_bytes_lenient`] |
 //! | Read all representations, or a header that departs from the standard | [`WcsHeader`] |
 //! | Write a header | [`Wcs::to_header`] |
 //! | Make cards from text | [`cards`] |
@@ -77,6 +78,7 @@
 //! `wcsidx` and `wcsbdx` index the structs of a parser. [`WcsHeader`] finds a
 //! representation by its key and column.
 
+pub(crate) mod lenient;
 pub(crate) mod parser;
 mod records;
 mod write;
@@ -92,6 +94,7 @@ use crate::wcs::Wcs;
 
 use parser::ParsedHeader;
 
+pub use lenient::Repairs;
 pub use records::{FitsRecord, FitsValue, RecordDefect, fits_records};
 pub use write::{WriteFlags, WriteOptions};
 

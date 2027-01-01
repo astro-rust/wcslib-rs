@@ -35,3 +35,7 @@ known sky positions and malformed inputs independently.
 environment: sub-images, comparison, mixed solutions, spectral translation and
 bounds checks. Run it with `--test astropy_operations`. It uses `3d_cd.hdr` of Astropy
 and headers of its own.
+
+`astropy_lenient.rs` compares `Wcs::from_header_bytes_lenient` with
+`WCS(header)` on all headers of Astropy's test data. Run it with
+`--test astropy_lenient`.

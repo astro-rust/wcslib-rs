@@ -42,6 +42,10 @@ macro_rules! header_constructors {
         /// representations, for stricter or more relaxed rules, and to see
         /// which cards are rejected.
         ///
+        /// For headers written with older conventions, such as `RADECSYS`,
+        /// `PC001001` or `CROTA2` with other non-standard cards, use
+        /// [`Wcs::from_header_cards_lenient`](crate::Wcs::from_header_cards_lenient).
+        ///
         /// # Errors
         ///
         /// Returns an error for malformed or rejected cards, a header
