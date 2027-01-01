@@ -24,7 +24,12 @@ jobs:
           submodules: true
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
+      # With the examples of the documentation.
       - run: cargo +stable test --locked --workspace
+      - run: cargo +stable run --locked --example pixel_to_sky
+      - run: cargo +stable run --locked --example build_wcs
+      - run: cargo +stable run --locked --example repair_header
+      - run: cargo +stable run --locked --example throughput -- 1000
 
   checks:
     name: Lint, docs and packages
@@ -55,7 +60,7 @@ jobs:
           uv run --locked ruff format --check
           uv run --locked pyrefly check
       - run: uv run --locked python scripts/check-shim.py
-      - run: uv run --locked cargo test --locked --test astropy -- --ignored --nocapture
+      - run: uv run --locked cargo test --locked --tests -- --ignored
       - run: uv run --locked python scripts/check-package.py
 
   emscripten:
