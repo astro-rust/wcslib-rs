@@ -64,9 +64,16 @@ def main() -> None:
             transform = wcs.WCS(header_2d, fix=False)
         if transform.sip is None:
             raise ValueError(f"{name}: no SIP")
-        size = [header.get("NAXIS1", 256), header.get("NAXIS2", 256)]
+        if name == "j94f05bgq_flt.fits":
+            # The test image is 1 by 1. Sample the range given by ONAXIS1
+            # and ONAXIS2 (4096 by 2048), including the original pixel (1, 1).
+            size = [header["ONAXIS1"], header["ONAXIS2"]]
+        else:
+            size = [header.get("NAXIS1", 256), header.get("NAXIS2", 256)]
         axes = [np.linspace(1, n, 9) for n in size]
         pixels = np.stack(np.meshgrid(*axes), axis=-1).reshape(-1, 2)
+        if len(np.unique(pixels, axis=0)) != len(pixels):
+            raise ValueError(f"{name}: repeated pixel on the SIP grid")
         world = transform.all_pix2world(pixels, 1)
         back = transform.all_world2pix(world, 1, tolerance=1e-10, maxiter=100)
         text = header_2d.tostring(sep="", endcard=True, padding=False)
