@@ -2,6 +2,7 @@
  * scripts/benchmark.py builds and runs both programs. */
 #define _POSIX_C_SOURCE 200809L
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,19 +83,29 @@ static void measure(const char *image, struct wcsprm *wcs, int rows, int total)
 
     const int repeats = total > rows ? total / rows : 1;
     for (int inverse = 0; inverse < 2; ++inverse) {
-        const double start = now();
+        const char *direction = inverse ? "inverse" : "forward";
+        const double start = total ? now() : 0.0;
         for (int i = 0; i < repeats; ++i) {
             check((inverse ? wcss2p(wcs, rows, naxis, world, phi, theta, intermediate, back, status)
                            : wcsp2s(wcs, rows, naxis, pixels, intermediate, phi, theta, world,
                                     status)) == 0,
                   "a coordinate is invalid");
         }
-        const double time = (now() - start) * 1e9 / ((double)repeats * rows);
-        printf("%s %s %d c %.1f", image, inverse ? "inverse" : "forward", rows, time);
-        for (size_t i = values - naxis; i < values; ++i) {
-            printf(" %.9f", inverse ? back[i] : world[i]);
+        if (total) {
+            const double time = (now() - start) * 1e9 / ((double)repeats * rows);
+            printf("%s %s %d c %.1f\n", image, direction, rows, time);
+        } else {
+            for (int row = 0; row < rows; ++row) {
+                check(status[row] == 0, "an invalid row was returned");
+            }
+            printf("%s %s %d", image, direction, rows);
+            const double *output = inverse ? back : world;
+            for (size_t i = 0; i < values; ++i) {
+                check(isfinite(output[i]), "a coordinate is not finite");
+                printf(" %.17g", output[i]);
+            }
+            printf("\n");
         }
-        printf("\n");
     }
     free(status);
     free(theta);
@@ -108,7 +119,9 @@ static void measure(const char *image, struct wcsprm *wcs, int rows, int total)
 int main(int argc, char **argv)
 {
     int total = 1000000;
-    if (argc > 1) {
+    if (argc > 1 && strcmp(argv[1], "--check") == 0) {
+        total = 0; // One call per transformation, without timing.
+    } else if (argc > 1) {
         char *end;
         long requested = strtol(argv[1], &end, 10);
         check(*end == '\0' && requested > 0 && requested <= INT_MAX,
@@ -118,7 +131,7 @@ int main(int argc, char **argv)
     const char *names[] = {"tan", "cube"};
     struct header headers[] = {read_header("examples/tan.hdr"), read_header("examples/cube.hdr")};
     int count;
-    for (int image = 0; image < 2; ++image) {
+    for (int image = 0; total && image < 2; ++image) {
         const int repeats = total > 250 ? total / 250 : 1;
         const double start = now();
         for (int i = 0; i < repeats; ++i) {
