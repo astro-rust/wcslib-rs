@@ -773,7 +773,8 @@ PS1_1A  = 'WAVELENGTH'";
             self.0 ^= self.0 << 13;
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
-            (self.0 >> 16) as usize % limit
+            // In 64 bits, so that a 32-bit target gets the same numbers.
+            ((self.0 >> 16) % limit as u64) as usize
         }
     }
 
