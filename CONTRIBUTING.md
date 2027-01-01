@@ -1,13 +1,17 @@
 # Contributing to `wcslib_rust`
 
-This crate is a safe wrapper of the whole C library WCSLIB. The coordinate
-mathematics stays in WCSLIB, and `src/image.rs` derives quantities from its
-results. The [README](README.md) has the conventions, the guide in `src/guide.rs`
-has the common tasks.
+Feedback on the design, the API and missing functions is welcome, and so are bug
+reports and pull requests. The crate is experimental, so this is a good time to
+say that something is awkward. [AGENTS.md](AGENTS.md) has the map of the
+repository, all commands and the rules.
+
+## Report a problem
+
+Open an issue with a small public or synthetic header, the input, the pixel origin,
+the expected and the actual output, and the result of `wcslib_rust::library()`. If
+you can, add the result of another program, such as Astropy.
 
 ## Build and test
-
-You need the latest stable Rust and a C11 compiler.
 
 ```sh
 git clone --recurse-submodules https://github.com/astro-rust/wcslib_rust.git
@@ -15,57 +19,26 @@ cd wcslib_rust
 cargo test --locked --workspace
 ```
 
-In an existing clone, run `git submodule update --init`.
-
 To use the crate before it is on crates.io, name the repository in your `Cargo.toml`:
 
 ```toml
 wcslib_rust = { git = "https://github.com/astro-rust/wcslib_rust" }
 ```
 
-| Check | Command |
-| --- | --- |
-| Format | `cargo fmt --all -- --check` |
-| Lint | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
-| Links and commit id of the README, after building the documentation | `uv run --locked python scripts/check-readme.py` |
-| Documentation, as on docs.rs | `DOCS_RS=1 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
-| An example | `cargo run --locked --example pixel_to_sky` |
-| Rust declarations against the C prototypes | `uv run --locked python scripts/check-shim.py` |
-| Against Astropy | `uv run --locked cargo test --locked --test 'astropy*' -- --ignored` |
-| Archives for crates.io, with everything committed | `uv run --locked python scripts/check-package.py` |
-| Python code | `uv run --locked ruff check`, `ruff format --check`, `pyrefly check` |
-| Browser and Node | `bash scripts/check-browser.sh "$(mktemp -d)"`, with Emscripten and the target `wasm32-unknown-emscripten` |
-| Memory errors, leaks and undefined behavior in the C code | `bash scripts/test-sanitizers.sh`, see [below](#run-the-tests-under-sanitizers) |
-| System library | `cargo test --locked --no-default-features`, see the [README](README.md#system-library) |
-
-[uv](https://docs.astral.sh/uv/) installs the locked Python environment with
-Astropy. The [Astropy tests](tests/astropy/README.md) have more options. CI runs
-all checks except the last one.
-
-On macOS, a library outside the default paths needs
+On macOS, tests with a [system library](docs/wcslib-fixes.md#use-a-system-library)
+outside the default paths need
 `DYLD_LIBRARY_PATH=/path/to/lib RUSTDOC="$(rustup which rustdoc)" "$(rustup which cargo)" test --locked --no-default-features`,
 because the `rustup` proxies drop this variable.
 
-## Architecture
+## Open a pull request
 
-```text
-Wcs, CelestialWcs, Projection, ...   src/*.rs       safe types, checks of all input
-private extern "C" blocks            src/*.rs       opaque pointers and numbers
-C shim                               src/shim/*.c   compiled against WCSLIB's headers
-WCSLIB 8.10 with fixes               wcslib-src     or an installed library
-```
+1. For a larger change of the API, open an issue first. [Design](docs/design.md) has
+   the decisions so far, and they can be questioned.
+2. Say what changes for callers and which [checks](AGENTS.md#commands) you ran.
+3. Add a test with a known position for a change of numbers, and a line to the
+   [changelog](CHANGELOG.md).
 
-| Topic | Decision |
-| --- | --- |
-| C shim | Rust declares no struct of WCSLIB. Small C functions read and write the members. WCSLIB adds members between releases, and a shim that is compiled with the real headers fits each of them, without bindgen |
-| Two states, two types | [`WcsParams`](src/params.rs) has keyword values that can change. `into_wcs` runs `wcsset` and gives a [`Wcs`](src/wcs.rs), which is always set up. Its keywords have no setters; a few operations change it as a whole. `into_params` goes back |
-| Ownership | One C struct on the heap for each Rust value, freed in `Drop`, never moved or shared. `Clone` is WCSLIB's deep copy |
-| Threads | `Send`, not `Sync`. Transforms take `&self`, although WCSLIB writes to scratch members. No Rust reference may point to those |
-| Errors | One `Error` for a failed call, with WCSLIB's function, status and message. One `Status` per row for bad coordinates. No panic for any input, no output to the terminal |
-| Process-wide state | `ffi::init` turns on error messages. Text that WCSLIB prints is captured under a lock. Functions that change defaults of the process are not wrapped |
-| `unsafe` | Only in the `extern` blocks and their direct callers, with a `SAFETY` comment. Rust checks lengths and ranges before each call |
-
-### Wrap another WCSLIB function
+## Wrap another WCSLIB function
 
 1. Read its comment in the C header: sizes, units, status codes, what it writes.
 2. Add a shim function to the `src/shim/*.c` file of the module. Map the status
@@ -76,9 +49,9 @@ WCSLIB 8.10 with fixes               wcslib-src     or an installed library
    `#[doc(alias = "name")]` for the search.
 5. Test it with WCSLIB's own numbers, and add it to the table "What is wrapped" in the guide.
 
-### Defects in WCSLIB
+## Defects in WCSLIB
 
-Fix them in C, never around them in Rust. A fix is one commit on the
+[Why they are fixed in C](docs/wcslib-fixes.md). A fix is one commit on the
 [`fixes` branch](https://github.com/astro-rust/wcslib-mirror/tree/fixes) of the
 mirror with an entry in its `FIXES.md`. Then move the submodule:
 
@@ -89,9 +62,11 @@ cargo test --locked --workspace
 git add wcslib-src/wcslib
 ```
 
-Put the new commit id into `README.md` and `wcslib-src/README.md`.
+Put the new commit id into `README.md`, `wcslib-src/README.md` and
+`docs/wcslib-fixes.md`. Changes in the C code have the license of WCSLIB,
+LGPL-3.0-or-later.
 
-### Tests
+## Write a test
 
 In this order of preference:
 
@@ -99,16 +74,19 @@ In this order of preference:
    API, with their tolerances and expected output. Read the files through
    `tests/common`, which also accepts the line ends of a Windows checkout.
 2. Analytic values.
-3. Astropy, on request. It also calls WCSLIB, so it checks the wrapper and not
-   the mathematics.
+3. [Astropy](tests/astropy/README.md), on request.
 
-Choose a tolerance before the first comparison. Do not loosen it to pass.
+[Testing](docs/testing.md) describes what exists. Arguments of
+`scripts/test-sanitizers.sh` go to `cargo test`, for example `--test combinations`.
 
 ## Front page of the documentation
 
 `src/lib.rs` includes the README. The link targets at the end of the README lead
 to docs.rs, those at the top of `src/lib.rs` to the items. Change both.
 `scripts/check-readme.py` compares them.
+
+Pages in `docs/` have no Rust code. Put examples into the README or the guide, where
+they run as tests.
 
 ## Measure the speed
 
@@ -124,28 +102,3 @@ cc -O3 benchmarks/direct.c $(pkg-config --cflags --libs wcslib) -o "$TMPDIR/wcs-
 "$TMPDIR/wcs-direct"
 WCSLIB_SYSTEM_HAS_FIXES=1 cargo run --locked --release --no-default-features --example throughput
 ```
-
-## Run the tests under sanitizers
-
-```sh
-bash scripts/test-sanitizers.sh
-```
-
-This compiles WCSLIB and the shim with AddressSanitizer and
-UndefinedBehaviorSanitizer and runs all tests and documentation examples against
-them. Any report ends the test program. It needs Clang on Linux or macOS and
-stable Rust. Memory leaks are found on Linux only. Further arguments go to
-`cargo test`, for example `--test combinations`. The build has its own directory,
-`target/sanitizers`.
-
-The Rust code is not instrumented. Its calls of the C code are covered, because
-memory errors and leaks show up in the C functions and in the shared allocator.
-
-## Report a problem or open a pull request
-
-Send a small public or synthetic header with the input, the pixel origin, the
-expected and the actual output, and the result of `wcslib_rust::library()`.
-
-In a pull request, say what changes for callers and which checks you ran. Add a
-test with a known position for a change of numbers, and a line to the
-[changelog](CHANGELOG.md). The [release guide](RELEASING.md) covers packages.

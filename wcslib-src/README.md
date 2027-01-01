@@ -14,13 +14,17 @@ Rust API. This one has none.
 
 It is **WCSLIB 8.10 plus the fixes listed in
 [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/264d898bf6217e781865f93705a392ea6cc04c98/FIXES.md)**.
-The astro-rust project made them. Mark Calabretta has not reviewed them.
+The astro-rust project made them and is sending them to WCSLIB's author, Mark
+Calabretta, who has not reviewed them. This is not a fork: when a release has them,
+this crate will use the release.
+[About the fixes](https://github.com/astro-rust/wcslib_rust/blob/main/docs/wcslib-fixes.md)
 
 - The branch [`fixes`](https://github.com/astro-rust/wcslib-mirror/tree/fixes) of
   the WCSLIB mirror has one commit per fix.
   [All changes](https://github.com/astro-rust/wcslib-mirror/compare/v8.10...fixes)
 - WCSLIB releases do not have them yet, and the version number does not tell. To
-  use your own library, build the same commit:
+  use your own library, build the same commit, as
+  [described here](https://github.com/astro-rust/wcslib_rust/blob/main/docs/wcslib-fixes.md#use-a-system-library):
 
   ```sh
   git clone https://github.com/astro-rust/wcslib-mirror.git
