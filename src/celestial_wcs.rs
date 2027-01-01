@@ -23,6 +23,19 @@ pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 /// Distortions that WCSLIB reads from the header, such as SIP, TPV, TNX, ZPX
 /// and DSS, are part of the transformation.
 ///
+/// Axes without a projection, such as `RA` and `DEC` or `GLON` and `GLAT`,
+/// are accepted too. WCSLIB treats them as linear: the longitude is not wrapped
+/// to 360 degrees, and a pixel beyond a pole is a
+/// [`CoordinateError::LatitudeOutOfRange`].
+///
+/// Older SCAMP files describe a TPV distortion with `PVi_m` cards but call the
+/// projection `TAN`. They are an [`Error::Library`] of `wcsset`, because TAN
+/// has no such parameters. Read them with [`WcsParams`] and name the
+/// distortion with [`set_ctype`](WcsParams::set_ctype)`(&["RA---TPV",
+/// "DEC--TPV"])`, or drop the cards with [`set_pv`](WcsParams::set_pv)`(&[])`
+/// if the header has SIP coefficients as well. Then call
+/// [`set`](WcsParams::set) and convert the result.
+///
 /// Read a header directly, or convert a [`Wcs`] with [`TryFrom`].
 /// [`Self::as_wcs`] gives access to everything else, in the order of the FITS
 /// axes.
@@ -149,7 +162,9 @@ impl CelestialWcs {
     ) -> Result<[f64; 2], Error> {
         check_input(pixel, false)?;
         let world = self.wcs.pixel_to_world_one(pixel, origin)?;
-        Ok(self.celestial_axis_indices().map(|axis| world[axis]))
+        let world = self.celestial_axis_indices().map(|axis| world[axis]);
+        check_latitude(world)?;
+        Ok(world)
     }
 
     /// Transform one `[longitude_deg, latitude_deg]` to a pixel. Wraps `wcss2p`.
@@ -253,10 +268,9 @@ impl CelestialWcs {
                     Err(CoordinateError::NonFiniteOutput)
                 } else if inverse {
                     Ok([a - offset, b - offset])
-                } else if swap {
-                    Ok([b, a])
                 } else {
-                    Ok([a, b])
+                    let world = if swap { [b, a] } else { [a, b] };
+                    check_latitude(world).map(|()| world)
                 };
                 results.push(result);
             }
@@ -269,11 +283,29 @@ impl CelestialWcs {
 fn check_input([a, b]: [f64; 2], inverse: bool) -> Result<(), CoordinateError> {
     if !a.is_finite() || !b.is_finite() {
         Err(CoordinateError::NonFiniteInput)
-    } else if inverse && !(-90.0..=90.0).contains(&b) {
-        Err(CoordinateError::LatitudeOutOfRange)
+    } else if inverse {
+        check_latitude([a, b])
     } else {
         Ok(())
     }
+}
+
+fn check_latitude([_, latitude]: [f64; 2]) -> Result<(), CoordinateError> {
+    if (-90.0..=90.0).contains(&latitude) {
+        Ok(())
+    } else {
+        Err(CoordinateError::LatitudeOutOfRange)
+    }
+}
+
+/// Whether two linear axes, such as `RA` and `DEC`, form one sky position.
+fn is_pair(longitude: &str, latitude: &str) -> bool {
+    let same_prefix = |lon, lat| {
+        longitude
+            .strip_suffix(lon)
+            .is_some_and(|prefix| latitude.strip_suffix(lat) == Some(prefix))
+    };
+    (longitude, latitude) == ("RA", "DEC") || same_prefix("LON", "LAT") || same_prefix("LN", "LT")
 }
 
 impl fmt::Display for CelestialWcs {
@@ -289,18 +321,27 @@ impl TryFrom<Wcs> for CelestialWcs {
     /// # Errors
     ///
     /// Returns [`Error::UnsupportedHeader`] unless the WCS has exactly two
-    /// axes, one celestial longitude and one latitude. Also refuses celestial
-    /// axes with a `-TAB` lookup table, which can have other units than
-    /// degrees.
+    /// axes that are a longitude and latitude of the same system, both with a
+    /// projection or both linear. Also refuses celestial axes with a `-TAB`
+    /// lookup table, which can have other units than degrees.
     fn try_from(wcs: Wcs) -> Result<Self, Error> {
         check_axes(&wcs)?;
-        match (wcs.longitude_axis(), wcs.latitude_axis()) {
-            (Some(longitude_axis), Some(_)) => Ok(Self {
+        // WCSLIB has checked the names of a projected pair.
+        let is_sky = match wcs.axis_types() {
+            [2200, 2201] | [2201, 2200] => true,
+            [2000, 2001] | [2001, 2000] => wcs
+                .longitude_type()
+                .zip(wcs.latitude_type())
+                .is_some_and(|(longitude, latitude)| is_pair(longitude, latitude)),
+            _ => false,
+        };
+        match wcs.longitude_axis() {
+            Some(longitude_axis) if is_sky => Ok(Self {
                 wcs,
                 longitude_axis,
             }),
             _ => Err(Error::UnsupportedHeader(
-                "expected a celestial longitude and latitude axis",
+                "expected a celestial longitude and latitude of one system",
             )),
         }
     }

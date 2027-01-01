@@ -55,6 +55,6 @@ pub fn library() -> Library {
     let [major, minor, patch] = ffi::version().map(i32::unsigned_abs);
     Library {
         version: (major, minor, patch),
-        bundled: cfg!(feature = "bundled"),
+        bundled: cfg!(wcslib_bundled),
     }
 }

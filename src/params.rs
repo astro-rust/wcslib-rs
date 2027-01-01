@@ -17,7 +17,8 @@
 // The doc attributes apply to the getter. Text setters fail on text that is
 // not printable ASCII or longer than 68 characters.
 
-use std::ffi::{c_int, c_void};
+use std::collections::HashSet;
+use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
@@ -37,12 +38,19 @@ macro_rules! double {
         }
 
         #[doc = concat!("Set the value of [`Self::", stringify!($get), "`].")]
-        pub fn $set(&mut self, value: f64) {
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error::InvalidArgument`](crate::Error::InvalidArgument)
+        /// for a value that is not finite.
+        pub fn $set(&mut self, value: f64) -> Result<(), crate::Error> {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, value: f64);
             }
+            crate::params::keyword!($get).check_finite(&[value])?;
             // SAFETY: self owns a valid struct, borrowed exclusively.
-            unsafe { $c_set(self.as_mut_ptr(), value) }
+            unsafe { $c_set(self.as_mut_ptr(), value) };
+            Ok(())
         }
     };
 }
@@ -63,13 +71,20 @@ macro_rules! optional_double {
         }
 
         #[doc = concat!("Set or remove the value of [`Self::", stringify!($get), "`].")]
-        pub fn $set(&mut self, value: Option<f64>) {
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error::InvalidArgument`](crate::Error::InvalidArgument)
+        /// for a value that is not finite.
+        pub fn $set(&mut self, value: Option<f64>) -> Result<(), crate::Error> {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, value: f64);
             }
             let value = value.unwrap_or_else(crate::ffi::undefined);
+            crate::params::keyword!($get).check_finite(&[value])?;
             // SAFETY: self owns a valid struct, borrowed exclusively.
-            unsafe { $c_set(self.as_mut_ptr(), value) }
+            unsafe { $c_set(self.as_mut_ptr(), value) };
+            Ok(())
         }
     };
 }
@@ -118,16 +133,14 @@ macro_rules! axis_doubles {
         /// # Errors
         ///
         /// Returns [`Error::InvalidArgument`](crate::Error::InvalidArgument)
-        /// unless there is one value per axis.
+        /// unless there is one finite value per axis.
         pub fn $set(&mut self, values: &[f64]) -> Result<(), crate::Error> {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, values: *const f64) -> std::ffi::c_int;
             }
-            crate::params::check_values(
-                values.len(),
-                self.naxis(),
-                concat!("`", stringify!($get), "` needs one value per axis"),
-            )?;
+            let keyword = crate::params::keyword!($get);
+            keyword.check_count(values.len(), self.naxis())?;
+            keyword.check_finite(values)?;
             // SAFETY: values has the naxis elements that the shim copies.
             crate::params::check_stored(unsafe { $c_set(self.as_mut_ptr(), values.as_ptr()) })
         }
@@ -161,7 +174,7 @@ macro_rules! text {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, field: *const std::ffi::c_char);
             }
-            let field = crate::ffi::field_from_str::<{ crate::ffi::FIELD }>(value)?;
+            let field = crate::params::keyword!($get).field(value)?;
             // SAFETY: field has the FIELD characters that the shim copies.
             unsafe { $c_set(self.as_mut_ptr(), field.as_ptr()) };
             Ok(())
@@ -202,14 +215,11 @@ macro_rules! axis_texts {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, fields: *const std::ffi::c_char) -> std::ffi::c_int;
             }
-            crate::params::check_values(
-                values.len(),
-                self.naxis(),
-                concat!("`", stringify!($get), "` needs one value per axis"),
-            )?;
+            let keyword = crate::params::keyword!($get);
+            keyword.check_count(values.len(), self.naxis())?;
             let fields = values
                 .iter()
-                .map(|value| crate::ffi::field_from_str::<{ crate::ffi::FIELD }>(value.as_ref()))
+                .map(|value| keyword.field(value.as_ref()))
                 .collect::<Result<Vec<_>, _>>()?;
             // SAFETY: fields has the naxis arrays that the shim copies.
             crate::params::check_stored(unsafe { $c_set(self.as_mut_ptr(), fields.as_ptr().cast()) })
@@ -235,23 +245,57 @@ pub(crate) unsafe fn slice<'a, T>(data: *const T, len: usize) -> &'a [T] {
 }
 
 pub(crate) fn check_count(actual: usize, expected: usize) -> Result<(), Error> {
-    check_values(
-        actual,
-        expected,
+    check(
+        actual == expected,
         "the number of values does not match the number of axes",
     )
 }
 
-/// As [`check_count`], with a message that names the keyword.
-pub(crate) fn check_values(
-    actual: usize,
-    expected: usize,
-    message: &'static str,
-) -> Result<(), Error> {
-    if actual == expected {
+pub(crate) fn check(valid: bool, message: &'static str) -> Result<(), Error> {
+    if valid {
         Ok(())
     } else {
         Err(Error::InvalidArgument(message))
+    }
+}
+
+/// Checks of a setter, with messages that name the keyword. See `keyword!`.
+pub(crate) struct Keyword {
+    pub(crate) count: &'static str,
+    pub(crate) finite: &'static str,
+    pub(crate) text: &'static str,
+}
+
+/// The [`Keyword`] with the name of its getter.
+macro_rules! keyword {
+    ($name:ident) => {
+        crate::params::keyword!($name, "one value per axis")
+    };
+    ($name:ident, $count:literal) => {
+        crate::params::Keyword {
+            count: concat!("`", stringify!($name), "` needs ", $count),
+            finite: concat!("`", stringify!($name), "` needs finite values"),
+            text: concat!(
+                "`",
+                stringify!($name),
+                "` needs text of at most 68 printable ASCII characters"
+            ),
+        }
+    };
+}
+pub(crate) use keyword;
+
+impl Keyword {
+    pub(crate) fn check_count(&self, actual: usize, expected: usize) -> Result<(), Error> {
+        check(actual == expected, self.count)
+    }
+
+    pub(crate) fn check_finite(&self, values: &[f64]) -> Result<(), Error> {
+        check(values.iter().all(|value| value.is_finite()), self.finite)
+    }
+
+    pub(crate) fn field(&self, text: &str) -> Result<[c_char; FIELD], Error> {
+        ffi::field_from_str(text).map_err(|_| Error::InvalidArgument(self.text))
     }
 }
 
@@ -702,13 +746,11 @@ impl WcsParams {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
-    /// values.
+    /// finite values.
     pub fn set_pc(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        check_values(
-            matrix.len(),
-            self.naxis().pow(2),
-            "`pc` needs naxis * naxis values",
-        )?;
+        let keyword = keyword!(pc, "naxis * naxis values");
+        keyword.check_count(matrix.len(), self.naxis().pow(2))?;
+        keyword.check_finite(matrix)?;
         // SAFETY: matrix has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_pc(self.as_mut_ptr(), matrix.as_ptr()) })?;
         // SAFETY: self owns an initialized struct.
@@ -729,13 +771,11 @@ impl WcsParams {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
-    /// values.
+    /// finite values.
     pub fn set_cd(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        check_values(
-            matrix.len(),
-            self.naxis().pow(2),
-            "`cd` needs naxis * naxis values",
-        )?;
+        let keyword = keyword!(cd, "naxis * naxis values");
+        keyword.check_count(matrix.len(), self.naxis().pow(2))?;
+        keyword.check_finite(matrix)?;
         // SAFETY: matrix has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_cd(self.as_mut_ptr(), matrix.as_ptr()) })?;
         // SAFETY: self owns an initialized struct.
@@ -758,13 +798,11 @@ impl WcsParams {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidArgument`] unless there is one value per axis.
+    /// Returns [`Error::InvalidArgument`] unless there is one finite value
+    /// per axis.
     pub fn set_crota(&mut self, angles: &[f64]) -> Result<(), Error> {
-        check_values(
-            angles.len(),
-            self.naxis(),
-            "`crota` needs one value per axis",
-        )?;
+        keyword!(crota).check_count(angles.len(), self.naxis())?;
+        keyword!(crota).check_finite(angles)?;
         // SAFETY: angles has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_crota(self.as_mut_ptr(), angles.as_ptr()) })?;
         // SAFETY: self owns an initialized struct.
@@ -798,18 +836,28 @@ impl WcsParams {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] if an axis number is larger than
-    /// `naxis` or a parameter number larger than 99, and
+    /// `naxis`, a parameter number is larger than 99 or given twice for an
+    /// axis, or a value is not finite, and
     /// [`Error::Allocation`] without memory. The old cards stay in both cases.
     pub fn set_pv(&mut self, cards: &[PvCard]) -> Result<(), Error> {
-        let numbers = cards
-            .iter()
-            .map(|card| self.card_numbers(card.axis, card.index, 0))
-            .collect::<Result<Vec<_>, _>>()?;
+        for card in cards {
+            check(
+                card.axis <= self.naxis(),
+                "`pv` for an axis that does not exist",
+            )?;
+            check(card.index <= MAX_PARAMETER, "`pv` with a number above 99")?;
+            keyword!(pv).check_finite(&[card.value])?;
+        }
+        check(
+            is_unique(cards.iter().map(|card| (card.axis, card.index))),
+            "`pv` gives a parameter twice",
+        )?;
         // SAFETY: self owns an initialized struct.
         if unsafe { native::wcsr_resize_pv(self.as_mut_ptr(), card_count(cards.len())?) } != 0 {
             return Err(Error::Allocation);
         }
-        for ((position, card), (axis, index)) in (0..).zip(cards).zip(numbers) {
+        for (position, card) in (0..).zip(cards) {
+            let (axis, index) = (card.axis as c_int, card.index as c_int);
             // SAFETY: position is below the number of cards just allocated.
             unsafe { native::wcsr_set_pv(self.as_mut_ptr(), position, axis, index, card.value) };
         }
@@ -846,48 +894,48 @@ impl WcsParams {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] if an axis number is not between 1
-    /// and `naxis`, a parameter number is larger than 99 or a value is not a
-    /// FITS keyvalue, and [`Error::Allocation`] without memory. The old cards
-    /// stay in both cases.
+    /// and `naxis`, a parameter number is larger than 99 or given twice for an
+    /// axis, or a value is not a FITS keyvalue, and [`Error::Allocation`]
+    /// without memory. The old cards stay in both cases.
     pub fn set_ps(&mut self, cards: &[PsCard]) -> Result<(), Error> {
+        for card in cards {
+            check(
+                (1..=self.naxis()).contains(&card.axis),
+                "`ps` for an axis that does not exist",
+            )?;
+            check(card.index <= MAX_PARAMETER, "`ps` with a number above 99")?;
+        }
+        check(
+            is_unique(cards.iter().map(|card| (card.axis, card.index))),
+            "`ps` gives a parameter twice",
+        )?;
         let fields = cards
             .iter()
-            .map(|card| {
-                let numbers = self.card_numbers(card.axis, card.index, 1)?;
-                Ok((numbers, ffi::field_from_str::<FIELD>(&card.value)?))
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+            .map(|card| keyword!(ps).field(&card.value))
+            .collect::<Result<Vec<_>, _>>()?;
         // SAFETY: self owns an initialized struct.
         if unsafe { native::wcsr_resize_ps(self.as_mut_ptr(), card_count(cards.len())?) } != 0 {
             return Err(Error::Allocation);
         }
-        for (position, ((axis, index), field)) in (0..).zip(&fields) {
+        for ((position, card), field) in (0..).zip(cards).zip(&fields) {
+            let (axis, index) = (card.axis as c_int, card.index as c_int);
             // SAFETY: position is below the number of cards just allocated,
             // and field has the FIELD characters that the shim copies.
             unsafe {
-                native::wcsr_set_ps(self.as_mut_ptr(), position, *axis, *index, field.as_ptr());
+                native::wcsr_set_ps(self.as_mut_ptr(), position, axis, index, field.as_ptr());
             }
         }
         Ok(())
     }
+}
 
-    /// Check the numbers `i` and `m` of a card, which WCSLIB does not.
-    fn card_numbers(
-        &self,
-        axis: usize,
-        index: usize,
-        first_axis: usize,
-    ) -> Result<(c_int, c_int), Error> {
-        if !(first_axis..=self.naxis()).contains(&axis) {
-            return Err(Error::InvalidArgument(
-                "parameter for an axis that does not exist",
-            ));
-        }
-        if index > 99 {
-            return Err(Error::InvalidArgument("parameter number above 99"));
-        }
-        Ok((axis as c_int, index as c_int))
-    }
+/// Largest parameter number of `PVi_m` and `PSi_m`.
+const MAX_PARAMETER: usize = 99;
+
+/// Whether no axis has the same parameter number twice.
+fn is_unique(numbers: impl Iterator<Item = (usize, usize)>) -> bool {
+    let mut seen = HashSet::new();
+    numbers.into_iter().all(|number| seen.insert(number))
 }
 
 fn card_count(count: usize) -> Result<c_int, Error> {
