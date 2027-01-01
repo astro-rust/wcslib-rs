@@ -7,6 +7,12 @@ fn main() {
     if std::env::var_os("DEP_WCS_FIXES").is_some() {
         println!("cargo::rustc-cfg=wcslib_fixes");
     }
+    // Another crate can turn on the feature of wcslib-src, so the feature of
+    // this crate does not tell which library is linked.
+    println!("cargo::rustc-check-cfg=cfg(wcslib_bundled)");
+    if std::env::var_os("DEP_WCS_BUNDLED").is_some() {
+        println!("cargo::rustc-cfg=wcslib_bundled");
+    }
     // Rustdoc can render the API without linking its C implementation.
     if std::env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;

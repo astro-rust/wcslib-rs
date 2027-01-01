@@ -221,7 +221,8 @@ impl ErrorKind {
 pub enum CoordinateError {
     /// At least one input element is NaN or infinite.
     NonFiniteInput,
-    /// An input world latitude is outside the inclusive range −90° to 90°.
+    /// A world latitude is outside the inclusive range −90° to 90°. It is the
+    /// input, or the result for a pixel beyond a pole of linear axes.
     LatitudeOutOfRange,
     /// WCSLIB rejected one or more elements of this coordinate.
     InvalidCoordinate {

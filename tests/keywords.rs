@@ -215,6 +215,14 @@ fn an_invalid_keyword_changes_nothing() {
 
     let is_invalid = |result| matches!(result, Err(Error::InvalidArgument(_)));
     assert!(is_invalid(params.set_crder(&[None])));
+    assert!(is_invalid(params.set_crder(&[None, Some(f64::NAN)])));
+    time = pih_time();
+    time.timepixr = Some(f64::INFINITY);
+    assert_eq!(
+        params.set_time_keywords(&time),
+        Err(Error::InvalidArgument("`timepixr` needs finite values"))
+    );
+    assert_eq!(params.time_keywords(), TimeKeywords::default());
     assert!(is_invalid(params.set_colax(&[Some(1), Some(0)])));
     assert!(is_invalid(params.set_colnum(Some(1000))));
     assert_eq!(params.colax(), [None; 2]);
@@ -314,8 +322,8 @@ fn celestial_setup_agrees_with_a_standalone_transformation() {
         let mut params = WcsParams::new(2).unwrap();
         params.set_ctype(&["GLON-CAR", "GLAT-CAR"]).unwrap();
         params.set_crval(&crval).unwrap();
-        params.set_lonpole(Some(lonpole));
-        params.set_latpole(latpole);
+        params.set_lonpole(Some(lonpole)).unwrap();
+        params.set_latpole(latpole).unwrap();
         let mut builder = Celestial::builder(ProjectionBuilder::new(ProjectionCode::Car), crval)
             .lonpole(lonpole)
             .latpole(latpole);

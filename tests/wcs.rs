@@ -256,8 +256,8 @@ fn setters_refuse_values_that_wcslib_does_not_check() {
     assert_eq!(params.velref(), 257);
 
     for value in [Some(12.5), None] {
-        params.set_lonpole(value);
-        params.set_equinox(value);
+        params.set_lonpole(value).unwrap();
+        params.set_equinox(value).unwrap();
         assert_eq!([params.lonpole(), params.equinox()], [value; 2]);
     }
     assert!(matches!(WcsParams::new(32), Err(Error::InvalidArgument(_))));
@@ -274,11 +274,11 @@ fn defaults_are_those_of_a_header_without_the_keywords() {
 
     // LATPOLE chooses one of two solutions when CRVAL is on the equator.
     params.set_ctype(&["GLON-CAR", "GLAT-CAR"]).unwrap();
-    params.set_lonpole(Some(0.0));
+    params.set_lonpole(Some(0.0)).unwrap();
     for (latpole, world) in [(None, [10.0, 20.0]), (Some(-90.0), [350.0, -20.0])] {
         let mut params = params.clone();
         if let Some(latpole) = latpole {
-            params.set_latpole(latpole);
+            params.set_latpole(latpole).unwrap();
         }
         let wcs = params.set().unwrap();
         let result = wcs.pixel_to_world(&[10.0, 20.0], FITS).unwrap();
@@ -475,9 +475,9 @@ fn twcs_closure() {
         .set_ctype(&["WAVE-F2W", "XLAT-BON", "TIME-LOG", "XLON-BON"])
         .unwrap();
     params.set_crval(&[0.214982042, -30.0, 1.0, 150.0]).unwrap();
-    params.set_lonpole(Some(150.0));
-    params.set_latpole(999.0);
-    params.set_restfrq(1.42040575e9);
+    params.set_lonpole(Some(150.0)).unwrap();
+    params.set_latpole(999.0).unwrap();
+    params.set_restfrq(1.42040575e9).unwrap();
     params
         .set_pv(
             &[(4, 1, 0.0), (4, 2, 90.0), (2, 1, -30.0)].map(|(axis, index, value)| PvCard {
