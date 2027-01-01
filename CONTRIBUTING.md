@@ -1,4 +1,4 @@
-# Contributing to `wcslib_rust`
+# Contributing to the crate `wcslib`
 
 Feedback on the design, the API and missing functions is welcome, and so are bug
 reports and pull requests. The crate is experimental, so this is a good time to
@@ -8,7 +8,7 @@ repository, all commands and the rules.
 ## Report a problem
 
 Open an issue with a small public or synthetic header, the input, the pixel origin,
-the expected and the actual output, and the result of `wcslib_rust::library()`. If
+the expected and the actual output, and the result of `wcslib::library()`. If
 you can, add the result of another program, such as Astropy. Report a vulnerability
 [in private](SECURITY.md).
 
@@ -23,7 +23,7 @@ cargo test --locked --workspace
 To use the crate before it is on crates.io, name the repository in your `Cargo.toml`:
 
 ```toml
-wcslib_rust = { git = "https://github.com/astro-rust/wcslib-rs" }
+wcslib = { git = "https://github.com/astro-rust/wcslib-rs" }
 ```
 
 ## Open a pull request

@@ -15,7 +15,7 @@ The crate bundles WCSLIB 8.10 with fixes, kept on the branch
 
 The crate `wcslib-src` has the branch as a Git submodule and compiles it. The
 version number of the library stays 8.10, so it does not tell whether a library
-has the fixes. In Rust, `wcslib_rust::library().bundled` tells whether the bundled
+has the fixes. In Rust, `wcslib::library().bundled` tells whether the bundled
 library is in use.
 
 ## Use a system library
@@ -36,10 +36,10 @@ make && make install
 The crate is tested without `WCSTRIG_MACRO`.
 
 Turn off the bundled library in the `Cargo.toml` of your program. Every crate that
-depends on `wcslib_rust` has to do so.
+depends on the crate `wcslib` has to do so.
 
 ```toml
-wcslib_rust = { version = "0.1", default-features = false }
+wcslib = { version = "0.1", default-features = false }
 ```
 
 Then build your program. The second variable confirms the fixes.

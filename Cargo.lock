@@ -31,17 +31,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "wcslib"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "wcslib-src",
+]
+
+[[package]]
 name = "wcslib-src"
 version = "0.1.0"
 dependencies = [
  "cc",
  "pkg-config",
-]
-
-[[package]]
-name = "wcslib_rust"
-version = "0.1.0"
-dependencies = [
- "cc",
- "wcslib-src",
 ]

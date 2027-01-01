@@ -11,8 +11,8 @@
 //! coordinates of the projection.
 //!
 //! ```
-//! use wcslib_rust::celestial::Celestial;
-//! use wcslib_rust::projection::ProjectionCode;
+//! use wcslib::celestial::Celestial;
+//! use wcslib::projection::ProjectionCode;
 //!
 //! // A gnomonic projection centred on right ascension 83.6, declination 22.
 //! let celestial = Celestial::new(ProjectionCode::Tan, [83.6, 22.0])?;
@@ -22,7 +22,7 @@
 //! assert!(points.all_valid());
 //! assert!((points.values()[0][0] - 83.6).abs() < 1e-12);
 //! assert!((points.values()[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Not included
@@ -597,10 +597,10 @@ impl Wcs {
     /// [`WcsParams::set_pv`](crate::WcsParams::set_pv).
     ///
     /// ```
-    /// use wcslib_rust::projection::ProjectionCode;
-    /// use wcslib_rust::Wcs;
+    /// use wcslib::projection::ProjectionCode;
+    /// use wcslib::Wcs;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2)
     ///     .ctype(["RA---SIN", "DEC--SIN"])
     ///     .crval([83.0, 22.0])
@@ -640,10 +640,10 @@ impl Wcs {
     /// are not updated.
     ///
     /// ```
-    /// use wcslib_rust::celestial::CelestialRotation;
-    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    /// use wcslib::celestial::CelestialRotation;
+    /// use wcslib::{PixelOrigin, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
     /// params.set_crval(&[266.405, -28.936])?; // Center of the Galaxy, J2000

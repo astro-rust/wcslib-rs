@@ -1,6 +1,6 @@
 //! Builds the bundled WCSLIB, or finds an installed one.
 //!
-//! Metadata for the build script of `wcslib_rust`:
+//! Metadata for the build script of the crate `wcslib`:
 //!
 //! | Variable | Value |
 //! | --- | --- |
@@ -74,7 +74,7 @@ fn find_installed() -> Vec<PathBuf> {
     // The version number does not tell whether a library has the fixes.
     assert!(
         env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1"),
-        "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of \
+        "The crate wcslib needs WCSLIB 8.10 with the fixes of the branch `fixes` of \
          https://github.com/astro-rust/wcslib-mirror, which no WCSLIB release has yet. \
          Use the default feature `bundled`, or install a library built from this branch \
          and set WCSLIB_SYSTEM_HAS_FIXES=1. The commands are in \
@@ -98,12 +98,12 @@ fn build_bundled(root: &Path) -> Vec<PathBuf> {
     let sources = root.join("wcslib/C");
     assert!(
         sources.join("flexed/wcspih.c").is_file(),
-        "The WCSLIB sources are missing. In a clone of wcslib_rust, run \
+        "The WCSLIB sources are missing. In a clone of the repository wcslib-rs, run \
          git submodule update --init"
     );
     assert!(
         root.join("wcslib/FIXES.md").is_file(),
-        "The WCSLIB sources in wcslib-src/wcslib lack the fixes that wcslib_rust needs. \
+        "The WCSLIB sources in wcslib-src/wcslib lack the fixes that the crate wcslib needs. \
          Use the commit of the branch `fixes` that the submodule names."
     );
 

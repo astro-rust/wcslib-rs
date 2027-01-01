@@ -45,9 +45,9 @@ pub(crate) enum Direction {
 /// [`Clone`].
 ///
 /// ```
-/// use wcslib_rust::{PixelOrigin, Wcs, header};
+/// use wcslib::{PixelOrigin, Wcs, header};
 ///
-/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// # fn main() -> Result<(), wcslib::Error> {
 /// let cards = header::cards([
 ///     "CTYPE1  = 'RA---TAN'",
 ///     "CTYPE2  = 'DEC--TAN'",
@@ -225,10 +225,10 @@ impl Wcs {
     /// [`WcsParams::into_wcs`] starts with all checks on.
     ///
     /// ```
-    /// use wcslib_rust::projection::BoundsChecks;
-    /// use wcslib_rust::{PixelOrigin, Wcs};
+    /// use wcslib::projection::BoundsChecks;
+    /// use wcslib::{PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut wcs = Wcs::builder(2).ctype(["RA---CAR", "DEC--CAR"]).build()?;
     /// // 200 degrees from the reference point is beyond the map of the sky.
     /// let pixel = [200.0, 0.0];
@@ -323,9 +323,9 @@ impl Wcs {
     /// pixels.
     ///
     /// ```
-    /// use wcslib_rust::{PixelOrigin, Wcs};
+    /// use wcslib::{PixelOrigin, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let cube = Wcs::builder(3)
     ///     .ctype(["RA---TAN", "DEC--TAN", "FREQ"])
     ///     .crval([83.0, 22.0, 1.4e9])

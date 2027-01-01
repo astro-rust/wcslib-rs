@@ -6,7 +6,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs, header};
+use wcslib::{CelestialWcs, PixelOrigin, Status, Wcs, header};
 
 const ORIGIN: PixelOrigin = PixelOrigin::OneBased;
 const ROWS: [usize; 4] = [1, 10, 1000, 100_000];

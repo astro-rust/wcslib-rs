@@ -52,4 +52,4 @@ flowchart TB
 | [Fixes to WCSLIB](wcslib-fixes.md) are made in C | Other users of WCSLIB can have the fix too | Workarounds in Rust |
 
 Left out are deprecated functions, those for WCSLIB's own structs, and those that
-need CFITSIO or PGPLOT: [the list with reasons](https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html#what-is-wrapped).
+need CFITSIO or PGPLOT: [the list with reasons](https://docs.rs/wcslib/latest/wcslib/guide/index.html#what-is-wrapped).

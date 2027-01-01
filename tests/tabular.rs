@@ -5,11 +5,11 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::cards;
-use wcslib_rust::error::{ErrorKind, Unsupported};
-use wcslib_rust::fix::{FixOptions, Fixer};
-use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::tabular::{TableAxis, Tabular};
-use wcslib_rust::{CelestialWcs, Error, Wcs, WcsParams};
+use wcslib::error::{ErrorKind, Unsupported};
+use wcslib::fix::{FixOptions, Fixer};
+use wcslib::header::{ParseOptions, WcsHeader};
+use wcslib::tabular::{TableAxis, Tabular};
+use wcslib::{CelestialWcs, Error, Wcs, WcsParams};
 
 /// Closure tolerance of WCSLIB's `ttab1.c`.
 const TOLERANCE: f64 = 1e-8;
@@ -278,9 +278,9 @@ fn inconsistent_table_parameters_are_errors() {
 mod header {
     use super::*;
     use common::{keyrec_cards, wcslib_test_text};
-    use wcslib_rust::PixelOrigin;
-    use wcslib_rust::keywords::{PsCard, PvCard};
-    use wcslib_rust::tabular::{TableArray, TableData, TableRequest};
+    use wcslib::PixelOrigin;
+    use wcslib::keywords::{PsCard, PvCard};
+    use wcslib::tabular::{TableArray, TableData, TableRequest};
 
     /// The arrays that WCSLIB's `twcstab.c` writes to its FITS file.
     fn twcstab_array(request: &TableRequest) -> Result<TableData, Error> {

@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROVIDER = "wcslib-src"
-WRAPPER = "wcslib_rust"
+WRAPPER = "wcslib"
 # Written by `cargo package`, different for each commit.
 GENERATED = {".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml"}
 

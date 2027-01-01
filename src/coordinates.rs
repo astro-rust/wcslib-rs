@@ -14,10 +14,10 @@
 //! distortion.
 //!
 //! ```
-//! use wcslib_rust::error::CoordinateError;
-//! use wcslib_rust::{PixelOrigin, Wcs};
+//! use wcslib::error::CoordinateError;
+//! use wcslib::{PixelOrigin, Wcs};
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let wcs = Wcs::builder(2).cdelt([0.5, 2.0]).build()?;
 //! let world = wcs.pixel_to_world(&[10.0, 20.0, f64::NAN, 20.0], PixelOrigin::OneBased)?;
 //! assert!(!world.all_valid());

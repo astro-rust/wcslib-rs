@@ -1,14 +1,14 @@
-# wcslib_rust
+# wcslib
 
 [Documentation](https://github.com/astro-rust/wcslib-rs/blob/main/docs/README.md) ·
-[API](https://docs.rs/wcslib_rust) ·
+[API](https://docs.rs/wcslib) ·
 [Guide][guide] ·
 [Examples](https://github.com/astro-rust/wcslib-rs/tree/main/examples) ·
 [Changes](https://github.com/astro-rust/wcslib-rs/blob/main/CHANGELOG.md)
 
-An experimental Rust wrapper of the C library
-[WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) by Mark Calabretta.
-It converts between the pixels of a FITS image, cube, spectrum or event list and
+The crate `wcslib` is an experimental Rust wrapper of the C library
+[WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) by Mark Calabretta. It
+converts between the pixels of a FITS image, cube, spectrum or event list and
 positions on the sky, frequencies and times.
 
 | | |
@@ -18,9 +18,9 @@ positions on the sky, frequencies and times.
 | License | MIT or Apache-2.0. WCSLIB, linked statically by default, is **LGPL-3.0-or-later**, see [Licenses](#licenses) |
 
 ```rust
-use wcslib_rust::{CelestialWcs, PixelOrigin, header};
+use wcslib::{CelestialWcs, PixelOrigin, header};
 
-fn main() -> Result<(), wcslib_rust::Error> {
+fn main() -> Result<(), wcslib::Error> {
     let cards = header::cards([
         "CTYPE1  = 'RA---TAN'", "CRPIX1  = 100.0", "CRVAL1  = 83.63", "CDELT1  = -0.01",
         "CTYPE2  = 'DEC--TAN'", "CRPIX2  =  50.0", "CRVAL2  = 22.01", "CDELT2  =  0.01",
@@ -40,7 +40,7 @@ reports and pull requests. [How to contribute](https://github.com/astro-rust/wcs
 ## Install
 
 ```sh
-cargo add wcslib_rust
+cargo add wcslib
 ```
 
 You need the latest stable Rust and a C11 compiler. The C source is in the crate
@@ -117,19 +117,19 @@ If you distribute a program with this crate, [section 4 of the
 LGPL](https://www.gnu.org/licenses/lgpl-3.0.html#section4) applies:
 among other things a notice, the license texts, and a way to relink with a modified WCSLIB.
 
-[`CelestialWcs`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.CelestialWcs.html
-[`Wcs`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Wcs.html
-[`Wcs::builder`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Wcs.html#method.builder
-[`WcsParams`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.WcsParams.html
-[`into_wcs`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.WcsParams.html#method.into_wcs
-[`WcsHeader`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/header/struct.WcsHeader.html
-[`Coordinates`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Coordinates.html
-[`Points`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Points.html
-[`Status`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Status.html
-[`AxisSelector`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.AxisSelector.html
-[`Error`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.Error.html
-[`library()`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/fn.library.html
-[`image`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/image/index.html
-[guide]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html
-[`from_header_bytes_lenient`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.CelestialWcs.html#method.from_header_bytes_lenient
-[wrapped]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html#what-is-wrapped
+[`CelestialWcs`]: https://docs.rs/wcslib/latest/wcslib/struct.CelestialWcs.html
+[`Wcs`]: https://docs.rs/wcslib/latest/wcslib/struct.Wcs.html
+[`Wcs::builder`]: https://docs.rs/wcslib/latest/wcslib/struct.Wcs.html#method.builder
+[`WcsParams`]: https://docs.rs/wcslib/latest/wcslib/struct.WcsParams.html
+[`into_wcs`]: https://docs.rs/wcslib/latest/wcslib/struct.WcsParams.html#method.into_wcs
+[`WcsHeader`]: https://docs.rs/wcslib/latest/wcslib/header/struct.WcsHeader.html
+[`Coordinates`]: https://docs.rs/wcslib/latest/wcslib/struct.Coordinates.html
+[`Points`]: https://docs.rs/wcslib/latest/wcslib/struct.Points.html
+[`Status`]: https://docs.rs/wcslib/latest/wcslib/struct.Status.html
+[`AxisSelector`]: https://docs.rs/wcslib/latest/wcslib/enum.AxisSelector.html
+[`Error`]: https://docs.rs/wcslib/latest/wcslib/enum.Error.html
+[`library()`]: https://docs.rs/wcslib/latest/wcslib/fn.library.html
+[`image`]: https://docs.rs/wcslib/latest/wcslib/image/index.html
+[guide]: https://docs.rs/wcslib/latest/wcslib/guide/index.html
+[`from_header_bytes_lenient`]: https://docs.rs/wcslib/latest/wcslib/struct.CelestialWcs.html#method.from_header_bytes_lenient
+[wrapped]: https://docs.rs/wcslib/latest/wcslib/guide/index.html#what-is-wrapped

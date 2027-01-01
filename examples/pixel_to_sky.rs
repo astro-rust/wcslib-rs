@@ -1,6 +1,6 @@
 //! Convert example TAN image pixels to ICRS right ascension and declination.
 
-use wcslib_rust::{CelestialWcs, PixelOrigin, header};
+use wcslib::{CelestialWcs, PixelOrigin, header};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The sample lists one FITS card per line.

@@ -22,10 +22,10 @@
 //! columns of a FITS table.
 //!
 //! ```
-//! use wcslib_rust::keywords::TimeKeywords;
-//! use wcslib_rust::WcsParams;
+//! use wcslib::keywords::TimeKeywords;
+//! use wcslib::WcsParams;
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! let mut params = WcsParams::new(2)?;
 //! params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
 //! params.set_cname(&["Right ascension", "Declination"])?;

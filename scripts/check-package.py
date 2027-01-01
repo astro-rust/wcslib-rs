@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 PROVIDER = "wcslib-src"
-WRAPPER = "wcslib_rust"
+WRAPPER = "wcslib"
 
 
 def require_clean_checkout(root: Path) -> None:
@@ -44,7 +44,7 @@ def package(root: Path, target: Path, name: str, *options: str) -> Path:
         cwd=root,
         check=True,
     )
-    (archive,) = (target / "package").glob(f"{name}-*.crate")
+    (archive,) = (target / "package").glob(f"{name}-[0-9]*.crate")
     return archive
 
 
@@ -132,7 +132,7 @@ dependencies = ["{WRAPPER}"]
     shutil.copy(wrapper / "examples/tan.hdr", root)
     (root / "src").mkdir()
     (root / "src/main.rs").write_text(
-        """use wcslib_rust::{CelestialWcs, PixelOrigin, header};
+        """use wcslib::{CelestialWcs, PixelOrigin, header};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cards = header::cards(include_str!("../tan.hdr").lines())?;

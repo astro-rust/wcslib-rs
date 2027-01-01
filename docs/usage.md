@@ -6,7 +6,7 @@
 without line breaks. For text with one card per line, use `header::cards`.
 
 ```rust
-use wcslib_rust::{CelestialWcs, PixelOrigin, header};
+use wcslib::{CelestialWcs, PixelOrigin, header};
 
 const HEADER: &str = "\
 CTYPE1  = 'RA---TAN'
@@ -18,7 +18,7 @@ CRVAL2  = 22.01
 CDELT1  = -0.01
 CDELT2  = 0.01";
 
-fn main() -> Result<(), wcslib_rust::Error> {
+fn main() -> Result<(), wcslib::Error> {
     let wcs = CelestialWcs::from_header_cards(&header::cards(HEADER.lines())?)?;
 
     // One position, in degrees.
@@ -40,9 +40,9 @@ fn main() -> Result<(), wcslib_rust::Error> {
 ## Cut out a part of an image
 
 ```rust
-use wcslib_rust::{PixelOrigin, Wcs, image::PixelSlice};
+use wcslib::{PixelOrigin, Wcs, image::PixelSlice};
 
-fn main() -> Result<(), wcslib_rust::Error> {
+fn main() -> Result<(), wcslib::Error> {
     let image = Wcs::builder(2)
         .ctype(["RA---TAN", "DEC--TAN"])
         .crpix([512.0, 512.0])
@@ -65,9 +65,9 @@ fn main() -> Result<(), wcslib_rust::Error> {
 ## Use the spectral axis of a cube
 
 ```rust
-use wcslib_rust::{PixelOrigin, Wcs};
+use wcslib::{PixelOrigin, Wcs};
 
-fn main() -> Result<(), wcslib_rust::Error> {
+fn main() -> Result<(), wcslib::Error> {
     let cube = Wcs::builder(3)
         .ctype(["RA---TAN", "DEC--TAN", "FREQ"])
         .cunit(["deg", "deg", "GHz"])
@@ -83,9 +83,9 @@ fn main() -> Result<(), wcslib_rust::Error> {
 ## Repair an old header
 
 ```rust
-use wcslib_rust::{CelestialWcs, header};
+use wcslib::{CelestialWcs, header};
 
-fn main() -> Result<(), wcslib_rust::Error> {
+fn main() -> Result<(), wcslib::Error> {
     let text = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\nRADECSYS= 'FK5'\nCRPIX01 = 64.0";
     let cards = header::cards(text.lines())?;
     let (wcs, repairs) = CelestialWcs::from_header_cards_lenient(&cards)?;

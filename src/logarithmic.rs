@@ -11,14 +11,14 @@
 //! the reference pixel.
 //!
 //! ```
-//! use wcslib_rust::logarithmic;
+//! use wcslib::logarithmic;
 //!
 //! // An energy axis with 1 TeV at the reference pixel
 //! let energy = logarithmic::intermediate_to_world(1.0, &[-1.0, 0.0, 1.0])?;
 //! assert!(energy.all_valid());
 //! assert_eq!(energy.values()[1], 1.0);
 //! assert!((energy.values()[2] - 1f64.exp()).abs() < 1e-15);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! Elements are invalid if the input or the result is not finite, or if WCSLIB

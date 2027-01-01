@@ -2,10 +2,10 @@
 
 mod common;
 
-use wcslib_rust::Error;
-use wcslib_rust::error::CoordinateError;
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::logarithmic::{intermediate_to_world, world_to_intermediate};
+use wcslib::Error;
+use wcslib::error::CoordinateError;
+use wcslib::error::ErrorKind;
+use wcslib::logarithmic::{intermediate_to_world, world_to_intermediate};
 
 #[test]
 fn closure_of_a_logarithmic_axis() {

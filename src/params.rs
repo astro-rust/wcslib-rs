@@ -319,9 +319,9 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// [`Wcs::builder`] is shorter for a new WCS with the common keywords.
 ///
 /// ```
-/// use wcslib_rust::{PixelOrigin, WcsParams};
+/// use wcslib::{PixelOrigin, WcsParams};
 ///
-/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// # fn main() -> Result<(), wcslib::Error> {
 /// let mut params = WcsParams::new(2)?;
 /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
 /// params.set_crpix(&[1.0, 1.0])?;
@@ -745,10 +745,10 @@ impl WcsParams {
     /// The parameters `PVi_m`.
     ///
     /// ```
-    /// use wcslib_rust::WcsParams;
-    /// use wcslib_rust::keywords::PvCard;
+    /// use wcslib::WcsParams;
+    /// use wcslib::keywords::PvCard;
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---COE", "DEC--COE"])?;
     /// // Conic with its standard parallels at 30 and 60 degrees.

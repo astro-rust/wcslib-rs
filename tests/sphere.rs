@@ -1,6 +1,6 @@
 //! Rotations against WCSLIB's `tsph.c`, distances against known geometry.
 
-use wcslib_rust::sphere::{EulerAngles, distance_and_position_angle, offset_by};
+use wcslib::sphere::{EulerAngles, distance_and_position_angle, offset_by};
 
 /// Tolerance of `tsph.c` in degrees of arc.
 const TOLERANCE: f64 = 1.0e-12;

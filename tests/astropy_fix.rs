@@ -7,9 +7,9 @@
 
 use std::{env, process::Command};
 
-use wcslib_rust::fix::{FixOptions, FixOutcome, Fixer};
-use wcslib_rust::units::AmbiguousUnits;
-use wcslib_rust::{Error, WcsParams};
+use wcslib::fix::{FixOptions, FixOutcome, Fixer};
+use wcslib::units::AmbiguousUnits;
+use wcslib::{Error, WcsParams};
 
 fn text(hex: &str) -> String {
     if hex == "-" {

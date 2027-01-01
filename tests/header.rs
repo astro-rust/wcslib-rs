@@ -3,13 +3,13 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
-use wcslib_rust::error::Unsupported;
-use wcslib_rust::header::{
+use wcslib::error::Unsupported;
+use wcslib::header::{
     Columns, FitsValue, KeywordTypes, Location, ParseFlags, ParseOptions, RecordDefect, WcsHeader,
     WriteFlags, WriteOptions, fits_records,
 };
-use wcslib_rust::keywords::PsCard;
-use wcslib_rust::{Alternate, CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
+use wcslib::keywords::PsCard;
+use wcslib::{Alternate, CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
 
 const IMAGE: &str = "NAXIS   = 2\n\
     CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n\

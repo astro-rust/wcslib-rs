@@ -6,7 +6,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use common::{cards, keyrec_cards};
-use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs};
+use wcslib::{CelestialWcs, Error, PixelOrigin, Status, Wcs};
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };

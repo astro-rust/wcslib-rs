@@ -43,9 +43,9 @@ const CHUNK: usize = 1024;
 /// axes.
 ///
 /// ```
-/// use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+/// use wcslib::{CelestialWcs, PixelOrigin, Wcs};
 ///
-/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// # fn main() -> Result<(), wcslib::Error> {
 /// let wcs = CelestialWcs::try_from(
 ///     Wcs::builder(2)
 ///         .ctype(["DEC--TAN", "RA---TAN"])
@@ -202,9 +202,9 @@ impl CelestialWcs {
     /// columns.
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs};
+    /// use wcslib::{CelestialWcs, PixelOrigin, Status, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
     /// let (x, y) = ([0.0, 1.0, 2.0], [0.0, 0.0, 5.0]);
@@ -242,9 +242,9 @@ impl CelestialWcs {
     /// columns.
     ///
     /// ```
-    /// use wcslib_rust::{CelestialWcs, PixelOrigin, Status, Wcs};
+    /// use wcslib::{CelestialWcs, PixelOrigin, Status, Wcs};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.0, 22.0]);
     /// let wcs = CelestialWcs::try_from(wcs.build()?)?;
     /// let (lon, lat) = ([83.0, 263.0], [22.0, -22.0]);

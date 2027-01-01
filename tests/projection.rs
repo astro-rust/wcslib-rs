@@ -2,9 +2,9 @@
 
 mod common;
 
-use wcslib_rust::Error;
-use wcslib_rust::error::ErrorKind;
-use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
+use wcslib::Error;
+use wcslib::error::ErrorKind;
+use wcslib::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
 
 const DEGREE: f64 = 180.0 / std::f64::consts::PI;
 

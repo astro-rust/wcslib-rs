@@ -2,5 +2,5 @@
 //! finds.
 //!
 //! The crate has no items. Use
-//! [`wcslib_rust`](https://docs.rs/wcslib_rust), which wraps the library.
+//! [`wcslib`](https://docs.rs/wcslib), which wraps the library.
 #![no_std]

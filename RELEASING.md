@@ -7,7 +7,7 @@ creates the GitHub release. There is no crates.io token in the repository.
 | Crate | Content |
 | --- | --- |
 | `wcslib-src` | The C source of WCSLIB and its build. Published first, and only if its version is new |
-| `wcslib_rust` | The Rust API. Depends on one exact version of `wcslib-src` |
+| `wcslib` | The Rust API. Depends on one exact version of `wcslib-src` |
 
 **What users get:** source code only. Cargo compiles it on their machine, which needs
 Rust and a C11 compiler. By default it needs neither Flex nor an installed WCSLIB.
@@ -74,7 +74,7 @@ from the workflow.
    ```
 
    If only `wcslib-src` was published, do not repeat the command. Run
-   `cargo publish --locked -p wcslib_rust`.
+   `cargo publish --locked -p wcslib`.
 3. Revoke the token on crates.io.
 4. Make the repository public, at once:
 
@@ -161,7 +161,7 @@ wrapper before `wcslib-src`.
 | Any later job, for a reason outside the code | "Re-run all jobs" on the page of the run. The first job leaves out what is already on crates.io, also when only `wcslib-src` got there |
 | Any later job, because of the code | Correct it in a pull request and take the next version |
 | The documentation on docs.rs | Read the build log there. It builds with Rust nightly, without network. A correction needs a new version |
-| A bad version is out | `cargo yank --version 0.2.0 wcslib_rust`, then release a correction. Programs with a lock file keep the yanked version. To use `cargo yank`, you need a token with the scope `yank` |
+| A bad version is out | `cargo yank --version 0.2.0 wcslib`, then release a correction. Programs with a lock file keep the yanked version. To use `cargo yank`, you need a token with the scope `yank` |
 
 ## How it is protected
 

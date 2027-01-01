@@ -2,14 +2,12 @@
 
 mod common;
 
-use wcslib_rust::distortion::Domain;
-use wcslib_rust::distortion::{
-    AxisDistortion, Distortion, DistortionKind, DistortionParams, Stage,
-};
-use wcslib_rust::error::CoordinateError;
-use wcslib_rust::error::{ErrorKind, LibraryError};
-use wcslib_rust::linear::Linear;
-use wcslib_rust::{Error, PixelOrigin};
+use wcslib::distortion::Domain;
+use wcslib::distortion::{AxisDistortion, Distortion, DistortionKind, DistortionParams, Stage};
+use wcslib::error::CoordinateError;
+use wcslib::error::{ErrorKind, LibraryError};
+use wcslib::linear::Linear;
+use wcslib::{Error, PixelOrigin};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// `tol` in `tlin.c`, in pixels.

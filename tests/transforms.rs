@@ -2,9 +2,9 @@
 mod wcs_checks;
 
 use wcs_checks::{ALTERNATE, FITS, TAN, ZERO, cards, near};
-use wcslib_rust::error::{CoordinateError, LibraryError, Unsupported};
-use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::{CelestialWcs, Error};
+use wcslib::error::{CoordinateError, LibraryError, Unsupported};
+use wcslib::header::{ParseOptions, WcsHeader};
+use wcslib::{CelestialWcs, Error};
 
 #[test]
 fn tan_reference_and_rotation_use_pixel_centers() {

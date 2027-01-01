@@ -19,8 +19,8 @@
 //! # Distortions in a header
 //!
 //! ```
-//! use wcslib_rust::distortion::DistortionKind;
-//! use wcslib_rust::{PixelOrigin, Wcs, header};
+//! use wcslib::distortion::DistortionKind;
+//! use wcslib::{PixelOrigin, Wcs, header};
 //!
 //! let cards = header::cards([
 //!     "NAXIS   = 2",
@@ -45,7 +45,7 @@
 //! let world = wcs.pixel_to_world(&[1.0, 1.0], PixelOrigin::OneBased)?;
 //! let pixel = wcs.world_to_pixel(world.values(), PixelOrigin::OneBased)?;
 //! assert!((pixel.values()[0] - 1.0).abs() < 1e-9);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # A distortion on its own
@@ -55,7 +55,7 @@
 //! it with a linear transformation.
 //!
 //! ```
-//! use wcslib_rust::distortion::*;
+//! use wcslib::distortion::*;
 //!
 //! // x' = x + 1e-5 x^2 on the first of two axes.
 //! let mut params = DistortionParams::new(Stage::Prior, 2);
@@ -69,7 +69,7 @@
 //! assert_eq!(distorted.values(), [100.1, 50.0]);
 //! let original = distortion.undistort(distorted.values())?;
 //! assert!((original.values()[0] - 100.0).abs() < 1e-9);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Points to know
@@ -408,8 +408,8 @@ impl Wcs {
     /// zero.
     ///
     /// ```
-    /// use wcslib_rust::distortion::Domain;
-    /// use wcslib_rust::{PixelOrigin, Wcs, header};
+    /// use wcslib::distortion::Domain;
+    /// use wcslib::{PixelOrigin, Wcs, header};
     ///
     /// let cards = header::cards([
     ///     "CTYPE1  = 'RA---TAN-SIP'",
@@ -429,7 +429,7 @@ impl Wcs {
     /// // x^2 / 100 000 at the last column.
     /// assert!((statistics.axes[0].max - 0.4).abs() < 1e-9);
     /// assert_eq!(statistics.axes[1].max, 0.0);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     ///
     /// # Errors

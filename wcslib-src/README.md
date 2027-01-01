@@ -2,7 +2,7 @@
 
 The C library [WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/) by Mark
 Calabretta, built and linked for the crate
-[`wcslib_rust`](https://github.com/astro-rust/wcslib-rs). Use that crate for a
+[`wcslib`](https://github.com/astro-rust/wcslib-rs). Use that crate for a
 Rust API. This one has none.
 
 | Feature | Library |

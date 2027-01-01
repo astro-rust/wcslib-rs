@@ -134,10 +134,10 @@ impl Wcs {
     /// of the transformation.
     ///
     /// ```
-    /// use wcslib_rust::mixed::{KnownCelestial, KnownPixel, MixedSearch};
-    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    /// use wcslib::mixed::{KnownCelestial, KnownPixel, MixedSearch};
+    /// use wcslib::{PixelOrigin, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(2)?;
     /// params.set_ctype(&["RA---TAN", "DEC--TAN"])?;
     /// params.set_crpix(&[100.5, 100.5])?;

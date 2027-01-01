@@ -8,8 +8,8 @@
 //! the distortions of [`distortion`](crate::distortion).
 //!
 //! ```
-//! use wcslib_rust::linear::Linear;
-//! use wcslib_rust::PixelOrigin;
+//! use wcslib::linear::Linear;
+//! use wcslib::PixelOrigin;
 //!
 //! // Two axes, rotated by 90 degrees, with 0.5 units per pixel.
 //! let linear = Linear::new(&[10.0, 20.0], &[0.0, -1.0, 1.0, 0.0], &[0.5, 0.5])?;
@@ -19,7 +19,7 @@
 //!
 //! let pixel = linear.intermediate_to_pixel(world.values(), PixelOrigin::OneBased)?;
 //! assert_eq!(pixel.values(), [11.0, 22.0]);
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! The intermediate world coordinates of a `Wcs` are also available from
@@ -117,9 +117,9 @@ impl Linear {
     /// `lindist`.
     ///
     /// ```
-    /// use wcslib_rust::distortion::*;
-    /// use wcslib_rust::linear::Linear;
-    /// use wcslib_rust::PixelOrigin;
+    /// use wcslib::distortion::*;
+    /// use wcslib::linear::Linear;
+    /// use wcslib::PixelOrigin;
     ///
     /// let mut params = DistortionParams::new(Stage::Prior, 2);
     /// params.axes[1] = Some(
@@ -133,7 +133,7 @@ impl Linear {
     ///     .with_distortion(Distortion::new(&params)?)?;
     /// let world = linear.pixel_to_intermediate(&[5.0, 10.0], PixelOrigin::OneBased)?;
     /// assert_eq!(world.values(), [10.0, 20.2]);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     ///
     /// # Errors

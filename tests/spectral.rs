@@ -3,12 +3,12 @@
 
 mod common;
 
-use wcslib_rust::error::{CoordinateError, ErrorKind};
-use wcslib_rust::spectral::{
+use wcslib::error::{CoordinateError, ErrorKind};
+use wcslib::spectral::{
     GrismParameters, RestValue, Spectral, SpectralAlgorithm, SpectralAxis, SpectralType,
     SpectralVariable, SpectralVariables, convert, convert_into, translate_aips,
 };
-use wcslib_rust::{Coordinates, Error, Status};
+use wcslib::{Coordinates, Error, Status};
 
 use SpectralVariable::{
     AirWavelength, AngularFrequency, Beta, Energy, Frequency, OpticalVelocity, RadioVelocity,
@@ -33,7 +33,7 @@ fn one(from: SpectralVariable, to: SpectralVariable, rest: RestValue, value: f64
     result.values()[0]
 }
 
-fn library_error<T: std::fmt::Debug>(result: Result<T, Error>) -> wcslib_rust::error::LibraryError {
+fn library_error<T: std::fmt::Debug>(result: Result<T, Error>) -> wcslib::error::LibraryError {
     match result {
         Err(Error::Library(error)) => error,
         other => panic!("expected a library error, got {other:?}"),

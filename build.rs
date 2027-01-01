@@ -36,7 +36,7 @@ fn main() {
              https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library, or use the default \
              feature `bundled`."
         };
-        panic!("could not compile the C part of wcslib_rust. {hint}\n\n{error}");
+        panic!("could not compile the C part of the crate wcslib. {hint}\n\n{error}");
     }
 }
 
@@ -55,7 +55,7 @@ fn compile_shim() -> Result<(), cc::Error> {
             .define("_CRT_DECLARE_NONSTDC_NAMES", "0")
             .define("NO_OLDNAMES", None);
     }
-    compiler.try_compile("wcslib_rust_shim")
+    compiler.try_compile("wcslib_shim")
 }
 
 /// The C files of a directory, in an order that does not depend on the system.

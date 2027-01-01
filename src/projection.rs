@@ -11,7 +11,7 @@
 //! degrees too, unless [`ProjectionBuilder::r0`] changes the scale.
 //!
 //! ```
-//! use wcslib_rust::projection::{Projection, ProjectionCode};
+//! use wcslib::projection::{Projection, ProjectionCode};
 //!
 //! let projection = Projection::new(ProjectionCode::Tan)?;
 //! assert_eq!(projection.name(), "gnomonic");
@@ -25,14 +25,14 @@
 //! let plane = projection.native_to_plane(&[[0.0, -10.0]])?;
 //! assert!(!plane.status()[0].is_valid());
 //! assert!(plane.values()[0][0].is_nan());
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! Projections with parameters take them from FITS `PVi_m` keywords of the
 //! latitude axis:
 //!
 //! ```
-//! use wcslib_rust::projection::{Projection, ProjectionCode};
+//! use wcslib::projection::{Projection, ProjectionCode};
 //!
 //! // Conic equal area with standard parallels at 30 and 60 degrees.
 //! let projection = Projection::builder(ProjectionCode::Coe)
@@ -40,7 +40,7 @@
 //!     .parameter(2, 15.0)
 //!     .build()?;
 //! assert!(projection.is_equiareal());
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Not included
@@ -320,7 +320,7 @@ flags! {
     /// default.
     ///
     /// ```
-    /// use wcslib_rust::projection::BoundsChecks;
+    /// use wcslib::projection::BoundsChecks;
     ///
     /// let checks = BoundsChecks::ALL.without(BoundsChecks::NATIVE_RANGE);
     /// assert!(checks.contains(BoundsChecks::FAR_SIDE));

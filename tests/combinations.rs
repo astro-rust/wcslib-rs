@@ -8,11 +8,11 @@
 mod common;
 
 use common::{cards, keyrec_cards};
-use wcslib_rust::celestial::CelestialRotation;
-use wcslib_rust::keywords::PvCard;
-use wcslib_rust::spectral::SpectralVariable;
-use wcslib_rust::tabular::{TableArray, TableData, TableRequest};
-use wcslib_rust::{AxisSelector, Error, PixelOrigin, Status, Wcs, WcsParams};
+use wcslib::celestial::CelestialRotation;
+use wcslib::keywords::PvCard;
+use wcslib::spectral::SpectralVariable;
+use wcslib::tabular::{TableArray, TableData, TableRequest};
+use wcslib::{AxisSelector, Error, PixelOrigin, Status, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::OneBased;
 /// Speed of light in m/s.

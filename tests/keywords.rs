@@ -5,13 +5,13 @@ mod common;
 mod pih;
 
 use pih::pih_cards;
-use wcslib_rust::celestial::{Celestial, LatpoleUse};
-use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::keywords::{
+use wcslib::celestial::{Celestial, LatpoleUse};
+use wcslib::header::{ParseOptions, WcsHeader};
+use wcslib::keywords::{
     AuxKeywords, MatrixForm, ObserverKeywords, PvCard, SpectralFrameKeywords, TimeKeywords,
 };
-use wcslib_rust::projection::{ProjectionBuilder, ProjectionCode};
-use wcslib_rust::{Error, PixelOrigin, Wcs, WcsParams};
+use wcslib::projection::{ProjectionBuilder, ProjectionCode};
+use wcslib::{Error, PixelOrigin, Wcs, WcsParams};
 
 fn pih(key: char) -> WcsParams {
     WcsHeader::parse_cards(&pih_cards(), &ParseOptions::default())

@@ -10,7 +10,7 @@
 //!   [`translate`].
 //!
 //! ```
-//! use wcslib_rust::units::{AmbiguousUnits, self};
+//! use wcslib::units::{AmbiguousUnits, self};
 //!
 //! let to_si = units::conversion("km/s", "m/s")?;
 //! assert_eq!(to_si.apply(2.5), 2500.0);
@@ -18,7 +18,7 @@
 //! // `parse` and `conversion` accept standard spellings only.
 //! let unit = units::translate("KM/SEC", AmbiguousUnits::KEEP)?;
 //! assert_eq!(unit.unit, "km/s");
-//! # Ok::<(), wcslib_rust::Error>(())
+//! # Ok::<(), wcslib::Error>(())
 //! ```
 //!
 //! # Unit strings
@@ -98,12 +98,12 @@ impl UnitConversion {
 /// `exp()` only to units in `exp()`.
 ///
 /// ```
-/// use wcslib_rust::units;
+/// use wcslib::units;
 ///
 /// // log10 of a frequency in MHz to log10 of the frequency in Hz
 /// let conversion = units::conversion("log(MHz)", "log(Hz)")?;
 /// assert_eq!(conversion.apply(3.0), 9.0);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 ///
 /// # Errors
@@ -178,14 +178,14 @@ impl ParsedUnit {
 /// unit inside: `log(m)^2` is read as `log(m2)`.
 ///
 /// ```
-/// use wcslib_rust::units::{Dimension, self};
+/// use wcslib::units::{Dimension, self};
 ///
 /// let unit = units::parse("mJy/beam")?;
 /// assert!((unit.scale / 1e-29 - 1.0).abs() < 1e-14);
 /// assert_eq!(unit.exponent(Dimension::Mass), 1.0);
 /// assert_eq!(unit.exponent(Dimension::Time), -2.0);
 /// assert_eq!(unit.exponent(Dimension::Beam), -1.0);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 ///
 /// # Errors
@@ -415,7 +415,7 @@ pub struct TranslatedUnit {
 /// A blank after a number or a closing parenthesis means multiplication.
 ///
 /// ```
-/// use wcslib_rust::units::{AmbiguousUnits, self};
+/// use wcslib::units::{AmbiguousUnits, self};
 ///
 /// let unit = units::translate("KM/S", AmbiguousUnits::AS_TIME)?;
 /// assert_eq!(unit.unit, "km/s");
@@ -423,7 +423,7 @@ pub struct TranslatedUnit {
 ///
 /// let unit = units::translate("km/s", AmbiguousUnits::AS_TIME)?;
 /// assert!(!unit.changed && !unit.ambiguous);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 ///
 /// # Errors

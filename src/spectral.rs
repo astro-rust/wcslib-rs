@@ -12,9 +12,9 @@
 //! - [`Wcs::translate_spectral`]: express the spectral axis of a WCS in another variable.
 //!
 //! ```
-//! use wcslib_rust::spectral::{RestValue, Spectral, SpectralType, SpectralVariable, convert};
+//! use wcslib::spectral::{RestValue, Spectral, SpectralType, SpectralVariable, convert};
 //!
-//! # fn main() -> Result<(), wcslib_rust::Error> {
+//! # fn main() -> Result<(), wcslib::Error> {
 //! // The rest wavelength of the 21 cm line
 //! let line = 1.42040575e9;
 //! let wavelength = convert(
@@ -394,7 +394,7 @@ fn direct(from: SpectralVariable, to: SpectralVariable) -> Option<usize> {
 /// [`SpectralVariable::is_velocity`]) needs a rest value. Others ignore it.
 ///
 /// ```
-/// use wcslib_rust::spectral::{RestValue, SpectralVariable, convert};
+/// use wcslib::spectral::{RestValue, SpectralVariable, convert};
 ///
 /// // Redshift of the H-alpha line (656.46 nm in vacuum) seen at 700 nm
 /// let redshift = convert(
@@ -404,7 +404,7 @@ fn direct(from: SpectralVariable, to: SpectralVariable) -> Option<usize> {
 ///     &[700.0e-9],
 /// )?;
 /// assert!((redshift.values()[0] - 0.06632).abs() < 1e-5);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 ///
 /// # Errors
@@ -564,7 +564,7 @@ impl Step {
 /// Wraps `struct spxprm`.
 ///
 /// ```
-/// use wcslib_rust::spectral::{RestValue, SpectralVariable, SpectralVariables};
+/// use wcslib::spectral::{RestValue, SpectralVariable, SpectralVariables};
 ///
 /// let point = SpectralVariables::new(
 ///     SpectralVariable::Velocity,
@@ -579,7 +579,7 @@ impl Step {
 ///         .derivative(SpectralVariable::Frequency, SpectralVariable::Velocity)
 ///         .unwrap();
 /// assert!((width + 4731.0).abs() < 5.0);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[doc(alias = "spxprm")]
 #[derive(Debug, Clone, PartialEq)]
@@ -806,7 +806,7 @@ impl SpectralAlgorithm {
 /// [`SpectralType::new`]. `Display` prints the `CTYPE`.
 ///
 /// ```
-/// use wcslib_rust::spectral::{SpectralAlgorithm, SpectralType, SpectralVariable};
+/// use wcslib::spectral::{SpectralAlgorithm, SpectralType, SpectralVariable};
 ///
 /// let ctype: SpectralType = "ZOPT-F2W".parse()?;
 /// assert_eq!(ctype.variable(), SpectralVariable::Redshift);
@@ -815,7 +815,7 @@ impl SpectralAlgorithm {
 /// assert_eq!(ctype.linear_in(), Some(SpectralVariable::Frequency));
 /// assert!(ctype.requires_rest());
 /// assert_eq!(ctype.to_string(), "ZOPT-F2W");
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SpectralType {
@@ -885,12 +885,12 @@ impl SpectralType {
     /// linear variable. [`SpectralType::reference_from_linear`] is the inverse.
     ///
     /// ```
-    /// use wcslib_rust::spectral::{RestValue, SpectralType};
+    /// use wcslib::spectral::{RestValue, SpectralType};
     ///
     /// let ctype: SpectralType = "WAVE-F2W".parse()?;
     /// let frequency = ctype.reference_to_linear(0.2, RestValue::None)?;
     /// assert!((frequency.value - 1.49896229e9).abs() < 1e-3);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     ///
     /// # Errors
@@ -1111,7 +1111,7 @@ impl SpectralAxis {
     /// a wave variable and a velocity variable.
     ///
     /// ```
-    /// use wcslib_rust::spectral::{RestValue, SpectralAxis, SpectralVariable};
+    /// use wcslib::spectral::{RestValue, SpectralAxis, SpectralVariable};
     ///
     /// let axis = SpectralAxis {
     ///     spectral_type: "FREQ".parse()?,
@@ -1123,7 +1123,7 @@ impl SpectralAxis {
     /// assert_eq!(velocity.spectral_type.to_string(), "VOPT-F2W");
     /// assert!((velocity.crval - 4.3696e6).abs() < 1e3);
     /// assert!(velocity.cdelt < 0.0);
-    /// # Ok::<(), wcslib_rust::Error>(())
+    /// # Ok::<(), wcslib::Error>(())
     /// ```
     ///
     /// # Errors
@@ -1207,13 +1207,13 @@ pub struct AipsTranslation {
 /// `ctype`. Returns `None` if there is nothing to translate.
 ///
 /// ```
-/// use wcslib_rust::spectral::translate_aips;
+/// use wcslib::spectral::translate_aips;
 ///
 /// let velocity = translate_aips("VELO-LSR", 257)?.unwrap();
 /// assert_eq!(velocity.spectral_type.to_string(), "VRAD");
 /// assert_eq!(velocity.specsys.as_deref(), Some("LSRK"));
 /// assert_eq!(translate_aips("VOPT-F2W", 0)?, None);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 ///
 /// # Errors
@@ -1291,7 +1291,7 @@ impl Default for GrismParameters {
 /// `CDELT * (pixel - CRPIX)`, and the spectral variable of its type.
 ///
 /// ```
-/// use wcslib_rust::spectral::{GrismParameters, RestValue, Spectral};
+/// use wcslib::spectral::{GrismParameters, RestValue, Spectral};
 ///
 /// // The grism spectrograph of Figure 5 in WCS Paper III
 /// let grism = GrismParameters {
@@ -1308,7 +1308,7 @@ impl Default for GrismParameters {
 /// assert!(wavelength.all_valid());
 /// // A linear axis would give 512.0 nm.
 /// assert!((wavelength.values()[0] - 529.834e-9).abs() < 1e-12);
-/// # Ok::<(), wcslib_rust::Error>(())
+/// # Ok::<(), wcslib::Error>(())
 /// ```
 #[doc(alias = "spcprm")]
 #[expect(clippy::struct_field_names, reason = "named as its getter")]
@@ -1630,10 +1630,10 @@ impl Wcs {
     /// the axis. They still describe the old variable.
     ///
     /// ```
-    /// use wcslib_rust::spectral::SpectralVariable;
-    /// use wcslib_rust::{PixelOrigin, WcsParams};
+    /// use wcslib::spectral::SpectralVariable;
+    /// use wcslib::{PixelOrigin, WcsParams};
     ///
-    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// # fn main() -> Result<(), wcslib::Error> {
     /// let mut params = WcsParams::new(1)?;
     /// params.set_ctype(&["FREQ"])?;
     /// params.set_crval(&[1.42e9])?;
