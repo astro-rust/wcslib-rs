@@ -5,7 +5,7 @@ use std::ptr::{self, NonNull};
 
 use crate::error::Error;
 use crate::ffi::{self, ShimError};
-use crate::header_parse::{Alternate, ParseFlags};
+use crate::header_parse::{Alternate, ParseFlags, RejectedCard};
 use crate::params::{WcsParams, slice};
 use crate::wcs::Wcs;
 
@@ -62,10 +62,42 @@ impl Wcs {
     header_constructors!(read_wcs);
 }
 
+/// The `ctrl` argument of the parsers to report each rejected card.
+const REPORT: c_int = 2;
+
+/// The `ctrl` argument of the parsers to report each rejected card, and to
+/// remove accepted and rejected ones.
+pub(crate) const REPORT_AND_REMOVE: c_int = -2;
+
+/// Split WCSLIB's report, which has the card and then the reason on a line of
+/// its own: `  Rejected (1), axis number must exceed 0.`
+pub(crate) fn rejected_cards(messages: &str) -> Vec<RejectedCard> {
+    let lines: Vec<&str> = messages.lines().collect();
+    lines
+        .windows(2)
+        .filter_map(|pair| {
+            let (_, reason) = pair[1].strip_prefix("  Rejected (")?.split_once("), ")?;
+            Some(RejectedCard {
+                card: pair[0].trim_end().to_owned(),
+                reason: reason.strip_suffix('.').unwrap_or(reason).to_owned(),
+            })
+        })
+        .collect()
+}
+
 fn read_params(cards: &[[u8; CARD]]) -> Result<WcsParams, Error> {
-    let parsed = parse(cards, ParseFlags::REJECT.native(), 0)?;
+    let flags = ParseFlags::REJECT.native();
+    let parsed = parse(cards, flags, 0)?;
     if parsed.rejected != 0 {
-        return Err(Error::RejectedWcsCards(parsed.rejected));
+        // Parse again for the reasons.
+        let mut rejected = rejected_cards(&parse(cards, flags, REPORT)?.messages);
+        if rejected.is_empty() {
+            return Err(Error::Allocation);
+        }
+        return Err(Error::RejectedWcsCards {
+            count: parsed.rejected,
+            first: rejected.swap_remove(0),
+        });
     }
     let primary = (0..parsed.len())
         .find(|&index| parsed.alternate(index) == Alternate::PRIMARY)
@@ -476,7 +508,8 @@ fn guard_axis_count(card: &[u8; CARD]) -> Result<(), Error> {
     let counts_axes = key == "NAXIS"
         || key
             .strip_prefix("WCSAXES")
-            .is_some_and(|suffix| suffix.len() <= 1);
+            .is_some_and(|suffix| suffix.len() <= 1)
+        || starts_with_number(key, "WCAX");
     let too_many = counts_axes && integer_value(card).is_some_and(|count| count > limit.into())
         || axis_numbers(key)
             .into_iter()
@@ -488,7 +521,8 @@ fn guard_axis_count(card: &[u8; CARD]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Pixel and world axis numbers of up to two digits in an image WCS keyword.
+/// Pixel and world axis numbers in an image WCS keyword. Keywords with two
+/// numbers can have leading zeros, which [`ParseFlags`] accepts.
 fn axis_numbers(key: &str) -> [Option<u32>; 2] {
     const MATRICES: [&str; 2] = ["PC", "CD"];
     const OTHERS: [&str; 19] = [
@@ -497,11 +531,15 @@ fn axis_numbers(key: &str) -> [Option<u32>; 2] {
     ];
     let number = |text: &str| {
         let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-        text[..digits].parse().ok().filter(|_| digits <= 2)
+        text[..digits].parse().ok()
     };
-    let matrix = MATRICES.iter().find_map(|root| key.strip_prefix(root));
-    if let Some((row, column)) = matrix.and_then(|suffix| suffix.split_once('_')) {
-        return [number(row), number(column)];
+    if let Some(suffix) = MATRICES.iter().find_map(|root| key.strip_prefix(root)) {
+        return match suffix.split_once('_') {
+            Some((row, column)) => [number(row), number(column)],
+            // The early form with three digits for each, as in PC001002.
+            None if suffix.len() == 6 => [number(&suffix[..3]), number(&suffix[3..])],
+            None => [None, None],
+        };
     }
     let suffix = OTHERS.iter().find_map(|root| key.strip_prefix(root));
     [suffix.and_then(number), None]

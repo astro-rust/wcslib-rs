@@ -539,7 +539,7 @@ impl WcsHeader {
     /// error.
     #[doc(alias = "wcspih")]
     pub fn parse(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
-        header::parse(cards, options.flags.native(), REPORT_AND_REMOVE).map(Self::new)
+        header::parse(cards, options.flags.native(), header::REPORT_AND_REMOVE).map(Self::new)
     }
 
     /// Parse contiguous 80-byte cards of an image header. See [`Self::parse`].
@@ -580,7 +580,7 @@ impl WcsHeader {
         header::parse_table(
             cards,
             options.flags.native(),
-            REPORT_AND_REMOVE,
+            header::REPORT_AND_REMOVE,
             options.keyword_types.native(),
             options.columns.native()?,
         )
@@ -614,7 +614,7 @@ impl WcsHeader {
                 }
             })
             .collect();
-        let rejected = rejected_cards(&parsed.messages);
+        let rejected = header::rejected_cards(&parsed.messages);
         Self {
             parsed,
             representations,
@@ -756,24 +756,4 @@ impl fmt::Debug for WcsHeader {
             .field("rejected", &self.rejected)
             .finish_non_exhaustive()
     }
-}
-
-/// The `ctrl` argument of the parsers to report each rejected card, and to
-/// remove accepted and rejected ones.
-const REPORT_AND_REMOVE: c_int = -2;
-
-/// Split WCSLIB's report, which has the card and then the reason on a line of
-/// its own: `  Rejected (1), axis number must exceed 0.`
-fn rejected_cards(messages: &str) -> Vec<RejectedCard> {
-    let lines: Vec<&str> = messages.lines().collect();
-    lines
-        .windows(2)
-        .filter_map(|pair| {
-            let (_, reason) = pair[1].strip_prefix("  Rejected (")?.split_once("), ")?;
-            Some(RejectedCard {
-                card: pair[0].trim_end().to_owned(),
-                reason: reason.strip_suffix('.').unwrap_or(reason).to_owned(),
-            })
-        })
-        .collect()
 }

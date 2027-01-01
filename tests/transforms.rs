@@ -206,7 +206,7 @@ fn header_error(header: &str) -> Error {
 }
 
 #[test]
-fn accepts_an_image_extension_and_refuses_a_table_extension() {
+fn accepts_an_image_extension() {
     let image = TAN
         .replace("SIMPLE  =                    T", "XTENSION= 'IMAGE   '")
         .replace("CTYPE1", "PCOUNT  = 0\nGCOUNT  = 1\nCTYPE1");
@@ -215,11 +215,6 @@ fn accepts_an_image_extension_and_refuses_a_table_extension() {
         wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
         [83.0, 22.0],
     );
-    let table = image.replace("IMAGE   ", "BINTABLE");
-    assert!(matches!(
-        header_error(&table),
-        Error::UnsupportedHeader(reason) if reason.contains("image")
-    ));
 }
 
 #[test]
@@ -244,7 +239,7 @@ fn refuses_a_third_image_or_wcs_axis() {
 }
 
 #[test]
-fn refuses_tabular_coordinates_and_image_distortions() {
+fn refuses_tabular_coordinates_and_lookup_distortions() {
     // Without the PS cards, WCSLIB cannot identify the coordinate table.
     let malformed = header_error(&TAN.replace("TAN", "TAB"));
     #[cfg(not(wcslib_fixes))]
@@ -273,11 +268,8 @@ fn refuses_tabular_coordinates_and_image_distortions() {
     ));
 
     for header in [
-        TAN.replace("END", "A_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1E-5\nEND"),
         TAN.replace("END", "CPDIS1  = 'LOOKUP'\nEND"),
         TAN.replace("END", "D2IMDIS1= 'LOOKUP'\nEND"),
-        TAN.replace("TAN", "TAN-SIP"),
-        TAN.replace("TAN", "TPV"),
     ] {
         assert!(matches!(
             header_error(&header),
@@ -299,9 +291,12 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
     assert!(error.to_string().contains("index 1"));
 
     let malformed = TAN.replace("                128.5", "               'text'");
-    assert_eq!(header_error(&malformed), Error::RejectedWcsCards(2));
+    assert!(matches!(
+        header_error(&malformed),
+        Error::RejectedWcsCards { count: 2, .. }
+    ));
 
-    let linear = TAN.replace("RA---TAN", "RA").replace("DEC--TAN", "DEC");
+    let linear = TAN.replace("RA---TAN", "X").replace("DEC--TAN", "Y");
     assert!(matches!(header_error(&linear), Error::UnsupportedHeader(_)));
 
     let error = header_error(&TAN.replace("TAN", "XYZ"));
@@ -413,7 +408,10 @@ fn sets_up_only_the_selected_wcs_and_still_parses_the_whole_header() {
     }
 
     let bad_card = ALTERNATE.replace("CRPIX1A =                64.25", "CRPIX1A = 'bad'");
-    assert_eq!(header_error(&bad_card), Error::RejectedWcsCards(1));
+    assert!(matches!(
+        header_error(&bad_card),
+        Error::RejectedWcsCards { count: 1, .. }
+    ));
 }
 
 #[test]
@@ -431,20 +429,10 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
         let wcs = alternate(&extra_axis, selected).unwrap();
         near(wcs.pixel_to_world(&[pixel], FITS).unwrap()[0].unwrap(), sky);
     }
-    for invalid in ["0", "33", "'two'"] {
-        let header = ALTERNATE.replace(
-            "WCSAXESA=                    2",
-            &format!("WCSAXESA= {invalid}"),
-        );
-        assert_eq!(
-            header_error(&header),
-            Error::UnsupportedHeader("unselected WCS axis count"),
-        );
-    }
 
-    let cube = cards(&ALTERNATE.replace("NAXIS   =                    2", "NAXIS   = 3"));
+    let cube = cards(&ALTERNATE.replace("WCSAXES =                    2", "WCSAXES = 3"));
     assert_eq!(
-        alternate(&cube, 'A').err(),
+        CelestialWcs::from_fits_cards(&cube).err(),
         Some(Error::UnsupportedHeader("expected two image axes")),
     );
 }

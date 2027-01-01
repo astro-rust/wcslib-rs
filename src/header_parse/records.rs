@@ -85,14 +85,13 @@ pub struct FitsRecord {
 ///
 /// # Errors
 ///
-/// Returns an error for cards that are not printable ASCII, features that this
-/// crate does not support, or a failure in WCSLIB. Syntax errors are reported
+/// Returns an error for cards that are not printable ASCII, or a failure in
+/// WCSLIB. Syntax errors are reported
 /// as [`FitsRecord::defects`].
 #[doc(alias = "fitshdr")]
 pub fn fits_records(cards: &[[u8; 80]]) -> Result<Vec<FitsRecord>, Error> {
     ffi::init()?;
     header::check_characters(cards)?;
-    header::guard_cards(cards, super::ParseFlags::NONE.native())?;
     let count = cards.len() as c_int;
     let mut list = ptr::null_mut();
     // SAFETY: count fits in c_int and describes the cards, list is a local
@@ -196,7 +195,9 @@ impl NativeRecord {
 
     fn record(&self) -> FitsRecord {
         // A negative type marks a value that is part of something invalid.
+        let invalid = self.defects & (1 << RecordDefect::Value as u32) != 0;
         let value = match self.kind {
+            _ if invalid => None,
             1 => Some(FitsValue::Logical(self.integer != 0)),
             2 | 3 => Some(FitsValue::Integer(self.integer)),
             4 => Some(FitsValue::LongInteger(

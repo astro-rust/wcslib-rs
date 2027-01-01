@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{cards, keyrec_cards, wcslib_test_file};
+use common::{cards, keyrec_cards, wcslib_test_text};
 #[cfg(wcslib_fixes)]
 use wcslib_rust::header_parse::{Alternate, Columns, KeywordTypes, Location};
 use wcslib_rust::header_parse::{
@@ -11,7 +11,7 @@ use wcslib_rust::header_parse::{
 #[cfg(wcslib_fixes)]
 use wcslib_rust::header_write::WriteFlags;
 use wcslib_rust::header_write::WriteOptions;
-use wcslib_rust::{Error, PixelOrigin, Wcs, WcsParams};
+use wcslib_rust::{Error, PixelOrigin, PsCard, Wcs, WcsParams};
 
 const IMAGE: &str = "NAXIS   = 2\n\
     CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n\
@@ -21,10 +21,6 @@ const IMAGE: &str = "NAXIS   = 2\n\
 
 fn parse(text: &str, options: &ParseOptions) -> WcsHeader {
     WcsHeader::parse(&cards(text), options).unwrap()
-}
-
-fn output(name: &str) -> String {
-    std::fs::read_to_string(wcslib_test_file(name)).unwrap()
 }
 
 /// The cards of a test header that WCSLIB's programs use.
@@ -163,7 +159,7 @@ fn image_header_of_wcslib() {
         flags = flags.without(ParseFlags::PROJP);
     }
     let header = WcsHeader::parse(&cards, &ParseOptions::relaxed().flags(flags)).unwrap();
-    let expected = output("tpih1.out");
+    let expected = wcslib_test_text("tpih1.out");
 
     let keys: String = header.alternates().map(char::from).collect();
     assert_eq!(keys, " AI");
@@ -190,12 +186,69 @@ fn distorted_headers_keep_their_transform() {
     }
 }
 
+/// Combinations of distortions and projections, of which WCSLIB can write only
+/// some in the form they were given.
+#[cfg(wcslib_fixes)]
+#[test]
+fn combined_distortions_keep_their_transform() {
+    const SIP: &str = "A_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1E-3\nB_0_2   = 1E-3\n";
+    const TPV: &str = "PV1_1   = 1.0\nPV2_1   = 1.0\nPV1_4   = 1.0E-2\n";
+    let image = |ctype: [&str; 2], more: &str| {
+        format!(
+            "NAXIS   = 2\nCTYPE1  = '{}'\nCTYPE2  = '{}'\nCRPIX1  = 50.0\nCRPIX2  = 50.0\n\
+             CD1_1   = -0.01\nCD2_2   = 0.01\nCRVAL1  = 30.0\nCRVAL2  = -30.0\n{more}",
+            ctype[0], ctype[1]
+        )
+    };
+    // TPV as a distortion record, which any projection can have.
+    let records = |first: &str| {
+        let mut text = String::new();
+        for (axis, other) in [(1, 2), (2, 1)] {
+            text += &format!(
+                "CQDIS{axis}  = 'TPV'\nDQ{axis}     = 'NAXES: 2'\nDQ{axis}     = 'AXIS.1: {axis}'\n\
+                 DQ{axis}     = 'AXIS.2: {other}'\nDQ{axis}     = 'TPV.4: 0.01'\n"
+            );
+        }
+        text + first
+    };
+    let linear = "DQ1     = 'TPV.1: 1.0'\nDQ2     = 'TPV.1: 1.0'\n";
+    let tan = ["RA---TAN", "DEC--TAN"];
+    let tpv = ["RA---TPV", "DEC--TPV"];
+    for header in [
+        image(["RA---TAN-SIP", "DEC--TAN-SIP"], SIP),
+        image(["DEC--TAN-SIP", "RA---TAN-SIP"], SIP),
+        image(["RA---SIN-SIP", "DEC--SIN-SIP"], SIP),
+        image(tpv, TPV),
+        image(tpv, "PV2_1   = 0.0\nPV2_2   = 1.0\n"),
+        image(tpv, &format!("{TPV}PROJP2  = 0.1\n")),
+        image(["DEC--TPV", "RA---TPV"], TPV),
+        image(["RA---TPU", "DEC--TPU"], TPV),
+        image(tpv, &format!("{SIP}{TPV}")),
+        image(["DEC--TPV", "RA---TPV"], &format!("{SIP}{TPV}")),
+        image(tan, &records(linear)),
+        image(tan, &records("DQ1     = 'TPV.3: 1.0'\n")),
+        image(tan, &records(&format!("{linear}PV1_3   = 170.0\n"))),
+        image(["RA---SIN", "DEC--SIN"], &records(linear)),
+        "NAXIS   = 3\nCTYPE1  = 'FREQ'\nCTYPE2  = 'RA---TPV'\nCTYPE3  = 'DEC--TPV'\n\
+         CRPIX2  = 50.0\nCRPIX3  = 50.0\nCDELT1  = 1E6\nCDELT2  = -0.01\nCDELT3  = 0.01\n\
+         CRVAL1  = 1E9\nCRVAL2  = 150.0\nCRVAL3  = -30.0\nPV2_4   = 1E-2\n"
+            .into(),
+    ] {
+        let parsed = parse(&header, &ParseOptions::relaxed());
+        assert_eq!(parsed.rejected(), [], "{header}");
+        assert!(parsed.params(' ').unwrap().set().is_ok(), "{header}");
+        check_round_trip(&parsed, |cards| {
+            WcsHeader::parse(cards, &ParseOptions::default()).unwrap()
+        });
+    }
+}
+
 /// `twcslint`: every way to get a card of an image header rejected.
 #[test]
 fn rejected_cards_of_wcslib() {
     let header =
         WcsHeader::parse(&keyrec_cards("wcslint.keyrec"), &ParseOptions::strict()).unwrap();
-    check_rejected(&header, &output("twcslint.out"));
+    check_rejected(&header, &wcslib_test_text("twcslint.out"));
 }
 
 /// `tbth1.c`: image arrays and a pixel list in one table.
@@ -204,7 +257,7 @@ fn rejected_cards_of_wcslib() {
 fn table_header_of_wcslib() {
     let cards = without_comments("bth.keyrec");
     let header = WcsHeader::parse_table(&cards, &ParseOptions::relaxed()).unwrap();
-    let expected = output("tbth1.out");
+    let expected = wcslib_test_text("tbth1.out");
 
     let found: Vec<_> = header
         .representations()
@@ -229,6 +282,8 @@ fn table_header_of_wcslib() {
     check_other_cards(&header, &expected);
     check_values(&header, &expected);
 
+    // The image has only the primary one.
+    assert!(header.alternates().eq([Alternate::PRIMARY]));
     // The lookups find the same structs.
     assert_eq!(header.params(' ').unwrap().naxis(), 4);
     assert_eq!(
@@ -279,6 +334,15 @@ fn selects_columns_and_keyword_types_of_a_table() {
         count(KeywordTypes::IMAGE_ARRAY, Columns::Except(vec![44])),
         Ok(1)
     );
+    let only = ParseOptions::relaxed().keyword_types(KeywordTypes::IMAGE_ARRAY);
+    for (columns, column) in [
+        (Columns::Only(vec![44]), 44),
+        (Columns::Except(vec![44]), 77),
+    ] {
+        let header = WcsHeader::parse_table(&cards, &only.clone().columns(columns)).unwrap();
+        let found = &header.representations()[0].location;
+        assert_eq!(*found, Location::ImageArray { column });
+    }
     assert_eq!(
         count(KeywordTypes::PIXEL_LIST, Columns::Only(vec![8, 9, 10])),
         Ok(1)
@@ -394,14 +458,136 @@ fn levels_treat_nonstandard_cards_as_documented() {
         });
         assert_eq!(actual, expected, "{card}");
         // The short form treats it like the default options.
-        let short = Wcs::from_fits_cards(&cards(&header)).map(|_| ());
-        let accepted = if expected[3] == Accepted {
-            Ok(())
-        } else {
-            Err(Error::RejectedWcsCards(1))
-        };
-        assert_eq!(short, accepted, "{card}");
+        match Wcs::from_fits_cards(&cards(&header)) {
+            Ok(_) => assert_eq!(expected[3], Accepted, "{card}"),
+            Err(Error::RejectedWcsCards { count: 1, first }) => {
+                assert_eq!(expected[3], Rejected, "{card}");
+                assert_eq!(first.card, card);
+                assert!(!first.reason.is_empty());
+            }
+            Err(error) => panic!("{card}: {error}"),
+        }
     }
+}
+
+/// Each flag accepts its extension and no other one does.
+#[cfg(wcslib_fixes)]
+#[test]
+fn parse_flags_accept_one_extension_each() {
+    let image = format!("{IMAGE}CTYPE1A = 'X'\n");
+    let table = "TFIELDS = 3\n1CTYP1  = 'FREQ'\n1CTY1A  = 'X'\n";
+    let parse = |text: &str, flags| {
+        let options = ParseOptions::standard().flags(flags | ParseFlags::REJECT);
+        if text.starts_with("TFIELDS") {
+            WcsHeader::parse_table(&cards(text), &options).unwrap()
+        } else {
+            WcsHeader::parse(&cards(text), &options).unwrap()
+        }
+    };
+    for (flag, base, card) in [
+        (ParseFlags::ALTERNATE_CROTA, &*image, "CROTA2A = 30.0"),
+        (ParseFlags::ALTERNATE_VELREF, &image, "VELREFA = 257"),
+        (ParseFlags::PADDED_CD, &image, "CD001002= 0.5"),
+        (ParseFlags::PADDED_PC, &image, "PC001002= 0.5"),
+        (ParseFlags::PROJP, &image, "PROJP1  = 1.0"),
+        (ParseFlags::LEADING_ZERO_CD, &image, "CD01_02 = 0.5"),
+        (ParseFlags::LEADING_ZERO_PC, &image, "PC01_02 = 0.5"),
+        (ParseFlags::LEADING_ZERO_PV, &image, "PV02_01 = 0.5"),
+        (ParseFlags::LEADING_ZERO_PS, &image, "PS02_01 = 'x'"),
+        (ParseFlags::COLUMN_DATE_OBS, table, "DOBS1   = '2000-01-01'"),
+        (ParseFlags::COLUMN_OBSGEO, table, "OBSGL1  = 1.0"),
+        (ParseFlags::RADECSYS, &image, "RADECSYS= 'FK5'"),
+        (ParseFlags::ALTERNATE_EPOCH, &image, "EPOCHA  = 1950.0"),
+        (ParseFlags::VSOURCE, &image, "VSOURCE = 3.0"),
+        (ParseFlags::DATE_REF, &image, "MJD-REF = 5.0"),
+        (ParseFlags::LONG_KEYWORDS, table, "1CRPX1A = 3.0"),
+        (ParseFlags::COLUMN_AXIS_NAMES, table, "1CNAM1  = 'x'"),
+        (ParseFlags::INHERIT_AUXILIARY, table, "EQUINOX = 2000.0"),
+        (ParseFlags::INHERIT_ALL, table, "CRPIX1  = 3.0"),
+    ] {
+        let text = format!("{base}{card}");
+        assert_eq!(parse(&text, flag).rejected(), [], "{card}");
+        // Inheriting all keywords includes the auxiliary ones.
+        let mut others = ParseFlags::ALL.without(flag);
+        if flag == ParseFlags::INHERIT_AUXILIARY {
+            others = others.without(ParseFlags::INHERIT_ALL);
+        }
+        let header = parse(&text, others);
+        assert_eq!(header.rejected().len(), 1, "{card}");
+        assert_eq!(header.rejected()[0].card, card);
+    }
+}
+
+/// FITS allows `D` in the exponent of a number.
+#[cfg(wcslib_fixes)]
+#[test]
+fn reads_exponents_with_the_letter_d() {
+    let image = "NAXIS   = 1\nCRVAL1  = 1.5D2\nCRPIX1  = -25d-1\nCDELT1  = 3.D+00\n\
+                 MJDREF  = 5.154475D4";
+    let params = WcsParams::from_fits_cards(&cards(image)).unwrap();
+    assert_eq!(
+        (params.crval(), params.crpix(), params.cdelt()),
+        (&[150.0][..], &[-2.5][..], &[3.0][..])
+    );
+    let time = params.time_keywords();
+    assert_eq!((time.mjdrefi, time.mjdreff), (Some(51544.0), Some(0.75)));
+
+    let table = cards("TFIELDS = 1\n1CRVL1  = 1.5D-2");
+    let header = WcsHeader::parse_table(&table, &ParseOptions::default()).unwrap();
+    assert_eq!(header.image_array_params(1, ' ').unwrap().crval(), [0.015]);
+
+    let records = fits_records(&cards("A       = 1.5D2\nB       = (1.5d2, -2.5D-1)")).unwrap();
+    assert_eq!(records[0].value, Some(FitsValue::Float(150.0)));
+    assert_eq!(records[1].value, Some(FitsValue::Complex(150.0, -0.25)));
+}
+
+#[cfg(wcslib_fixes)]
+#[test]
+fn values_out_of_range_are_rejected() {
+    let header = IMAGE.replace("CRPIX1  = 10.0", "CRPIX1  = 1E400");
+    assert!(matches!(
+        Wcs::from_fits_cards(&cards(&header)),
+        Err(Error::RejectedWcsCards { count: 1, first }) if first.card == "CRPIX1  = 1E400"
+    ));
+    let record = &fits_records(&cards("A       = 1E400")).unwrap()[0];
+    assert_eq!(
+        (&record.value, &record.defects[..]),
+        (&None, &[RecordDefect::Value][..])
+    );
+}
+
+/// Some keywords of a digitized sky survey plate do not replace the WCS.
+#[cfg(wcslib_fixes)]
+#[test]
+fn ignores_an_incomplete_plate_solution() {
+    let stray = "PLTRAH  = 5\nCNPIX1  = 1\nAMDX1   = 67.0\nPLATEID = 'A2OP'";
+    let header = parse(&format!("{IMAGE}{stray}"), &ParseOptions::default());
+    let wcs = header.wcs(' ').unwrap();
+    assert_eq!(wcs.crval(), [83.0, 22.0]);
+    assert_eq!(header.other_cards().len(), 5);
+    let alone = parse(&format!("NAXIS   = 2\n{stray}"), &ParseOptions::default());
+    assert_eq!(alone.wcs(' ').err(), Some(Error::NoPrimaryWcs));
+}
+
+#[cfg(wcslib_fixes)]
+#[test]
+fn too_many_axes_are_an_error() {
+    let refused = Some(Error::UnsupportedHeader("more axes than WCSLIB supports"));
+    for card in [
+        "PC1_099 = 1.0",
+        "PC001099= 1.0",
+        "CRPIX40 = 1.0",
+        "WCSAXES = 40",
+    ] {
+        let header = WcsHeader::parse(&cards(card), &ParseOptions::relaxed());
+        assert_eq!(header.err(), refused, "{card}");
+    }
+    let header = WcsHeader::parse_table(&cards("WCAX1   = 99"), &ParseOptions::default());
+    assert_eq!(header.err(), refused);
+    // One axis per column, which only WCSLIB counts.
+    let list: String = (1..=40).map(|n| format!("TCTYP{n:<3}= 'X'\n")).collect();
+    let header = WcsHeader::parse_table(&cards(&list), &ParseOptions::default());
+    assert!(matches!(header, Err(Error::Library(error)) if error.message.contains("axes")));
 }
 
 #[test]
@@ -536,24 +722,30 @@ fn write_flags_choose_the_keywords_of_tables() {
             .map(|card| text(&card[..8]).trim_end().to_owned())
             .collect()
     };
-    let (standard, all) = (keywords(WriteFlags::NONE), keywords(WriteFlags::ALL));
-    for (short, long) in [
-        ("TCTY8P", "TCTYP8P"),
-        ("TP8_9P", "TPC8_9P"),
-        ("TWCS8P", "WCSN8P"),
+    for (flag, short, long, safe) in [
+        (WriteFlags::COLUMN_DATE_OBS, "DATE-OBS", "DOBS8", true),
+        (WriteFlags::LONG_MATRIX, "TP8_9P", "TPC8_9P", true),
+        (WriteFlags::LONG_PARAMETERS, "TV9_3P", "TPV9_3P", true),
+        (WriteFlags::LONG_KEYWORDS, "TCTY8P", "TCTYP8P", true),
+        (WriteFlags::LONG_AXIS_NAMES, "TCNA8P", "TCNAM8P", false),
+        (WriteFlags::PIXEL_LIST_NAME, "TWCS8P", "WCSN8P", false),
     ] {
-        assert!(
-            standard.iter().any(|keyword| keyword == short),
-            "{short} in {standard:?}"
-        );
-        assert!(
-            all.iter().any(|keyword| keyword == long),
-            "{long} in {all:?}"
-        );
+        for (flags, long_form) in [
+            (WriteFlags::NONE, false),
+            (flag, true),
+            (WriteFlags::SAFE, safe),
+            (WriteFlags::ALL.without(flag), false),
+            (WriteFlags::ALL, true),
+        ] {
+            let keywords = keywords(flags);
+            let has = |name| keywords.iter().any(|keyword| keyword == name);
+            assert_eq!(
+                (has(short), has(long)),
+                (!long_form, long_form),
+                "{flags:?}: {short} or {long}"
+            );
+        }
     }
-    let safe = keywords(WriteFlags::SAFE);
-    assert!(safe.iter().any(|keyword| keyword == "TCTYP8P"));
-    assert!(safe.iter().any(|keyword| keyword == "TWCS8P"));
 }
 
 #[test]
@@ -564,11 +756,22 @@ fn quotes_in_text_survive_or_are_refused() {
     let copy = Wcs::from_fits_cards(&wcs.to_header(&WriteOptions::new()).unwrap()).unwrap();
     assert_eq!(copy.wcsname(), "Barnard's star");
 
-    params.set_wcsname(&"'".repeat(68)).unwrap();
-    assert!(matches!(
-        params.set().unwrap().to_header(&WriteOptions::new()),
-        Err(Error::InvalidArgument(_))
-    ));
+    let quotes = "'".repeat(68);
+    let mut name = params.clone();
+    name.set_wcsname(&quotes).unwrap();
+    params
+        .set_ps(&[PsCard {
+            axis: 1,
+            index: 0,
+            value: quotes,
+        }])
+        .unwrap();
+    for params in [name, params] {
+        assert!(matches!(
+            params.set().unwrap().to_header(&WriteOptions::new()),
+            Err(Error::InvalidArgument(_))
+        ));
+    }
 }
 
 /// `tfitshdr.c`: all types of values and syntax errors.
@@ -580,8 +783,12 @@ fn keyword_records_of_wcslib() {
     // The header has cards after END, which the WCS parser refuses.
     assert!(matches!(header, Err(Error::InvalidCard(_))));
 
+    // This function reads also what the WCS parsers refuse.
+    let other = fits_records(&common::cards("D2IMDIS1= 'x'\nNAXIS   = 40")).unwrap();
+    assert_eq!(other[1].value, Some(FitsValue::Integer(40)));
+
     let records = fits_records(&cards).unwrap();
-    let expected = output("tfitshdr.out");
+    let expected = wcslib_test_text("tfitshdr.out");
     let blocks: Vec<&str> = expected
         .lines()
         .skip_while(|line| !line.contains("rejected:"))

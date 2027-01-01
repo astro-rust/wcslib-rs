@@ -174,8 +174,9 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for an unsupported number of digits,
-    /// for text that does not fit on a card because it contains quotes, and if
-    /// only some axes have a column number, and [`Error::Library`] for a failure in WCSLIB.
+    /// for text that does not fit on a card because it contains quotes, for
+    /// values that are infinite or NaN, and if only some axes have a column
+    /// number, and [`Error::Library`] for a failure in WCSLIB.
     #[doc(alias = "wcshdo")]
     pub fn to_header(&self, options: &WriteOptions) -> Result<Vec<[u8; 80]>, Error> {
         self.write_header(options, |bytes| bytes.as_chunks::<80>().0.to_vec())
@@ -243,9 +244,14 @@ impl Wcs {
         let result = match (status, usize::try_from(count)) {
             (0, Ok(count)) if !cards.is_null() => {
                 // SAFETY: WCSLIB allocated count cards.
-                Ok(convert(unsafe {
-                    std::slice::from_raw_parts(cards.cast::<u8>(), count * 80)
-                }))
+                let bytes = unsafe { std::slice::from_raw_parts(cards.cast::<u8>(), count * 80) };
+                if bytes.as_chunks::<80>().0.iter().any(has_non_finite_value) {
+                    Err(Error::InvalidArgument(
+                        "a value is infinite or NaN, which a FITS header cannot express",
+                    ))
+                } else {
+                    Ok(convert(bytes))
+                }
             }
             (0, _) => Err(Error::Allocation),
             (native::LONG_TEXT, _) => Err(Error::InvalidArgument(
@@ -257,6 +263,32 @@ impl Wcs {
         unsafe { native::wcsr_header_free(cards) };
         result
     }
+}
+
+/// Whether a card has infinity or NaN as its number, also in a record such as
+/// `DP1 = 'TERM.1.COEFF: INF'`.
+///
+/// This covers every number that WCSLIB writes, including those of distortions.
+fn has_non_finite_value(card: &[u8; 80]) -> bool {
+    let Some(value) = str::from_utf8(&card[8..])
+        .ok()
+        .and_then(|field| field.strip_prefix("= "))
+    else {
+        return false;
+    };
+    let value = value.trim_start();
+    let number = match value.strip_prefix('\'') {
+        None => value,
+        Some(record) if card.starts_with(b"DP") || card.starts_with(b"DQ") => {
+            record.split_once(": ").map_or("", |(_, number)| number)
+        }
+        Some(_) => return false,
+    };
+    let number = number
+        .trim_start()
+        .trim_start_matches(['+', '-'])
+        .to_ascii_uppercase();
+    number.starts_with("INF") || number.starts_with("NAN")
 }
 
 mod native {
@@ -277,5 +309,39 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_header_free(cards: *mut c_char);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Error, ErrorKind, Wcs, WcsParams, header_write::WriteOptions};
+
+    #[test]
+    fn failure_of_wcshdo_is_an_error() {
+        // WCSLIB sets up this invalid WCS again, which no public function allows.
+        let mut params = WcsParams::new(2).unwrap();
+        params.set_ctype(&["RA---TAN", "DEC--SIN"]).unwrap();
+        let error = Wcs::from_set_params(params).to_header(&WriteOptions::new());
+        assert!(matches!(
+            error,
+            Err(Error::Library(error))
+                if error.function == "wcshdo" && error.kind == ErrorKind::InconsistentAxisTypes
+        ));
+    }
+
+    #[test]
+    fn finds_numbers_that_are_not_finite() {
+        let card =
+            |text: &str| -> [u8; 80] { format!("{text:80}").into_bytes().try_into().unwrap() };
+        for (text, expected) in [
+            ("CRPIX1  =                INF.0 / comment", true),
+            ("CRPIX1  =                -NAN.0", true),
+            ("DQ1     = 'TPD.FWD.1:                  INF'", true),
+            ("CRPIX1  =                  1.0 / INF", false),
+            ("WCSNAME = 'INF'", false),
+            ("COMMENT INF", false),
+        ] {
+            assert_eq!(super::has_non_finite_value(&card(text)), expected, "{text}");
+        }
     }
 }

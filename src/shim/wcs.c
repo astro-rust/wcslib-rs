@@ -6,6 +6,7 @@
 #include "wcsr.h"
 
 #include <stdlib.h>
+#include <tab.h>
 #include <wcshdr.h>
 #include <wcslimits.h>
 
@@ -51,6 +52,10 @@ const char *wcsr_wcs_text(int status)
     return status >= 0 && status <= WCSERR_UNSET ? wcs_errmsg[status] : NULL;
 }
 
+// Status of a library with the fixes for an invalid number of axes. Other
+// versions of wcshdr.h do not define its name, WCSHDRERR_BAD_NAXIS.
+enum { BAD_NAXIS = 6 };
+
 int wcsr_wcshdr_kind(int status)
 {
     switch (status) {
@@ -59,6 +64,7 @@ int wcsr_wcshdr_kind(int status)
     case WCSHDRERR_MEMORY:
         return WCSR_KIND_MEMORY;
     case WCSHDRERR_BAD_COLUMN:
+    case BAD_NAXIS:
         return WCSR_KIND_INVALID_PARAMETER;
     case WCSHDRERR_PARSER:
         return WCSR_KIND_PARSER;
@@ -71,6 +77,9 @@ int wcsr_wcshdr_kind(int status)
 
 const char *wcsr_wcshdr_text(int status)
 {
+    if (status == BAD_NAXIS) {
+        return "Invalid number of coordinate axes";
+    }
     return status >= 0 && status <= WCSHDRERR_BAD_TABULAR_PARAMS
                ? wcshdr_errmsg[status]
                : NULL;
@@ -133,6 +142,13 @@ int wcsr_copy(const struct wcsprm *source, struct wcsprm **output,
 // Set up in bypass mode: later calls into WCSLIB do not repeat the setup.
 int wcsr_set(struct wcsprm *wcs, struct wcsr_error *error)
 {
+    // wcstab() copied these when it derived the tables.
+    for (int itab = 0; itab < wcs->ntab; ++itab) {
+        struct tabprm *tab = wcs->tab + itab;
+        for (int m = 0; m < tab->M; ++m) {
+            tab->crval[m] = wcs->crval[tab->map[m]];
+        }
+    }
     wcs->flag = 1;
     int status = wcsset(wcs);
     if (status) {
