@@ -410,14 +410,8 @@ impl WcsParams {
         wcsr_set_cname
     );
     axis_optional_doubles!(
-        /// Random errors `CRDERi` of the world coordinates, in the units
-        /// `CUNITi`.
-        ///
-        /// [`Self::set`] converts them together with `CRVALi`.
-        #[cfg_attr(
-            not(wcslib_fixes),
-            doc = "The linked WCSLIB does not: the errors keep the unit of the header."
-        )]
+        /// Random errors `CRDERi` of the world coordinates. A header gives them
+        /// in the units `CUNITi`.
         #[doc(alias = "CRDER")]
         crder,
         set_crder,
@@ -434,7 +428,10 @@ impl WcsParams {
         wcsr_set_csyer
     );
     axis_optional_doubles!(
-        /// Times `CZPHSi` at the zero point of phase axes.
+        /// Times `CZPHSi` at the zero point of phase axes, relative to the
+        /// reference time and in the unit [`TimeKeywords::timeunit`].
+        ///
+        /// [`Self::set`] does not convert them.
         #[doc(alias = "CZPHS")]
         czphs,
         set_czphs,
@@ -442,7 +439,10 @@ impl WcsParams {
         wcsr_set_czphs
     );
     axis_optional_doubles!(
-        /// Periods `CPERIi` of phase axes.
+        /// Periods `CPERIi` of phase axes in the unit
+        /// [`TimeKeywords::timeunit`].
+        ///
+        /// [`Self::set`] does not convert them.
         #[doc(alias = "CPERI")]
         cperi,
         set_cperi,
@@ -575,6 +575,11 @@ impl WcsParams {
 /// The celestial part of a WCS as WCSLIB set it up. See `struct celprm`.
 ///
 /// All angles are in degrees.
+///
+/// `fiducial_point` and `has_offset` have no setters, because `wcsset` always
+/// takes them from the parameters `PVi_0` to `PVi_2` of the longitude axis or
+/// their defaults. Change them with [`WcsParams::set_pv`]. Astropy's `phi0`,
+/// `theta0` and `cel_offset` can be written, but the next setup overwrites them.
 #[doc(alias = "celprm")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CelestialSetup {

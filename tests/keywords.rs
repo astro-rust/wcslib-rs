@@ -5,12 +5,14 @@ mod common;
 mod pih;
 
 use pih::pih_cards;
-use wcslib_rust::celestial::LatpoleUse;
+#[cfg(wcslib_fixes)]
+use wcslib_rust::Wcs;
+use wcslib_rust::celestial::{Celestial, LatpoleUse};
 use wcslib_rust::params_ext::{
-    AuxKeywords, LinearSetup, ObserverKeywords, SpectralFrameKeywords, TimeKeywords,
+    AuxKeywords, CelestialSetup, LinearSetup, ObserverKeywords, SpectralFrameKeywords, TimeKeywords,
 };
-use wcslib_rust::projection::ProjectionCode;
-use wcslib_rust::{Error, MatrixForm, PixelOrigin, WcsParams};
+use wcslib_rust::projection::{ProjectionBuilder, ProjectionCode};
+use wcslib_rust::{Error, MatrixForm, PixelOrigin, PvCard, WcsParams};
 
 fn pih(key: char) -> WcsParams {
     WcsParams::from_fits_cards_with_key(&pih_cards(), key).unwrap()
@@ -289,7 +291,121 @@ fn a_linear_wcs_has_scales_and_no_celestial_values() {
     );
 }
 
-/// Both need a fix of WCSLIB 8.10.
+/// The setup of a whole WCS against a celestial transformation on its own.
+#[test]
+fn celestial_setup_agrees_with_a_standalone_transformation() {
+    use LatpoleUse::{Disambiguation, Specification};
+    // CRVAL, LONPOLE, LATPOLE, PV1_1 and PV1_2 with an offset, use of LATPOLE,
+    // and whether the native and celestial axes coincide.
+    let cases = [
+        ([10.0, 0.0], 0.0, 90.0, None, Disambiguation, true),
+        ([10.0, 40.0], 150.0, 30.0, None, Disambiguation, false),
+        ([10.0, 0.0], 90.0, 45.0, None, Specification, false),
+        (
+            [10.0, 40.0],
+            150.0,
+            30.0,
+            Some([20.0, 5.0]),
+            Disambiguation,
+            false,
+        ),
+    ];
+    for (crval, lonpole, latpole, fiducial, latpole_use, preserves_latitude) in cases {
+        let mut params = WcsParams::new(2).unwrap();
+        params.set_ctype(&["GLON-CAR", "GLAT-CAR"]).unwrap();
+        params.set_crval(&crval).unwrap();
+        params.set_lonpole(Some(lonpole));
+        params.set_latpole(Some(latpole));
+        let mut builder = Celestial::builder(ProjectionBuilder::new(ProjectionCode::Car), crval)
+            .lonpole(lonpole)
+            .latpole(latpole);
+        if let Some([phi0, theta0]) = fiducial {
+            let card = |index, value| PvCard {
+                axis: 1,
+                index,
+                value,
+            };
+            params
+                .set_pv(&[card(0, 1.0), card(1, phi0), card(2, theta0)])
+                .unwrap();
+            builder = builder.phi0(phi0).theta0(theta0).offset(true);
+        }
+        let wcs = params.set().unwrap();
+        let expected = builder.build().unwrap();
+        let actual = wcs.celestial_setup().unwrap();
+        assert_eq!(
+            actual,
+            CelestialSetup {
+                reference: crval,
+                lonpole,
+                latpole: expected.latpole(),
+                latpole_use,
+                fiducial_point: fiducial.unwrap_or([0.0, 0.0]),
+                has_offset: fiducial.is_some(),
+                euler_angles: expected.euler_angles(),
+                preserves_latitude,
+            }
+        );
+        assert_eq!(expected.latpole_use(), latpole_use);
+        assert_eq!(expected.preserves_latitude(), preserves_latitude);
+        assert_eq!(
+            wcs.projection().unwrap().unwrap().offset(),
+            expected.projection().unwrap().offset()
+        );
+    }
+}
+
+#[test]
+fn linear_celestial_axes_have_types_but_no_projection() {
+    let mut params = WcsParams::new(2).unwrap();
+    params.set_ctype(&["DEC", "RA"]).unwrap();
+    let wcs = params.set().unwrap();
+    assert_eq!(
+        [wcs.longitude_axis(), wcs.latitude_axis()],
+        [Some(1), Some(0)]
+    );
+    assert_eq!(
+        [wcs.longitude_type(), wcs.latitude_type()],
+        [Some("RA"), Some("DEC")]
+    );
+    assert_eq!(wcs.celestial_setup(), None);
+    assert!(wcs.projection().unwrap().is_none());
+}
+
+/// WCSLIB applies `CDELT` after a distortion that follows the matrix.
+#[cfg(wcslib_fixes)]
+#[test]
+fn a_sequent_distortion_leaves_the_scales_out_of_the_matrix() {
+    let header = "\
+CTYPE1  = 'RA---TPV'
+CTYPE2  = 'DEC--TPV'
+CRVAL1  = 83.0
+CRVAL2  = 22.0
+CDELT1  = -0.5
+CDELT2  = 0.25
+PV1_1   = 1.0
+PV1_4   = 0.001
+PV2_1   = 1.0
+";
+    let rotation = "PC1_1   = 0.0\nPC1_2   = 2.0\nPC2_1   = -4.0\nPC2_2   = 0.0\n";
+    for (matrix, forward, inverse) in [
+        ("", [1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]),
+        (rotation, [0.0, 2.0, -4.0, 0.0], [0.0, -0.25, 0.5, 0.0]),
+    ] {
+        let cards = common::cards(&format!("{header}{matrix}"));
+        let wcs = Wcs::from_fits_cards(&cards).unwrap();
+        assert_eq!(
+            wcs.linear_setup(),
+            LinearSetup {
+                pixel_to_intermediate: forward.to_vec(),
+                intermediate_to_pixel: inverse.to_vec(),
+                is_unity: matrix.is_empty(),
+                is_affine: false,
+            }
+        );
+    }
+}
+
 #[cfg(wcslib_fixes)]
 #[test]
 fn reads_jdref_and_converts_the_errors_of_an_axis() {
