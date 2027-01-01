@@ -8,6 +8,7 @@ use wcslib_rust::distortion::{
     AxisDistortion, Distortion, DistortionKind, DistortionParams, RecordValue, Stage,
 };
 use wcslib_rust::header_parse::{ParseOptions, WcsHeader};
+use wcslib_rust::header_write::WriteOptions;
 use wcslib_rust::linear::{Domain, Linear, Sampling};
 use wcslib_rust::ops::AxisSelector;
 use wcslib_rust::{CelestialWcs, Error, ErrorKind, LibraryError, PixelOrigin, Wcs};
@@ -513,9 +514,9 @@ fn alternates_with_gaps_keep_their_distortions() {
         }
         header += &format!("DVERR{last}  = 1.5\n");
         let header = cards(&header);
+        let header = WcsHeader::parse(&header, &ParseOptions::default()).unwrap();
         for key in keys.chars() {
-            let wcs = Wcs::from_fits_cards_with_key(&header, key)
-                .unwrap_or_else(|error| panic!("{keys:?} {key:?}: {error}"));
+            let wcs = header.wcs(key).unwrap();
             let found = [wcs.prior_distortion(), wcs.sequent_distortion()]
                 .map(|params| params.map(|params| params.max_correction));
             let expected = (key == last).then_some(1.5);
@@ -549,6 +550,82 @@ fn swapped_axes_keep_every_distortion() {
                 (actual - expected).abs() < 1e-11,
                 "{file}: {actual} {expected}"
             );
+        }
+    }
+}
+
+/// A tangential image with either order of the axes.
+fn oriented(latitude_first: bool, code: &str, more: &[&str]) -> Wcs {
+    let (ctype, crval) = if latitude_first {
+        (["DEC-", "RA--"], [-30.0, 150.0])
+    } else {
+        (["RA--", "DEC-"], [150.0, -30.0])
+    };
+    let mut cards = vec![
+        format!("CTYPE1  = '{}-{code}'", ctype[0]),
+        format!("CTYPE2  = '{}-{code}'", ctype[1]),
+        format!("CRVAL1  = {:.1}", crval[0]),
+        format!("CRVAL2  = {:.1}", crval[1]),
+    ];
+    let linear = ["CRPIX1  = 50.0", "CRPIX2  = 50.0", "CD1_1   = -0.01"];
+    let all = linear.iter().chain(&["CD2_2   = 0.01"]).chain(more);
+    cards.extend(all.map(|&card| card.to_owned()));
+    let cards: Vec<_> = cards
+        .iter()
+        .map(|text| {
+            let mut card = [b' '; 80];
+            card[..text.len()].copy_from_slice(text.as_bytes());
+            card
+        })
+        .collect();
+    Wcs::from_fits_cards(&cards).unwrap()
+}
+
+fn names(cards: &[[u8; 80]], keyword: &str) -> bool {
+    cards
+        .iter()
+        .any(|card| card.starts_with(keyword.as_bytes()))
+}
+
+#[test]
+fn written_headers_keep_the_distortion() {
+    let general_tpv = [
+        "CQDIS1  = 'TPV'",
+        "DQ1     = 'NAXES: 2'",
+        "DQ1     = 'TPV.0: 0.1'",
+        "DQ1     = 'TPV.4: 0.5'",
+        "CQDIS2  = 'TPV'",
+        "DQ2     = 'NAXES: 2'",
+        "DQ2     = 'AXIS.1: 2'",
+        "DQ2     = 'AXIS.2: 1'",
+        "DQ2     = 'TPV.1: 1.0'",
+    ];
+    let sip = ["A_2_0   = 1.0E-3", "B_2_0   = 1.0E-3"];
+    let both = ["PV1_4   = 0.1", sip[0], sip[1]];
+    for (latitude_first, code, more, native) in [
+        (false, "TAN", &sip[..], "A_2_0"),
+        (false, "TPV", &both[..1], "PV1_4"),
+        // A missing TPV.1 is zero, a missing PV1_1 is one.
+        (false, "TAN", &general_tpv[..], "PV1_1"),
+        (false, "TPU", &both[..1], "CPDIS1"),
+        (false, "TPV", &both[..], "CPDIS1"),
+        (true, "TPV", &both[..], "CPDIS1"),
+    ] {
+        let mut wcs = oriented(latitude_first, code, more);
+        let pixel = [20.0, 30.0];
+        let expected = wcs.pixel_to_world(&pixel, FITS).unwrap();
+        let cards = wcs.to_header(&WriteOptions::new()).unwrap();
+        assert!(names(&cards, native), "{code} {native}");
+        wcs.write_distortion_as_tpd().unwrap();
+        let translated = wcs.to_header(&WriteOptions::new()).unwrap();
+        assert!(!names(&translated, "A_2_0") && !names(&translated, "PV1_"));
+        assert!(names(&translated, "CPDIS1") || names(&translated, "CQDIS1"));
+        for cards in [cards, translated] {
+            let again = Wcs::from_fits_cards(&cards).unwrap();
+            let actual = again.pixel_to_world(&pixel, FITS).unwrap();
+            for (actual, expected) in actual.coords.iter().zip(&expected.coords) {
+                assert!((actual - expected).abs() < 1e-12, "{code} {native}");
+            }
         }
     }
 }
