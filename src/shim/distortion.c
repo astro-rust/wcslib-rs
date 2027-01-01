@@ -143,12 +143,10 @@ const char *wcsr_dis_record(const struct disprm *dis, int index, int *axis,
 // Transform count rows. A row that WCSLIB cannot transform, or with input that is
 // not finite, gets NaN and a bit mask in row_status. The caller checks that the
 // output is finite.
-int wcsr_dis_transform(const struct disprm *shared, int inverse, int count,
+int wcsr_dis_transform(struct disprm *dis, int inverse, int count,
                        const double *input, double *output, int *row_status,
                        struct wcsr_error *error)
 {
-    // WCSLIB writes scratch members only.
-    struct disprm *dis = (struct disprm *)shared;
     const int naxis = dis->naxis;
     for (int row = 0; row < count; ++row, input += naxis, output += naxis) {
         int mask = wcsr_mask_not_finite(input, naxis);
@@ -173,12 +171,11 @@ int wcsr_dis_transform(const struct disprm *shared, int inverse, int count,
 }
 
 // max, mean and rms have naxis values for the axes and one for the total.
-int wcsr_dis_warp(const struct disprm *shared, const double *start,
+int wcsr_dis_warp(struct disprm *dis, const double *start,
                   const double *end, const double *step, int *samples,
                   double *max, double *mean, double *rms,
                   struct wcsr_error *error)
 {
-    struct disprm *dis = (struct disprm *)shared;
     const int n = dis->naxis;
     const int status = diswarp(dis, start, end, step, samples, max, max + n,
                                mean, mean + n, rms, rms + n);
@@ -209,7 +206,7 @@ int wcsr_wcs_use_tpd(struct wcsprm *wcs, struct wcsr_error *error)
     return 0;
 }
 
-const struct linprm *wcsr_wcs_lin(const struct wcsprm *wcs)
+struct linprm *wcsr_wcs_lin(struct wcsprm *wcs)
 {
     return &wcs->lin;
 }

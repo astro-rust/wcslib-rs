@@ -300,10 +300,7 @@ pub(crate) fn transform(
     mut call: impl FnMut(&[f64], &mut [f64], &mut [u32]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if output.len() != input.len() || status.len() != input.len() {
-        return Err(Error::invalid(
-            "output",
-            "does not match the length of the input",
-        ));
+        return Err(Error::OUTPUT_LENGTH);
     }
     if input.is_empty() {
         return call(input, output, &mut []);
@@ -328,13 +325,7 @@ pub(crate) fn transform(
             call(&buffer[..input.len()], output, stat)?;
         }
         for (((input, output), status), &stat) in input.iter().zip(output).zip(status).zip(&*stat) {
-            *status = Status::of_input(&[*input]);
-            if status.is_valid() {
-                *status = Status::from_wcslib(u32::from(stat != 0));
-            }
-            if status.is_valid() {
-                *status = Status::of_output(&[*output]);
-            }
+            *status = Status::of_row(&[*input], u32::from(stat != 0), &[*output]);
             if !status.is_valid() {
                 *output = f64::NAN;
             }

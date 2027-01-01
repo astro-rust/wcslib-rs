@@ -175,12 +175,10 @@ const struct disprm *wcsr_lin_distortion(const struct linprm *lin, int sequence)
 // coordinates and those of the caller. A row that WCSLIB cannot transform,
 // or with input that is not finite, gets NaN and a bit mask in row_status. The
 // caller checks that the output is finite.
-int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
+int wcsr_lin_transform(struct linprm *lin, int inverse, int count,
                        double offset, const double *input, double *output,
                        int *row_status, struct wcsr_error *error)
 {
-    // WCSLIB writes scratch members only.
-    struct linprm *lin = (struct linprm *)shared;
     const int naxis = lin->naxis;
     // With a distortion each row can fail, so it needs a call of its own.
     const int rows = lin->affine ? SCRATCH / naxis : 1;
@@ -221,12 +219,11 @@ int wcsr_lin_transform(const struct linprm *shared, int inverse, int count,
 }
 
 // max, mean and rms have naxis values for the axes and one for the total.
-int wcsr_lin_warp(const struct linprm *shared, const double *start,
+int wcsr_lin_warp(struct linprm *lin, const double *start,
                   const double *end, const double *step, int *samples,
                   double *max, double *mean, double *rms,
                   struct wcsr_error *error)
 {
-    struct linprm *lin = (struct linprm *)shared;
     const int n = lin->naxis;
     const int status = linwarp(lin, start, end, step, samples, max, max + n,
                                mean, mean + n, rms, rms + n);

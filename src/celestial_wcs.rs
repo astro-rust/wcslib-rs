@@ -279,10 +279,7 @@ impl CelestialWcs {
             return Err(Error::invalid("input", "needs two columns of one length"));
         }
         if [output[0].len(), output[1].len(), status.len()] != [rows; 3] {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let run = if rows <= SMALL_BATCH {
             Self::transform_column_chunks::<SMALL_BATCH>
@@ -398,10 +395,7 @@ impl CelestialWcs {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if [values.len(), status.len()] != [coords.len(); 2] {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let run = if coords.len() == 1 {
             Self::transform_with_capacity::<1>
@@ -519,10 +513,7 @@ impl RowOrder {
             (false, false) => [a, b],
         };
         // WCSLIB rejects the two axes together.
-        let mut status = Status::from_wcslib(if bits == 0 { 0 } else { 0b11 });
-        if status.is_valid() {
-            status = Status::of_output(&[a, b]);
-        }
+        let mut status = Status::of_result(if bits == 0 { 0 } else { 0b11 }, &[a, b]);
         if !self.inverse && status.is_valid() {
             status = check_latitude(value, Status::latitude_of_output());
         }

@@ -741,10 +741,7 @@ impl Projection {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if output.len() != input.len() || status.len() != input.len() {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let mut points = [[0.0; 2]; CHUNK];
         for ((input, output), status) in input
@@ -843,14 +840,7 @@ pub(crate) fn is_finite(point: &[f64; 2]) -> bool {
 
 /// Status of a transformed point. WCSLIB rejects points as a whole.
 pub(crate) fn point_status(input: &[f64; 2], output: &[f64; 2], stat: c_int) -> Status {
-    let status = Status::of_input(input);
-    if !status.is_valid() {
-        status
-    } else if stat != 0 {
-        Status::from_wcslib(0b11)
-    } else {
-        Status::of_output(output)
-    }
+    Status::of_row(input, if stat == 0 { 0 } else { 0b11 }, output)
 }
 
 /// Copy `input`, with zeros for points that are not finite. The caller marks

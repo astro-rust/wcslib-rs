@@ -150,6 +150,29 @@ impl Status {
         }
     }
 
+    /// Status of a result with the status mask of WCSLIB for its row.
+    #[inline]
+    pub(crate) fn of_result(bits: u32, output: &[f64]) -> Self {
+        if bits == 0 {
+            // For example a table element that is not a number.
+            Self::of_output(output)
+        } else {
+            Self::from_wcslib(bits)
+        }
+    }
+
+    /// Status of a row that was transformed although its input can be NaN or
+    /// infinite. The cause is the first one of input, WCSLIB and output.
+    #[inline]
+    pub(crate) fn of_row(input: &[f64], bits: u32, output: &[f64]) -> Self {
+        let status = Self::of_input(input);
+        if status.is_valid() {
+            Self::of_result(bits, output)
+        } else {
+            status
+        }
+    }
+
     /// The same error for all `naxis` elements of the row.
     pub(crate) const fn for_whole_row(self, naxis: usize) -> Self {
         if self.is_valid() {

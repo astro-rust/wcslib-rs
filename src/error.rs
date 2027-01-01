@@ -157,6 +157,13 @@ impl fmt::Display for Error {
 }
 
 impl Error {
+    /// The output slices of a transform do not fit its input.
+    pub(crate) const OUTPUT_LENGTH: Self =
+        Self::invalid("output", "does not match the length of the input");
+
+    /// The input of a transform ends within a row.
+    pub(crate) const INCOMPLETE_ROW: Self = Self::invalid("input", "is not a whole number of rows");
+
     pub(crate) const fn invalid(what: &'static str, reason: &'static str) -> Self {
         Self::InvalidArgument { what, reason }
     }

@@ -412,13 +412,10 @@ impl Tabular {
     ) -> Result<(), Error> {
         let width = self.width;
         if !input.len().is_multiple_of(width) {
-            return Err(Error::invalid("input", "is not a whole number of rows"));
+            return Err(Error::INCOMPLETE_ROW);
         }
         if output.len() != input.len() || status.len() != input.len() / width {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         // SAFETY: self owns a struct that is set up, with one element per axis
         // that nothing changes while self is borrowed.
@@ -474,11 +471,8 @@ impl Tabular {
                 .zip(status.iter_mut())
                 .zip(&row_status)
             {
-                if status.is_valid() && invalid != 0 {
-                    *status = Status::from_wcslib(all);
-                }
                 if status.is_valid() {
-                    *status = Status::of_output(row);
+                    *status = Status::of_result(if invalid == 0 { 0 } else { all }, row);
                 }
                 if !status.is_valid() {
                     row.fill(f64::NAN);

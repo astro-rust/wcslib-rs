@@ -108,7 +108,7 @@ use std::ptr::NonNull;
 use crate::coordinates::{Coordinates, PixelOrigin, Status};
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError, status_codes};
-use crate::linear;
+use crate::linear::{self, LinearRef};
 use crate::wcs::Wcs;
 
 status_codes!(CODES, wcsr_dis_kind, wcsr_dis_text);
@@ -388,7 +388,7 @@ impl Wcs {
     #[doc(alias = "dispre")]
     #[must_use]
     pub fn prior_distortion(&self) -> Option<DistortionParams> {
-        linear::read_distortion(self.lin_ptr(), Stage::Prior)
+        self.linear_ref().distortion(Stage::Prior)
     }
 
     /// The distortion after the matrix, for example TPV or TNX, or `None`.
@@ -397,7 +397,7 @@ impl Wcs {
     #[doc(alias = "disseq")]
     #[must_use]
     pub fn sequent_distortion(&self) -> Option<DistortionParams> {
-        linear::read_distortion(self.lin_ptr(), Stage::Sequent)
+        self.linear_ref().distortion(Stage::Sequent)
     }
 
     /// Size of the distortion in pixels over a part of the image. Wraps
@@ -417,7 +417,7 @@ impl Wcs {
         domain: &[Domain],
         origin: PixelOrigin,
     ) -> Result<DistortionStatistics, Error> {
-        linear::warp(self.lin_ptr(), domain, origin)
+        self.linear_ref().distortion_statistics(domain, origin)
     }
 
     /// Write the distortions of this value as TPD records in headers, instead
@@ -437,9 +437,10 @@ impl Wcs {
     }
 
     /// The `struct linprm` inside the `struct wcsprm`.
-    pub(crate) fn lin_ptr(&self) -> *const c_void {
-        // SAFETY: self owns a struct that is set up.
-        unsafe { native::wcsr_wcs_lin(self.as_ptr()) }
+    pub(crate) fn linear_ref(&self) -> LinearRef<'_> {
+        // SAFETY: self owns a struct that is set up, and so is its member. The
+        // result borrows self, which is not Sync.
+        unsafe { LinearRef::new(native::wcsr_wcs_lin(self.as_call_ptr())) }
     }
 }
 
@@ -782,7 +783,7 @@ impl Distortion {
             // not Sync, so no other call uses the struct.
             CODES.call(name, |error| unsafe {
                 native::wcsr_dis_transform(
-                    self.as_ptr(),
+                    self.native.as_ptr(),
                     c_int::from(inverse),
                     chunk.rows,
                     chunk.input,
@@ -809,7 +810,7 @@ impl Distortion {
             // naxis + 1 values.
             CODES.call("diswarp", |error| unsafe {
                 native::wcsr_dis_warp(
-                    self.as_ptr(),
+                    self.native.as_ptr(),
                     start.as_ptr(),
                     end.as_ptr(),
                     step.as_ptr(),
@@ -905,7 +906,7 @@ mod native {
             number: *mut f64,
         ) -> *const c_char;
         pub fn wcsr_wcs_use_tpd(wcs: *mut c_void, error: *mut ShimError) -> c_int;
-        pub fn wcsr_wcs_lin(wcs: *const c_void) -> *const c_void;
+        pub fn wcsr_wcs_lin(wcs: *mut c_void) -> *mut c_void;
         pub fn wcsr_dis_new(
             naxis: c_int,
             records: c_int,
@@ -931,7 +932,7 @@ mod native {
         ) -> c_int;
         pub fn wcsr_dis_set(dis: *mut c_void, error: *mut ShimError) -> c_int;
         pub fn wcsr_dis_transform(
-            dis: *const c_void,
+            dis: *mut c_void,
             inverse: c_int,
             count: c_int,
             input: *const f64,
@@ -940,7 +941,7 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_dis_warp(
-            dis: *const c_void,
+            dis: *mut c_void,
             start: *const f64,
             end: *const f64,
             step: *const f64,

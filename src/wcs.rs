@@ -381,7 +381,7 @@ impl Wcs {
             &mut [0.0],
             &mut bits,
         )?;
-        match result_status(&output, bits[0]).error() {
+        match Status::of_result(bits[0], &output).error() {
             None => Ok(output.map(|value| value - after)),
             Some(error) => Err(error.into()),
         }
@@ -537,16 +537,13 @@ impl Wcs {
         let naxis = self.naxis();
         let rows = input.len() / naxis;
         if !input.len().is_multiple_of(naxis) {
-            return Err(Error::invalid("input", "is not a whole number of rows"));
+            return Err(Error::INCOMPLETE_ROW);
         }
         let steps_match = steps.as_ref().is_none_or(|steps| {
             steps.intermediate.len() == input.len() && steps.native.len() == rows
         });
         if output.len() != input.len() || status.len() != rows || !steps_match {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let batch = Batch {
             input,
@@ -630,7 +627,7 @@ impl Wcs {
                 if state.is_valid() {
                     count -= 1;
                     let source = count * naxis..(count + 1) * naxis;
-                    state = result_status(&output[source.clone()], row_status[count]);
+                    state = Status::of_result(row_status[count], &output[source.clone()]);
                     if count != row {
                         output.copy_within(source.clone(), row * naxis);
                         intermediate.copy_within(source, row * naxis);
@@ -712,17 +709,6 @@ impl Wcs {
         unsafe { native::wcsr_last_error(self.as_ptr(), &mut error) };
         let function = if inverse { "wcss2p" } else { "wcsp2s" };
         WCS.error(function, status, &error).into()
-    }
-}
-
-/// Status of a row with this result and this status of WCSLIB.
-fn result_status(output: &[f64], bits: u32) -> Status {
-    let status = Status::from_wcslib(bits);
-    if status.is_valid() {
-        // For example a table element that is not a number.
-        Status::of_output(output)
-    } else {
-        status
     }
 }
 

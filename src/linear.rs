@@ -34,11 +34,12 @@
 
 use std::ffi::{c_int, c_void};
 use std::fmt;
+use std::marker::PhantomData;
 use std::ptr::NonNull;
 
 use crate::coordinates::{Coordinates, PixelOrigin, Status};
 use crate::distortion::{
-    Distortion, DistortionParams, DistortionStatistics, Domain, Stage, sample,
+    Distortion, DistortionParams, DistortionStatistics, Domain, RawStatistics, Stage, sample,
 };
 use crate::error::Error;
 use crate::ffi::{self, ShimError, status_codes};
@@ -167,8 +168,7 @@ impl Linear {
     /// Number of axes.
     #[must_use]
     pub fn naxis(&self) -> usize {
-        // SAFETY: self owns an initialized struct.
-        naxis_of(self.native.as_ptr())
+        self.as_ref().naxis()
     }
 
     /// Reference pixel in FITS pixel coordinates.
@@ -251,14 +251,14 @@ impl Linear {
     #[doc(alias = "dispre")]
     #[must_use]
     pub fn prior_distortion(&self) -> Option<DistortionParams> {
-        read_distortion(self.native.as_ptr(), Stage::Prior)
+        self.as_ref().distortion(Stage::Prior)
     }
 
     /// The distortion after the matrix, or `None`.
     #[doc(alias = "disseq")]
     #[must_use]
     pub fn sequent_distortion(&self) -> Option<DistortionParams> {
-        read_distortion(self.native.as_ptr(), Stage::Sequent)
+        self.as_ref().distortion(Stage::Sequent)
     }
 
     /// Transform pixel to intermediate world coordinates. Wraps `linp2x`.
@@ -374,7 +374,7 @@ impl Linear {
         domain: &[Domain],
         origin: PixelOrigin,
     ) -> Result<DistortionStatistics, Error> {
-        warp(self.native.as_ptr(), domain, origin)
+        self.as_ref().distortion_statistics(domain, origin)
     }
 
     /// Copy the transformation. Wraps `lincpy` and `linset`.
@@ -386,8 +386,7 @@ impl Linear {
     /// Returns an error if WCSLIB cannot allocate or set up the copy.
     #[doc(alias = "lincpy")]
     pub fn try_clone(&self) -> Result<Self, Error> {
-        // SAFETY: self owns an initialized struct.
-        unsafe { Self::copy_from_ptr(self.native.as_ptr()) }
+        self.as_ref().to_linear()
     }
 
     /// WCSLIB's printout of all members, for diagnosis. Wraps `linprt`.
@@ -405,17 +404,10 @@ impl Linear {
         Ok(text)
     }
 
-    /// Copy a valid `struct linprm` and set up the copy.
-    ///
-    /// # Safety
-    ///
-    /// `source` must point to an initialized struct.
-    unsafe fn copy_from_ptr(source: *const c_void) -> Result<Self, Error> {
-        // SAFETY: guaranteed by the caller.
-        let native = CODES.construct("lincpy", |output, error| unsafe {
-            native::wcsr_lin_copy(source, output, error)
-        })?;
-        Ok(Self { native })
+    fn as_ref(&self) -> LinearRef<'_> {
+        // SAFETY: self owns a struct that is set up. The result borrows self,
+        // which is not Sync.
+        unsafe { LinearRef::new(self.native.as_ptr()) }
     }
 }
 
@@ -460,27 +452,58 @@ impl Wcs {
     /// Returns an error if WCSLIB cannot allocate or set up the copy.
     #[doc(alias = "lincpy")]
     pub fn to_linear(&self) -> Result<Linear, Error> {
-        // SAFETY: the struct inside self is initialized.
-        unsafe { Linear::copy_from_ptr(self.lin_ptr()) }
+        self.linear_ref().to_linear()
     }
 }
 
-/// Statistics of the distortions in the initialized `struct linprm`.
-pub(crate) fn warp(
-    lin: *const c_void,
-    domain: &[Domain],
-    origin: PixelOrigin,
-) -> Result<DistortionStatistics, Error> {
-    sample(
-        domain,
-        naxis_of(lin),
-        origin.offset(),
-        |start, end, step, output| {
-            // SAFETY: the callers pass a valid struct. The input arrays have
-            // naxis and the output arrays naxis + 1 values.
+/// A borrowed `struct linprm` that is set up: that of a [`Linear`], or the one
+/// inside a [`Wcs`].
+#[derive(Clone, Copy)]
+pub(crate) struct LinearRef<'a> {
+    native: *mut c_void,
+    owner: PhantomData<&'a ()>,
+}
+
+impl LinearRef<'_> {
+    /// # Safety
+    ///
+    /// `native` must point to a `struct linprm` that is set up and, for the
+    /// lifetime of the result, neither freed nor used by another thread.
+    pub(crate) unsafe fn new(native: *mut c_void) -> Self {
+        Self {
+            native,
+            owner: PhantomData,
+        }
+    }
+
+    fn naxis(self) -> usize {
+        // SAFETY: the struct is valid, see new.
+        usize::try_from(unsafe { native::wcsr_lin_naxis(self.native) }).unwrap_or_default()
+    }
+
+    /// The distortion at `stage`.
+    pub(crate) fn distortion(self, stage: Stage) -> Option<DistortionParams> {
+        // SAFETY: the struct is valid, see new. Its distortions are null or
+        // initialized.
+        unsafe {
+            let distortion = native::wcsr_lin_distortion(self.native, stage.sequence());
+            DistortionParams::read(distortion, stage)
+        }
+    }
+
+    /// Size of the distortions. See [`Wcs::distortion_statistics`].
+    pub(crate) fn distortion_statistics(
+        self,
+        domain: &[Domain],
+        origin: PixelOrigin,
+    ) -> Result<DistortionStatistics, Error> {
+        let call = |start: &[f64], end: &[f64], step: &[f64], output: &mut RawStatistics| {
+            // SAFETY: the struct is valid and used by this call alone, see new.
+            // The input arrays have naxis and the output arrays naxis + 1
+            // values.
             CODES.call("linwarp", |error| unsafe {
                 native::wcsr_lin_warp(
-                    lin,
+                    self.native,
                     start.as_ptr(),
                     end.as_ptr(),
                     step.as_ptr(),
@@ -491,20 +514,18 @@ pub(crate) fn warp(
                     error,
                 )
             })
-        },
-    )
-}
+        };
+        sample(domain, self.naxis(), origin.offset(), call)
+    }
 
-/// The distortion of the initialized `struct linprm` at `stage`.
-pub(crate) fn read_distortion(lin: *const c_void, stage: Stage) -> Option<DistortionParams> {
-    // SAFETY: the callers pass a valid struct, whose distortions are null or
-    // initialized.
-    unsafe { DistortionParams::read(native::wcsr_lin_distortion(lin, stage.sequence()), stage) }
-}
-
-fn naxis_of(lin: *const c_void) -> usize {
-    // SAFETY: the callers pass a valid struct.
-    usize::try_from(unsafe { native::wcsr_lin_naxis(lin) }).unwrap_or_default()
+    /// Copy the struct and set up the copy.
+    fn to_linear(self) -> Result<Linear, Error> {
+        // SAFETY: the struct is valid, see new.
+        let native = CODES.construct("lincpy", |output, error| unsafe {
+            native::wcsr_lin_copy(self.native, output, error)
+        })?;
+        Ok(Linear { native })
+    }
 }
 
 /// Convert a number of elements for WCSLIB.
@@ -541,13 +562,10 @@ pub(crate) fn for_chunks(
     mut call: impl FnMut(Chunk) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !input.len().is_multiple_of(naxis) {
-        return Err(Error::invalid("input", "is not a whole number of rows"));
+        return Err(Error::INCOMPLETE_ROW);
     }
     if output.len() != input.len() || status.len() != input.len() / naxis {
-        return Err(Error::invalid(
-            "output",
-            "does not match the length of the input",
-        ));
+        return Err(Error::OUTPUT_LENGTH);
     }
     let mut row_status = [0; CHUNK];
     let coords = input
@@ -564,13 +582,7 @@ pub(crate) fn for_chunks(
             .chunks_exact(naxis)
             .zip(output.chunks_exact_mut(naxis));
         for (((input, output), status), &bits) in rows.zip(status).zip(&row_status) {
-            *status = Status::of_input(input);
-            if status.is_valid() {
-                *status = Status::from_wcslib(bits.cast_unsigned());
-            }
-            if status.is_valid() {
-                *status = Status::of_output(output);
-            }
+            *status = Status::of_row(input, bits.cast_unsigned(), output);
             if !status.is_valid() {
                 output.fill(f64::NAN);
             }
@@ -613,7 +625,7 @@ mod native {
         pub fn wcsr_lin_is_affine(lin: *const c_void) -> c_int;
         pub fn wcsr_lin_distortion(lin: *const c_void, sequence: c_int) -> *const c_void;
         pub fn wcsr_lin_transform(
-            lin: *const c_void,
+            lin: *mut c_void,
             inverse: c_int,
             count: c_int,
             offset: f64,
@@ -623,7 +635,7 @@ mod native {
             error: *mut ShimError,
         ) -> c_int;
         pub fn wcsr_lin_warp(
-            lin: *const c_void,
+            lin: *mut c_void,
             start: *const f64,
             end: *const f64,
             step: *const f64,

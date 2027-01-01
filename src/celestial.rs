@@ -458,10 +458,7 @@ impl Celestial {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if [output.len(), native.len(), status.len()] != [input.len(); 3] {
-            return Err(Error::invalid(
-                "output",
-                "does not match the length of the input",
-            ));
+            return Err(Error::OUTPUT_LENGTH);
         }
         let mut points = [[0.0; 2]; CHUNK];
         let mut phi = [0.0; CHUNK];
