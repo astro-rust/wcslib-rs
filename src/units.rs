@@ -39,6 +39,7 @@ use std::fmt;
 
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, FIELD, ShimError};
+use crate::flags::flags;
 
 /// Conversion of values from one unit to another.
 ///
@@ -46,6 +47,7 @@ use crate::ffi::{self, FIELD, ShimError};
 /// is nonzero only between logarithmic units, and the power differs from 1
 /// only between `exp()` units. Made by [`conversion`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct UnitConversion {
     /// Factor applied to the value first.
     pub scale: f64,
@@ -133,6 +135,7 @@ pub fn conversion(have: &str, want: &str) -> Result<UnitConversion, Error> {
 
 /// A unit string reduced to canonical units. Made by [`parse`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ParsedUnit {
     /// The function around the unit, as in `log(MHz)`. The scale and the
     /// exponents describe the unit inside.
@@ -152,7 +155,8 @@ impl ParsedUnit {
     /// The base dimensions with nonzero exponents.
     pub fn dimensions(&self) -> impl Iterator<Item = (Dimension, f64)> + '_ {
         Dimension::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .zip(self.exponents)
             .filter(|&(_, exponent)| exponent != 0.0)
     }
@@ -213,7 +217,7 @@ pub fn parse(unit: &str) -> Result<ParsedUnit, Error> {
         1 => Some(UnitFunction::Log10),
         2 => Some(UnitFunction::Ln),
         3 => Some(UnitFunction::Exp),
-        _ => return Err(Error::InvalidArgument("unknown function around the unit")),
+        _ => return Err(Error::invalid("unit", "has an unknown function")),
     };
     Ok(ParsedUnit {
         function,
@@ -317,7 +321,7 @@ pub enum Dimension {
 
 impl Dimension {
     /// All dimensions, in WCSLIB's order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: &'static [Self] = &[
         Self::PlaneAngle,
         Self::SolidAngle,
         Self::Charge,
@@ -361,38 +365,35 @@ impl fmt::Display for Dimension {
     }
 }
 
-/// How [`translate`] reads the letters `S`, `H` and `D`.
-///
-/// Headers often use them for seconds, hours and days, but the standard
-/// defines them as siemens, henry and debye. A field that is `true` selects
-/// the time unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct AmbiguousUnits {
+flags! {
+    /// How [`translate`] reads the letters `S`, `H` and `D`.
+    ///
+    /// Headers often use them for seconds, hours and days, but the standard
+    /// defines them as siemens, henry and debye. A flag selects the time unit.
+    pub struct AmbiguousUnits;
+
     /// Translate `S` to `s`.
-    pub seconds: bool,
+    SECONDS = 0,
     /// Translate `H` to `h`.
-    pub hours: bool,
+    HOURS = 1,
     /// Translate `D` to `d`.
-    pub days: bool,
+    DAYS = 2,
+    ;
+    /// Keep `S`, `H` and `D` as they are. This is the default.
+    KEEP = 0,
+    /// Read `S`, `H` and `D` as seconds, hours and days.
+    AS_TIME = 0b111,
 }
 
-impl AmbiguousUnits {
-    /// Keep `S`, `H` and `D` as they are. This is the default.
-    pub const KEEP: Self = Self {
-        seconds: false,
-        hours: false,
-        days: false,
-    };
-    /// Read `S`, `H` and `D` as seconds, hours and days.
-    pub const AS_TIME: Self = Self {
-        seconds: true,
-        hours: true,
-        days: true,
-    };
+impl Default for AmbiguousUnits {
+    fn default() -> Self {
+        Self::KEEP
+    }
 }
 
 /// Result of [`translate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TranslatedUnit {
     /// The unit string after translation, without superfluous blanks.
     pub unit: String,
@@ -433,16 +434,16 @@ pub struct TranslatedUnit {
 #[doc(alias = "wcsutrne")]
 #[doc(alias = "wcsutrn")]
 pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<TranslatedUnit, Error> {
-    let mut field = ffi::field_from_str::<FIELD>(unit)?;
+    let mut field = ffi::field_from_str::<FIELD>("unit", unit)?;
     ffi::init()?;
     let mut error = ShimError::new();
     // SAFETY: the field has the 72 bytes the shim asks for and is
     // NUL-terminated. A translated name is never longer than the original.
     let status = unsafe {
         native::wcsr_units_translate(
-            ambiguous.seconds.into(),
-            ambiguous.hours.into(),
-            ambiguous.days.into(),
+            ambiguous.contains(AmbiguousUnits::SECONDS).into(),
+            ambiguous.contains(AmbiguousUnits::HOURS).into(),
+            ambiguous.contains(AmbiguousUnits::DAYS).into(),
             field.as_mut_ptr(),
             &mut error,
         )
@@ -469,7 +470,7 @@ pub fn translate(unit: &str, ambiguous: AmbiguousUnits) -> Result<TranslatedUnit
 
 /// Check a unit string for the parser and copy it into a C character array.
 fn unit_field(unit: &str) -> Result<[c_char; FIELD], Error> {
-    ffi::field_from_str(unit)
+    ffi::field_from_str("unit", unit)
 }
 
 fn library_error(function: &'static str, status: c_int, error: ShimError) -> LibraryError {

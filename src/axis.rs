@@ -33,7 +33,7 @@ use std::ffi::c_int;
 use std::ptr::{self, NonNull};
 
 use crate::celestial_wcs::CelestialWcs;
-use crate::error::Error;
+use crate::error::{Error, Unsupported};
 use crate::ffi::{self, FIELD, ShimError};
 use crate::params::{WcsParams, slice};
 use crate::wcs::{Wcs, check_status};
@@ -250,7 +250,7 @@ impl Wcs {
                     continue;
                 }
                 AxisSelector::Axis(axis) if axis >= kinds.len() => {
-                    return Err(Error::InvalidArgument("the WCS has no axis of this index"));
+                    return Err(Error::invalid("axes", "the WCS has no axis of this index"));
                 }
                 AxisSelector::Axis(axis) => axis..axis + 1,
                 _ => 0..kinds.len(),
@@ -270,13 +270,14 @@ impl Wcs {
         // SAFETY: the shim returns a constant.
         let limit = unsafe { native::wcsr_max_axes() };
         if origin.is_empty() {
-            return Err(Error::InvalidArgument("the selection contains no axis"));
+            return Err(Error::invalid("axes", "selects no axis"));
         }
         let count = c_int::try_from(origin.len())
             .ok()
             .filter(|&count| count <= limit)
-            .ok_or(Error::InvalidArgument(
-                "the selection has more axes than WCSLIB supports",
+            .ok_or(Error::invalid(
+                "axes",
+                "selects more axes than WCSLIB supports",
             ))?;
         let mut numbers: Vec<c_int> = origin
             .iter()
@@ -309,14 +310,14 @@ impl Wcs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::UnsupportedHeader`] if the WCS has no celestial axes
+    /// Returns [`Error::Unsupported`] if the WCS has no celestial axes
     /// or [`CelestialWcs`] does not support them, for example with a `-TAB`
     /// lookup table or a `CUBEFACE` axis. Returns [`Error::Library`] if the
     /// sky plane is not separable from the other axes, see [`Wcs::select_axes`].
     #[doc(alias = "WCSSUB_CELESTIAL")]
     pub fn celestial(&self) -> Result<CelestialWcs, Error> {
         if self.longitude_axis().is_none() && self.latitude_axis().is_none() {
-            return Err(Error::UnsupportedHeader("no celestial axes"));
+            return Err(Error::Unsupported(Unsupported::NoCelestialAxes));
         }
         self.select_axes(&[AxisSelector::Celestial])?.0.try_into()
     }
@@ -326,13 +327,13 @@ impl Wcs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::UnsupportedHeader`] if the WCS has no spectral axis,
+    /// Returns [`Error::Unsupported`] if the WCS has no spectral axis,
     /// and [`Error::Library`] if it is not separable from the other axes, see
     /// [`Wcs::select_axes`].
     #[doc(alias = "WCSSUB_SPECTRAL")]
     pub fn spectral(&self) -> Result<Self, Error> {
         if self.spectral_axis().is_none() {
-            return Err(Error::UnsupportedHeader("no spectral axis"));
+            return Err(Error::Unsupported(Unsupported::NoSpectralAxis));
         }
         Ok(self.select_axes(&[AxisSelector::Spectral])?.0)
     }
@@ -347,9 +348,7 @@ impl Wcs {
             {
                 Ok([longitude, latitude])
             }
-            _ => Err(Error::UnsupportedHeader(
-                "expected a projected celestial pair",
-            )),
+            _ => Err(Error::Unsupported(Unsupported::NoProjection)),
         }
     }
 }

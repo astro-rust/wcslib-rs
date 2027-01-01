@@ -8,6 +8,7 @@ mod alternate;
 mod builder;
 mod celestial_wcs;
 mod ffi;
+mod flags;
 mod params;
 mod wcs;
 

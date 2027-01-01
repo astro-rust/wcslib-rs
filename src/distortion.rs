@@ -14,15 +14,15 @@
 //!
 //! WCSLIB does not evaluate the lookup tables of Paper IV
 //! (`CPDISja = 'Lookup'`, `D2IMDISj`). A header that has them is refused with
-//! [`Error::UnsupportedHeader`].
+//! [`Error::Unsupported`].
 //!
 //! # Distortions in a header
 //!
 //! ```
 //! use wcslib_rust::distortion::DistortionKind;
-//! use wcslib_rust::{PixelOrigin, Wcs};
+//! use wcslib_rust::{PixelOrigin, Wcs, header};
 //!
-//! let cards = [
+//! let cards = header::cards([
 //!     "NAXIS   = 2",
 //!     "CTYPE1  = 'RA---TAN-SIP'",
 //!     "CTYPE2  = 'DEC--TAN-SIP'",
@@ -36,12 +36,7 @@
 //!     "A_2_0   = 1.0E-5",
 //!     "B_ORDER = 2",
 //!     "B_0_2   = 2.0E-5",
-//! ]
-//! .map(|text| {
-//!     let mut card = [b' '; 80];
-//!     card[..text.len()].copy_from_slice(text.as_bytes());
-//!     card
-//! });
+//! ])?;
 //! let wcs = Wcs::from_header_cards(&cards)?;
 //! let sip = wcs.prior_distortion().expect("the header has SIP");
 //! assert_eq!(sip.axes[0].as_ref().unwrap().kind, DistortionKind::Sip);
@@ -234,6 +229,7 @@ impl From<f64> for RecordValue {
 /// field name and axis numbers in values are one-based, as in FITS.
 #[derive(Debug, Clone, PartialEq)]
 #[doc(alias = "dpkey")]
+#[non_exhaustive]
 pub struct Record {
     /// Field name, without the keyword.
     pub field: String,
@@ -243,6 +239,7 @@ pub struct Record {
 
 /// Distortion function of one axis with its parameters.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct AxisDistortion {
     /// The function.
     pub kind: DistortionKind,
@@ -291,6 +288,7 @@ impl AxisDistortion {
 /// `struct disprm`.
 #[derive(Debug, Clone, PartialEq)]
 #[doc(alias = "disprm")]
+#[non_exhaustive]
 pub struct DistortionParams {
     /// Place in the chain of transformations.
     pub stage: Stage,
@@ -440,6 +438,7 @@ pub enum Sampling {
 
 /// Range of coordinates on one axis for distortion statistics.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Domain {
     /// First coordinate.
     pub start: f64,
@@ -485,9 +484,7 @@ impl Domain {
         {
             Ok((step, samples))
         } else {
-            Err(Error::InvalidArgument(
-                "a domain for distortion statistics is empty or cannot be sampled",
-            ))
+            Err(Error::invalid("domain", "is empty or cannot be sampled"))
         }
     }
 }
@@ -495,6 +492,7 @@ impl Domain {
 /// Size of a distortion, from the difference between distorted and
 /// undistorted coordinates at each sample.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DistortionStatistics {
     /// Number of samples.
     pub samples: usize,
@@ -506,6 +504,7 @@ pub struct DistortionStatistics {
 
 /// Measures of a set of displacements.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct DistortionMeasures {
     /// Largest absolute value.
     pub max: f64,
@@ -532,7 +531,7 @@ pub(crate) fn sample(
     call: impl FnOnce(&[f64], &[f64], &[f64], &mut RawStatistics) -> Result<(), Error>,
 ) -> Result<DistortionStatistics, Error> {
     if domain.len() != naxis {
-        return Err(Error::InvalidArgument("expected one domain per axis"));
+        return Err(Error::invalid("domain", "needs one element per axis"));
     }
     let mut steps = Vec::with_capacity(naxis);
     let mut samples = 1.0;
@@ -548,7 +547,7 @@ pub(crate) fn sample(
         samples *= count;
     }
     if samples > f64::from(c_int::MAX) {
-        return Err(Error::InvalidArgument("the domain has too many samples"));
+        return Err(Error::invalid("domain", "has too many samples"));
     }
     let start: Vec<f64> = domain.iter().map(|axis| axis.start).collect();
     let end: Vec<f64> = domain.iter().map(|axis| axis.end).collect();
@@ -624,17 +623,17 @@ impl Distortion {
         for (axis, function) in params.axes.iter().enumerate() {
             let Some(function) = function else { continue };
             let axis = linear::count(axis)?;
-            let name = ffi::field_from_str::<FIELD>(function.kind.code())?;
+            let name = ffi::field_from_str::<FIELD>("params", function.kind.code())?;
             names.push((axis, name, function.max_correction));
             for record in &function.records {
-                let field = ffi::field_from_str::<FIELD>(&record.field)?;
+                let field = ffi::field_from_str::<FIELD>("params", &record.field)?;
                 records.push((axis, field, record.value));
             }
         }
 
         let naxis = linear::count(params.axes.len())?;
         if naxis == 0 {
-            return Err(Error::InvalidArgument("a distortion needs an axis"));
+            return Err(Error::invalid("params", "needs at least one axis"));
         }
         // WCSLIB copies the record array, so keep it allocated if empty.
         let capacity = linear::count(records.len().max(1))?;
@@ -826,6 +825,26 @@ impl Distortion {
         })
     }
 
+    /// Copy the distortions. Wraps `discpy` and `disset`.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WCSLIB cannot allocate or set up the copy.
+    #[doc(alias = "discpy")]
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        let mut native = ptr::null_mut();
+        let mut error = ShimError::new();
+        // SAFETY: the shim copies a valid struct and stores the copy.
+        let status = unsafe { native::wcsr_dis_copy(self.as_ptr(), &mut native, &mut error) };
+        check("discpy", status, error)?;
+        Ok(Self {
+            native: NonNull::new(native).ok_or(Error::Allocation)?,
+            stage: self.stage,
+        })
+    }
+
     /// WCSLIB's printout of all members, for diagnosis. Wraps `disprt`.
     ///
     /// The text contains memory addresses and changes between versions.
@@ -848,19 +867,14 @@ impl Distortion {
 }
 
 impl Clone for Distortion {
-    /// Wraps `discpy` and `disset`.
+    /// Deep copy, see [`Distortion::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if WCSLIB cannot allocate the copy.
     fn clone(&self) -> Self {
-        let mut native = ptr::null_mut();
-        let mut error = ShimError::new();
-        // SAFETY: the shim copies a valid struct and stores the copy.
-        let status = unsafe { native::wcsr_dis_copy(self.as_ptr(), &mut native, &mut error) };
-        match (check("discpy", status, error), NonNull::new(native)) {
-            (Ok(()), Some(native)) => Self {
-                native,
-                stage: self.stage,
-            },
-            (result, _) => panic!("could not copy the distortion: {result:?}"),
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the distortion: {error}"))
     }
 }
 

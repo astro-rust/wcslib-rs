@@ -74,8 +74,9 @@ impl Linear {
         ffi::init()?;
         let naxis = crpix.len();
         if naxis == 0 || cdelt.len() != naxis || naxis.checked_mul(naxis) != Some(pc.len()) {
-            return Err(Error::InvalidArgument(
-                "the lengths of crpix, pc and cdelt do not match",
+            return Err(Error::invalid(
+                "crpix, pc, cdelt",
+                "have lengths that do not match",
             ));
         }
         if ![crpix, pc, cdelt]
@@ -83,7 +84,7 @@ impl Linear {
             .flatten()
             .all(|value| value.is_finite())
         {
-            return Err(Error::InvalidArgument("a parameter is not finite"));
+            return Err(Error::invalid("crpix, pc, cdelt", "need finite values"));
         }
         let mut native = ptr::null_mut();
         let mut error = ShimError::new();
@@ -138,8 +139,9 @@ impl Linear {
     )]
     pub fn with_distortion(self, distortion: Distortion) -> Result<Self, Error> {
         if distortion.naxis() != self.naxis() {
-            return Err(Error::InvalidArgument(
-                "the distortion has a different number of axes",
+            return Err(Error::invalid(
+                "distortion",
+                "has a different number of axes",
             ));
         }
         let mut error = ShimError::new();
@@ -372,6 +374,19 @@ impl Linear {
         warp(self.native.as_ptr(), domain, origin)
     }
 
+    /// Copy the transformation. Wraps `lincpy` and `linset`.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WCSLIB cannot allocate or set up the copy.
+    #[doc(alias = "lincpy")]
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns an initialized struct.
+        unsafe { Self::copy_from_ptr(self.native.as_ptr()) }
+    }
+
     /// WCSLIB's printout of all members, for diagnosis. Wraps `linprt`.
     ///
     /// The text contains memory addresses and changes between versions.
@@ -404,13 +419,14 @@ impl Linear {
 }
 
 impl Clone for Linear {
-    /// Wraps `lincpy` and `linset`.
+    /// Deep copy, see [`Linear::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if WCSLIB cannot allocate the copy.
     fn clone(&self) -> Self {
-        // SAFETY: self owns an initialized struct.
-        match unsafe { Self::copy_from_ptr(self.native.as_ptr()) } {
-            Ok(copy) => copy,
-            Err(error) => panic!("could not copy the linear transformation: {error}"),
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the linear transformation: {error}"))
     }
 }
 
@@ -494,7 +510,7 @@ fn naxis_of(lin: *const c_void) -> usize {
 
 /// Convert a number of elements for WCSLIB.
 pub(crate) fn count(count: usize) -> Result<c_int, Error> {
-    c_int::try_from(count).map_err(|_| Error::InvalidArgument("too many elements for WCSLIB"))
+    c_int::try_from(count).map_err(|_| Error::invalid("input", "has too many elements for WCSLIB"))
 }
 
 /// Allocate output for `input` and fill it with `fill`.
@@ -526,13 +542,12 @@ pub(crate) fn for_chunks(
     mut call: impl FnMut(Chunk) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if !input.len().is_multiple_of(naxis) {
-        return Err(Error::InvalidArgument(
-            "the input is not a whole number of coordinate rows",
-        ));
+        return Err(Error::invalid("input", "is not a whole number of rows"));
     }
     if output.len() != input.len() || status.len() != input.len() / naxis {
-        return Err(Error::InvalidArgument(
-            "an output slice does not match the length of the input",
+        return Err(Error::invalid(
+            "output",
+            "does not match the length of the input",
         ));
     }
     let mut row_status = vec![0; status.len().min(CHUNK)];

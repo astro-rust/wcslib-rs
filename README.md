@@ -86,10 +86,10 @@ two valid rows.
 
 ```rust
 use wcslib_rust::error::CoordinateError;
-use wcslib_rust::{CelestialWcs, PixelOrigin};
+use wcslib_rust::{header, CelestialWcs, PixelOrigin};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cards = [
+    let cards = header::cards([
         "SIMPLE  =                    T",
         "BITPIX  =                  -64",
         "NAXIS   =                    2",
@@ -105,12 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "CDELT2  =                0.025",
         "RADESYS = 'ICRS'",
         "END",
-    ]
-    .map(|text| {
-        let mut card = [b' '; 80];
-        card[..text.len()].copy_from_slice(text.as_bytes());
-        card
-    });
+    ])?;
 
     let wcs = CelestialWcs::from_header_cards(&cards)?;
     let origin = PixelOrigin::ZeroBased;

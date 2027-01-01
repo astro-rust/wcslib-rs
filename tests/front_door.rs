@@ -162,7 +162,7 @@ fn one_invalid_point_is_an_error() {
         wcs.world_to_pixel_one([0.0; 1], FITS).err(),
         wcs.world_to_pixel_one([], FITS).err(),
     ] {
-        assert!(matches!(result, Some(Error::InvalidArgument(_))));
+        assert!(matches!(result, Some(Error::InvalidArgument { .. })));
     }
 
     // The same errors as in the rows of a batch.
@@ -202,7 +202,7 @@ fn celestial_wcs_takes_one_sky_position_per_pixel() {
         ["FREQ", "STOKES"],
     ] {
         assert!(
-            matches!(build(ctype), Err(Error::UnsupportedHeader(_))),
+            matches!(build(ctype), Err(Error::Unsupported(_))),
             "{ctype:?}"
         );
     }
@@ -262,12 +262,12 @@ fn distortion_parameters_of_a_tan_projection() {
 #[test]
 fn builder_sets_every_keyword_and_keeps_the_first_error() {
     let pv = PvCard {
-        axis: 2,
+        fits_axis: 2,
         index: 1,
         value: 45.0,
     };
     let ps = PsCard {
-        axis: 1,
+        fits_axis: 1,
         index: 0,
         value: "text".to_owned(),
     };
@@ -308,20 +308,27 @@ fn builder_sets_every_keyword_and_keeps_the_first_error() {
     let error = params.crval([1.0]).alternate('b').build().unwrap_err();
     assert_eq!(
         error,
-        Error::InvalidArgument("`crval` needs one value per axis")
+        Error::InvalidArgument {
+            what: "crval",
+            reason: "needs one value per axis"
+        }
     );
     assert!(matches!(
         Wcs::builder(0).crval([1.0]).build(),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
 }
 
 #[test]
 fn builder_errors_name_the_keyword() {
     let (nan, infinite) = ([1.0, f64::NAN], [f64::INFINITY, 1.0]);
-    let pv = |axis, index, value| PvCard { axis, index, value };
+    let pv = |axis, index, value| PvCard {
+        fits_axis: axis,
+        index,
+        value,
+    };
     let ps = |axis, index, value: &str| PsCard {
-        axis,
+        fits_axis: axis,
         index,
         value: value.to_owned(),
     };
@@ -357,10 +364,10 @@ fn builder_errors_name_the_keyword() {
         ("ps", new().ps([ps(1, 1, &long)])),
         ("ps", new().ps([ps(1, 1, "a"), ps(1, 1, "b")])),
     ] {
-        let Err(Error::InvalidArgument(message)) = builder.build() else {
+        let Err(Error::InvalidArgument { what, .. }) = builder.build() else {
             panic!("{keyword} must be refused");
         };
-        assert!(message.starts_with(&format!("`{keyword}` ")), "{message}");
+        assert_eq!(what, keyword);
     }
 }
 

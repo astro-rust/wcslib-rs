@@ -223,7 +223,7 @@ impl FromStr for SpectralVariable {
     type Err = Error;
 
     fn from_str(code: &str) -> Result<Self, Error> {
-        Self::from_code(code).ok_or(Error::InvalidArgument("unknown spectral variable code"))
+        Self::from_code(code).ok_or(Error::invalid("code", "is not a spectral variable"))
     }
 }
 
@@ -268,9 +268,7 @@ impl RestValue {
         if value.is_finite() && value > 0.0 {
             Ok(keywords)
         } else {
-            Err(Error::InvalidArgument(
-                "the rest value must be positive and finite",
-            ))
+            Err(Error::invalid("rest", "must be positive and finite"))
         }
     }
 }
@@ -300,8 +298,9 @@ pub(crate) fn transform(
     mut call: impl FnMut(&[f64], &mut [f64], &mut [u32]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if output.len() != input.len() || status.len() != input.len() {
-        return Err(Error::InvalidArgument(
-            "the output slices must have the length of the input",
+        return Err(Error::invalid(
+            "output",
+            "does not match the length of the input",
         ));
     }
     if input.is_empty() {
@@ -489,9 +488,7 @@ fn convert_chain(
     ffi::init()?;
     let (restfrq, restwav) = match rest.keywords()? {
         (0.0, 0.0) if from.is_velocity() != to.is_velocity() => {
-            return Err(Error::InvalidArgument(
-                "the conversion needs a rest frequency or wavelength",
-            ));
+            return Err(Error::invalid("rest", "is needed for this conversion"));
         }
         // The rest value cancels out between two velocities or two wave
         // variables. Use 1 m, as `spctrne` does.
@@ -628,9 +625,9 @@ impl SpectralVariables {
         ffi::init()?;
         let (restfrq, restwav) = rest.keywords()?;
         if !value.is_finite() {
-            return Err(Error::InvalidArgument("the spectral value is not finite"));
+            return Err(Error::invalid("value", "must be finite"));
         }
-        let code = ffi::field_from_str::<5>(variable.code())?;
+        let code = ffi::field_from_str::<5>("variable", variable.code())?;
         let mut output = Self {
             rest: [0.0; 2],
             has_waves: false,
@@ -659,8 +656,9 @@ impl SpectralVariables {
             return Err(spx_error("specx", status, error).into());
         }
         if output.values.iter().any(|value| !value.is_finite()) {
-            return Err(Error::InvalidArgument(
-                "the spectral value has no finite counterpart in other variables",
+            return Err(Error::invalid(
+                "value",
+                "has no finite counterpart in other variables",
             ));
         }
         output.has_waves = available[0] != 0;
@@ -957,7 +955,7 @@ impl SpectralType {
         ffi::init()?;
         let (restfrq, restwav) = rest.keywords()?;
         if !input.is_finite() {
-            return Err(Error::InvalidArgument("the reference value is not finite"));
+            return Err(Error::invalid("crval", "must be finite"));
         }
         let ctype = self.field()?;
         let mut output = ReferenceValue {
@@ -987,15 +985,16 @@ impl SpectralType {
     }
 
     fn field(&self) -> Result<[c_char; 9], Error> {
-        ffi::field_from_str(&self.to_string())
+        ffi::field_from_str("spectral_type", &self.to_string())
     }
 }
 
 const NO_COUNTERPART: Error =
-    Error::InvalidArgument("the reference value has no finite counterpart on the other axis");
+    Error::invalid("crval", "has no finite counterpart on the other axis");
 
 /// Result of [`SpectralType::reference_to_linear`] and its inverse.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct ReferenceValue {
     /// The value at the reference point in SI units.
     pub value: f64,
@@ -1036,7 +1035,7 @@ impl FromStr for SpectralType {
     fn from_str(text: &str) -> Result<Self, Error> {
         ffi::init()?;
         let text = text.trim_end_matches(' ');
-        let unknown = Error::InvalidArgument("unknown spectral algorithm code");
+        let unknown = Error::invalid("code", "has an unknown spectral algorithm");
         let algorithm = match text.get(4..) {
             None | Some("") => Some(SpectralAlgorithm::Linear),
             // WCSLIB checks that the letter fits the variable.
@@ -1047,7 +1046,7 @@ impl FromStr for SpectralType {
                 .filter(|&algorithm| algorithm != SpectralAlgorithm::Linear),
         }
         .ok_or(unknown)?;
-        let ctype = ffi::field_from_str::<9>(text)?;
+        let ctype = ffi::field_from_str::<9>("code", text)?;
         let mut code = [0; 5];
         let mut name = [0; 22];
         let mut unit = [0; 8];
@@ -1072,7 +1071,7 @@ impl FromStr for SpectralType {
         }
         Ok(Self {
             variable: SpectralVariable::from_code(&ffi::string_from_field(&code)).ok_or(
-                Error::InvalidArgument("the spectral variable is not supported"),
+                Error::invalid("code", "has a spectral variable that is not supported"),
             )?,
             algorithm,
             linear_in: SpectralVariable::from_basic_letter(linear),
@@ -1096,7 +1095,7 @@ pub struct SpectralTarget(String);
 impl SpectralTarget {
     /// The type for WCSLIB, which fills in an open algorithm.
     fn field(&self) -> Result<[c_char; 9], Error> {
-        ffi::field_from_str(&self.0)
+        ffi::field_from_str("target", &self.0)
     }
 }
 
@@ -1170,10 +1169,10 @@ impl SpectralAxis {
         ffi::init()?;
         let (restfrq, restwav) = rest.keywords()?;
         if !self.crval.is_finite() || !self.cdelt.is_finite() {
-            return Err(Error::InvalidArgument("CRVAL or CDELT is not finite"));
+            return Err(Error::invalid("crval, cdelt", "must be finite"));
         }
         if self.cdelt == 0.0 {
-            return Err(Error::InvalidArgument("CDELT is zero"));
+            return Err(Error::invalid("cdelt", "must not be zero"));
         }
         let source = self.spectral_type.field()?;
         let (mut crval, mut cdelt) = (0.0, 0.0);
@@ -1209,6 +1208,7 @@ impl SpectralAxis {
 
 /// Result of [`translate_aips`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AipsTranslation {
     /// The standard type.
     pub spectral_type: SpectralType,
@@ -1254,7 +1254,7 @@ pub struct AipsTranslation {
 #[doc(alias = "spcaips")]
 pub fn translate_aips(ctype: &str, velref: i32) -> Result<Option<AipsTranslation>, Error> {
     ffi::init()?;
-    let ctype = ffi::field_from_str::<9>(ctype)?;
+    let ctype = ffi::field_from_str::<9>("ctype", ctype)?;
     let mut output = [0; 9];
     let mut specsys = [0; 9];
     // SAFETY: ctype is NUL-terminated, both outputs hold nine characters.
@@ -1369,7 +1369,10 @@ impl Spectral {
     #[doc(alias = "spcini")]
     pub fn new(spectral_type: SpectralType, crval: f64, rest: RestValue) -> Result<Self, Error> {
         if spectral_type.algorithm.is_grism() {
-            return Err(Error::InvalidArgument("a grism axis needs its parameters"));
+            return Err(Error::invalid(
+                "spectral_type",
+                "is a grism type, which needs its parameters",
+            ));
         }
         Self::build(spectral_type, crval, rest, None)
     }
@@ -1387,7 +1390,7 @@ impl Spectral {
         grism: GrismParameters,
     ) -> Result<Self, Error> {
         if !spectral_type.algorithm.is_grism() {
-            return Err(Error::InvalidArgument("the axis type is not a grism type"));
+            return Err(Error::invalid("spectral_type", "is not a grism type"));
         }
         Self::build(spectral_type, crval, rest, Some(grism))
     }
@@ -1412,12 +1415,10 @@ impl Spectral {
             ]
         });
         if !crval.is_finite() || pv.iter().flatten().any(|value| !value.is_finite()) {
-            return Err(Error::InvalidArgument(
-                "the reference value or a grism parameter is not finite",
-            ));
+            return Err(Error::invalid("crval, grism", "must be finite"));
         }
-        let variable = ffi::field_from_str::<5>(spectral_type.variable.code())?;
-        let algorithm = ffi::field_from_str::<4>(spectral_type.algorithm.code())?;
+        let variable = ffi::field_from_str::<5>("spectral_type", spectral_type.variable.code())?;
+        let algorithm = ffi::field_from_str::<4>("spectral_type", spectral_type.algorithm.code())?;
         let mut native = ptr::null_mut();
         let mut error = ShimError::new();
         // SAFETY: both codes are NUL-terminated arrays of the declared sizes,
@@ -1449,8 +1450,9 @@ impl Spectral {
         unsafe { native::wcsr_spc_derived(axis.native.as_ptr(), derived.as_mut_ptr()) };
         // The third value is the scale of the intermediate world coordinate.
         if derived.iter().any(|value| !value.is_finite()) || derived[2] == 0.0 {
-            return Err(Error::InvalidArgument(
-                "the parameters of the spectral axis give no finite transformation",
+            return Err(Error::invalid(
+                "crval, grism",
+                "give no finite transformation",
             ));
         }
         Ok(axis)

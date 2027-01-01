@@ -77,7 +77,7 @@ impl EulerAngles {
             0.0,
         ];
         if euler.iter().any(|angle| !angle.is_finite()) {
-            return Err(Error::InvalidArgument("Euler angles must be finite"));
+            return Err(Error::invalid("angles", "must be finite"));
         }
         // SAFETY: the array has the five elements that the shim expects.
         unsafe { native::wcsr_sph_complete(euler.as_mut_ptr()) };

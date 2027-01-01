@@ -173,7 +173,10 @@ fn tables_copy_and_compare() {
 #[test]
 fn invalid_tables_are_refused() {
     let refused = |axes: &[TableAxis], coords: &[f64]| {
-        matches!(Tabular::new(axes, coords), Err(Error::InvalidArgument(_)))
+        matches!(
+            Tabular::new(axes, coords),
+            Err(Error::InvalidArgument { .. })
+        )
     };
     assert!(refused(&[], &[]));
     assert!(refused(&[TableAxis::new(0)], &[]));
@@ -295,18 +298,18 @@ mod header {
         let requests = params.table_requests();
         let summary: Vec<_> = requests
             .iter()
-            .map(|r| (r.axis, r.table_axis, r.column.as_str()))
+            .map(|r| (r.fits_axis, r.table_axis, r.column.as_str()))
             .collect();
         assert_eq!(
             summary,
             [
-                (1, 1, "CelCoords"),
-                (1, 1, "RAIndex"),
-                (2, 2, "DecIndex"),
-                (3, 1, "WaveCoord"),
-                (3, 1, "WaveIndex"),
-                (4, 1, "TimeCoord"),
-                (4, 1, "TimeIndex"),
+                (1, 0, "CelCoords"),
+                (1, 0, "RAIndex"),
+                (2, 1, "DecIndex"),
+                (3, 0, "WaveCoord"),
+                (3, 0, "WaveIndex"),
+                (4, 0, "TimeCoord"),
+                (4, 0, "TimeIndex"),
             ]
         );
         // Copy a WCS that has a part of its arrays.
@@ -394,8 +397,8 @@ PS1_1A  = 'WAVELENGTH'";
         let [sky, sky_index, spectrum, channel] = &requests[..] else {
             panic!("{requests:?}");
         };
-        assert_eq!((sky.axis, sky.table_axis, sky.dimensions), (1, 2, 3));
-        assert_eq!((sky_index.axis, sky_index.table_axis), (2, 1));
+        assert_eq!((sky.fits_axis, sky.table_axis, sky.dimensions), (1, 1, 3));
+        assert_eq!((sky_index.fits_axis, sky_index.table_axis), (2, 0));
         assert_eq!(
             (spectrum.extver, spectrum.extlevel, spectrum.table),
             (4, 7, 1)
@@ -411,7 +414,7 @@ PS1_1A  = 'WAVELENGTH'";
         let mut refused = |request, values: &[f64], shape: &[usize]| {
             matches!(
                 params.supply_table(request, &TableData::new(values, shape)),
-                Err(Error::InvalidArgument(_))
+                Err(Error::InvalidArgument { .. })
             )
         };
         assert!(refused(channel, &[1.0, 2.0], &[2]));
@@ -519,7 +522,7 @@ PS1_1A  = 'WAVELENGTH'";
             })
         };
         assert!(set(8).is_ok());
-        assert!(matches!(set(9), Err(Error::UnsupportedHeader(_))));
+        assert!(matches!(set(9), Err(Error::Unsupported(_))));
     }
 
     #[test]
@@ -531,13 +534,13 @@ PS1_1A  = 'WAVELENGTH'";
         assert!(params.clone().into_wcs().is_err());
         assert!(params.find_tables().is_err());
         let card = |index, value: &str| PsCard {
-            axis: 1,
+            fits_axis: 1,
             index,
             value: value.to_owned(),
         };
         params.set_ps(&[card(0, "TABLE"), card(1, "WAVE")]).unwrap();
         let table_axis = |value| PvCard {
-            axis: 1,
+            fits_axis: 1,
             index: 3,
             value,
         };

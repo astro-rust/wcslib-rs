@@ -197,18 +197,22 @@ pub(crate) fn string_from_field(field: &[c_char]) -> String {
     str_from_field(field).to_owned()
 }
 
-/// NUL-padded copy of `text` for a C character array of `N` bytes.
+/// NUL-padded copy of `text` for a C character array of `N` bytes. `what`
+/// names the argument for the error.
 ///
 /// # Errors
 ///
 /// Returns [`Error::InvalidArgument`] unless `text` is printable ASCII with
 /// room for the terminator and at most the 68 characters of a FITS card.
-pub(crate) fn field_from_str<const N: usize>(text: &str) -> Result<[c_char; N], Error> {
+pub(crate) fn field_from_str<const N: usize>(
+    what: &'static str,
+    text: &str,
+) -> Result<[c_char; N], Error> {
     if text.len() >= N || text.len() > MAX_TEXT {
-        return Err(Error::InvalidArgument("text is too long for its keyword"));
+        return Err(Error::invalid(what, "has too many characters"));
     }
     if text.bytes().any(|byte| !(b' '..=b'~').contains(&byte)) {
-        return Err(Error::InvalidArgument("text is not printable ASCII"));
+        return Err(Error::invalid(what, "needs printable ASCII characters"));
     }
     let mut field = [0; N];
     for (target, byte) in field.iter_mut().zip(text.bytes()) {

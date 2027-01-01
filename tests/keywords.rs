@@ -211,18 +211,21 @@ fn an_invalid_keyword_changes_nothing() {
     time.dateend = "x".repeat(69);
     assert!(matches!(
         params.set_time_keywords(&time),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
     assert_eq!(params.time_keywords(), TimeKeywords::default());
 
-    let is_invalid = |result| matches!(result, Err(Error::InvalidArgument(_)));
+    let is_invalid = |result| matches!(result, Err(Error::InvalidArgument { .. }));
     assert!(is_invalid(params.set_crder(&[None])));
     assert!(is_invalid(params.set_crder(&[None, Some(f64::NAN)])));
     time = pih_time();
     time.timepixr = Some(f64::INFINITY);
     assert_eq!(
         params.set_time_keywords(&time),
-        Err(Error::InvalidArgument("`timepixr` needs finite values"))
+        Err(Error::InvalidArgument {
+            what: "timepixr",
+            reason: "needs finite values"
+        })
     );
     assert_eq!(params.time_keywords(), TimeKeywords::default());
     assert!(is_invalid(
@@ -236,8 +239,8 @@ fn an_invalid_keyword_changes_nothing() {
 fn derived_values_describe_the_wcslib_test_header() {
     // SZP with PV1_1 to PV1_4 and a PC matrix.
     let wcs = pih('A').into_wcs().unwrap();
-    assert_eq!(wcs.longitude_type(), Some("RA"));
-    assert_eq!(wcs.latitude_type(), Some("DEC"));
+    assert_eq!(wcs.longitude_name(), Some("RA"));
+    assert_eq!(wcs.latitude_name(), Some("DEC"));
     let celestial = wcs.to_celestial().unwrap().unwrap();
     assert_eq!(celestial.reference(), [150.0, -30.0]);
     assert_eq!(celestial.fiducial_point(), [0.0, 90.0]);
@@ -288,7 +291,7 @@ fn a_linear_wcs_has_scales_and_no_celestial_values() {
     let mut params = WcsParams::new(2).unwrap();
     params.set_cdelt(&[0.5, -4.0]).unwrap();
     let wcs = params.into_wcs().unwrap();
-    assert_eq!(wcs.longitude_type(), None);
+    assert_eq!(wcs.longitude_name(), None);
     assert!(wcs.to_celestial().unwrap().is_none());
     assert!(wcs.to_projection().unwrap().is_none());
     assert_eq!(wcs.spectral_type(), Ok(None));
@@ -328,14 +331,14 @@ fn celestial_part_agrees_with_a_standalone_transformation() {
             .latpole(latpole);
         if let Some([phi0, theta0]) = fiducial {
             let card = |index, value| PvCard {
-                axis: 1,
+                fits_axis: 1,
                 index,
                 value,
             };
             params
                 .set_pv(&[card(0, 1.0), card(1, phi0), card(2, theta0)])
                 .unwrap();
-            builder = builder.phi0(phi0).theta0(theta0).offset(true);
+            builder = builder.phi0(phi0).theta0(theta0).offset();
         }
         let wcs = params.into_wcs().unwrap();
         let expected = builder.build().unwrap();
@@ -367,7 +370,7 @@ fn linear_celestial_axes_have_types_but_no_projection() {
         [Some(1), Some(0)]
     );
     assert_eq!(
-        [wcs.longitude_type(), wcs.latitude_type()],
+        [wcs.longitude_name(), wcs.latitude_name()],
         [Some("RA"), Some("DEC")]
     );
     assert!(wcs.to_celestial().unwrap().is_none());

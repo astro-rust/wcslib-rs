@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::coordinates::{PixelOrigin, Points, Status};
-use crate::error::Error;
+use crate::error::{Error, Unsupported};
 use crate::header::parser::header_constructors;
 use crate::params::WcsParams;
 use crate::wcs::{Direction, Wcs};
@@ -235,8 +235,9 @@ impl CelestialWcs {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if [values.len(), status.len()] != [coords.len(); 2] {
-            return Err(Error::InvalidArgument(
-                "an output slice does not match the length of the input",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         let run = if coords.len() <= SMALL_BATCH {
@@ -377,7 +378,7 @@ impl TryFrom<Wcs> for CelestialWcs {
 
     /// # Errors
     ///
-    /// Returns [`Error::UnsupportedHeader`] unless the WCS has exactly two
+    /// Returns [`Error::Unsupported`] unless the WCS has exactly two
     /// axes that are a longitude and latitude of the same system, both with a
     /// projection or both linear. Also refuses celestial axes with a `-TAB`
     /// lookup table, which can have other units than degrees.
@@ -387,8 +388,8 @@ impl TryFrom<Wcs> for CelestialWcs {
         let is_sky = match wcs.axis_types() {
             [2200, 2201] | [2201, 2200] => true,
             [2000, 2001] | [2001, 2000] => wcs
-                .longitude_type()
-                .zip(wcs.latitude_type())
+                .longitude_name()
+                .zip(wcs.latitude_name())
                 .is_some_and(|(longitude, latitude)| is_pair(longitude, latitude)),
             _ => false,
         };
@@ -397,9 +398,7 @@ impl TryFrom<Wcs> for CelestialWcs {
                 wcs,
                 longitude_axis,
             }),
-            _ => Err(Error::UnsupportedHeader(
-                "expected a celestial longitude and latitude of one system",
-            )),
+            _ => Err(Error::Unsupported(Unsupported::NotOneSkyPosition)),
         }
     }
 }
@@ -413,10 +412,10 @@ fn read(cards: &[[u8; 80]]) -> Result<CelestialWcs, Error> {
 
 fn check_axes(params: &WcsParams) -> Result<(), Error> {
     if params.naxis() != 2 {
-        return Err(Error::UnsupportedHeader("expected two image axes"));
+        return Err(Error::Unsupported(Unsupported::NotTwoAxes));
     }
     if params.table_count() > 0 {
-        return Err(Error::UnsupportedHeader("tabular coordinates"));
+        return Err(Error::Unsupported(Unsupported::TabularAxes));
     }
     Ok(())
 }

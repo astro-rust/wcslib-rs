@@ -81,8 +81,9 @@ impl MixedSearch {
             KnownCelestial::Latitude => 720.0,
         };
         if !self.span.iter().all(|value| value.abs() <= limit) {
-            return Err(Error::InvalidArgument(
-                "the search interval is outside ±90° in latitude or ±720° in longitude",
+            return Err(Error::invalid(
+                "search",
+                "is outside ±90° in latitude or ±720° in longitude",
             ));
         }
         let width = (self.span[1] - self.span[0]).abs();
@@ -94,8 +95,9 @@ impl MixedSearch {
         if step.is_finite() && step >= MIN_STEP {
             Ok(())
         } else {
-            Err(Error::InvalidArgument(
-                "the search step is smaller than 1e-9 degrees",
+            Err(Error::invalid(
+                "search",
+                "has a step smaller than 1e-9 degrees",
             ))
         }
     }
@@ -103,6 +105,7 @@ impl MixedSearch {
 
 /// A complete coordinate found by [`Wcs::solve_mixed`].
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct MixedSolution {
     /// World coordinate, `naxis` values in the units of
     /// [`cunit`](crate::WcsParams::cunit).
@@ -157,7 +160,7 @@ impl Wcs {
     ///
     /// Returns [`Error::InvalidArgument`] if an argument does not fit the
     /// WCS or is not finite, or the search interval or step is out of range.
-    /// Returns [`Error::UnsupportedHeader`] without a celestial projection. Returns [`Error::Library`]
+    /// Returns [`Error::Unsupported`] without a celestial projection. Returns [`Error::Library`]
     /// with [`NoSolution`](crate::error::ErrorKind::NoSolution), or with
     /// [`InvalidWorld`](crate::error::ErrorKind::InvalidWorld) if the search meets a
     /// position that the projection does not cover.
@@ -178,8 +181,9 @@ impl Wcs {
         let naxis = self.naxis();
         let mut world = world.to_vec();
         if world.len() != naxis || pixel_axis >= naxis {
-            return Err(Error::InvalidArgument(
-                "the coordinate does not match the number of axes",
+            return Err(Error::invalid(
+                "world, pixel",
+                "do not match the number of axes",
             ));
         }
         world[match known {
@@ -187,10 +191,10 @@ impl Wcs {
             KnownCelestial::Latitude => longitude,
         }] = 0.0;
         if !pixel.is_finite() || !world.iter().all(|value| value.is_finite()) {
-            return Err(Error::InvalidArgument("the coordinate is not finite"));
+            return Err(Error::invalid("world, pixel", "need finite values"));
         }
         if world[latitude].abs() > 90.0 {
-            return Err(Error::InvalidArgument("the latitude is outside ±90°"));
+            return Err(Error::invalid("world", "has a latitude outside ±90°"));
         }
         search.check(known)?;
 

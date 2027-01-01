@@ -174,13 +174,13 @@ impl CelestialBuilder {
         self
     }
 
-    /// Whether to shift the plane so that the fiducial point (φ₀, θ₀) falls
-    /// on its origin, `PVi_0` of the longitude axis. The default is `false`.
+    /// Shift the plane so that the fiducial point (φ₀, θ₀) falls on its origin,
+    /// `PVi_0` of the longitude axis.
     ///
     /// The shift needs both [`phi0`](Self::phi0) and
     /// [`theta0`](Self::theta0), or neither.
-    pub fn offset(mut self, offset: bool) -> Self {
-        self.offset = offset;
+    pub fn offset(mut self) -> Self {
+        self.offset = true;
         self
     }
 
@@ -215,8 +215,9 @@ impl CelestialBuilder {
     fn settings(&self) -> Result<Settings, Error> {
         let [longitude, latitude] = self.reference;
         if !(longitude.is_finite() && latitude.abs() <= 90.0) {
-            return Err(Error::InvalidArgument(
-                "the reference needs a finite longitude and a latitude within [-90, 90] degrees",
+            return Err(Error::invalid(
+                "reference",
+                "needs a finite longitude and a latitude within [-90, 90] degrees",
             ));
         }
         if [self.lonpole, self.latpole]
@@ -224,18 +225,17 @@ impl CelestialBuilder {
             .flatten()
             .any(|value| !value.is_finite())
         {
-            return Err(Error::InvalidArgument("LONPOLE and LATPOLE must be finite"));
+            return Err(Error::invalid("lonpole, latpole", "must be finite"));
         }
         check_fiducial_point(self.phi0.unwrap_or(0.0), self.theta0.unwrap_or(0.0))?;
         if self.projection.has_fiducial_point() {
-            return Err(Error::InvalidArgument(
-                "set the fiducial point on the celestial builder, not on its projection",
+            return Err(Error::invalid(
+                "projection",
+                "set the fiducial point on the celestial builder instead",
             ));
         }
         if self.offset && self.phi0.is_some() != self.theta0.is_some() {
-            return Err(Error::InvalidArgument(
-                "an offset needs both phi0 and theta0",
-            ));
+            return Err(Error::invalid("offset", "needs both phi0 and theta0"));
         }
         Ok(Settings {
             reference: self.reference,
@@ -453,8 +453,9 @@ impl Celestial {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if [output.len(), native.len(), status.len()] != [input.len(); 3] {
-            return Err(Error::InvalidArgument(
-                "input, output, native and status must have the same length",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         let mut points = [[0.0; 2]; CHUNK];
@@ -630,7 +631,7 @@ impl Wcs {
     /// Returns [`Error::InvalidArgument`] for angles that are not finite, a
     /// pole latitude outside ±90°, an equinox of zero and names that are
     /// invalid or in the order latitude, longitude.
-    /// Returns [`Error::UnsupportedHeader`] without a celestial projection, and
+    /// Returns [`Error::Unsupported`] without a celestial projection, and
     /// [`Error::Library`] if the names are no celestial axis types. The WCS
     /// is unchanged after an error.
     #[doc(alias = "wcsccs")]
@@ -645,32 +646,33 @@ impl Wcs {
             rotation.new_pole_longitude,
         ];
         if !angles.iter().all(|angle| angle.is_finite()) || angles[1].abs() > 90.0 {
-            return Err(Error::InvalidArgument(
-                "the angles of the rotation are out of range",
-            ));
+            return Err(Error::invalid("rotation", "has angles out of range"));
         }
         if rotation.axes.iter().any(|name| name.is_empty()) {
-            return Err(Error::InvalidArgument("a celestial axis name is empty"));
+            return Err(Error::invalid("rotation", "has an empty axis name"));
         }
         // WCSLIB would exchange the axes. It checks other names itself.
         let first = rotation.axes[0];
         if first == "DEC" || first.len() == 4 && (first.ends_with("LAT") || first.ends_with("LT")) {
-            return Err(Error::InvalidArgument(
-                "the axis names are not a longitude followed by a latitude",
+            return Err(Error::invalid(
+                "rotation",
+                "needs the names of a longitude and a latitude, in this order",
             ));
         }
         if rotation
             .equinox
             .is_some_and(|equinox| !(equinox > 0.0 && equinox.is_finite()))
         {
-            return Err(Error::InvalidArgument("the equinox is not a year"));
+            return Err(Error::invalid("rotation", "needs a year as equinox"));
         }
         let names: [[c_char; 5]; 2] = [
-            ffi::field_from_str(rotation.axes[0])?,
-            ffi::field_from_str(rotation.axes[1])?,
+            ffi::field_from_str("rotation", rotation.axes[0])?,
+            ffi::field_from_str("rotation", rotation.axes[1])?,
         ];
-        let radesys: Option<[c_char; FIELD]> =
-            rotation.radesys.map(ffi::field_from_str).transpose()?;
+        let radesys: Option<[c_char; FIELD]> = rotation
+            .radesys
+            .map(|text| ffi::field_from_str("rotation", text))
+            .transpose()?;
         *self = self.changed("wcsccs", |wcs, error| {
             // SAFETY: wcs is set up and exclusive. The texts are terminated,
             // and WCSLIB accepts null for no reference system.

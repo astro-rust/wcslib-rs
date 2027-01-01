@@ -25,12 +25,32 @@ pub enum CrpixComparison {
 /// What [`Wcs::compare`] looks at. The default is everything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CompareOptions {
+    ignore_ancillary: bool,
+    crpix: CrpixComparison,
+}
+
+impl CompareOptions {
+    /// Compare everything.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Ignore keywords that do not change the transformation, such as
     /// `DATE-OBS` or `EQUINOX`.
     #[doc(alias = "WCSCOMPARE_ANCILLARY")]
-    pub ignore_ancillary: bool,
-    /// Treatment of the reference pixel.
-    pub crpix: CrpixComparison,
+    #[must_use]
+    pub fn ignore_ancillary(mut self) -> Self {
+        self.ignore_ancillary = true;
+        self
+    }
+
+    /// Set the treatment of the reference pixel.
+    #[must_use]
+    pub fn crpix(mut self, comparison: CrpixComparison) -> Self {
+        self.crpix = comparison;
+        self
+    }
 }
 
 impl Wcs {
@@ -54,8 +74,8 @@ impl Wcs {
     /// let mut tile = map.clone();
     /// tile.set_crpix(&[-512.0, 0.0])?;
     /// let (map, tile) = (map.into_wcs()?, tile.into_wcs()?);
-    /// assert!(!map.compare(&tile, CompareOptions::default(), 0.0)?);
-    /// let same_grid = CompareOptions { crpix: CrpixComparison::Tiling, ..Default::default() };
+    /// assert!(!map.compare(&tile, CompareOptions::new(), 0.0)?);
+    /// let same_grid = CompareOptions::new().crpix(CrpixComparison::Tiling);
     /// assert!(map.compare(&tile, same_grid, 0.0)?);
     /// # Ok(())
     /// # }
@@ -73,9 +93,7 @@ impl Wcs {
         tolerance: f64,
     ) -> Result<bool, Error> {
         if !(tolerance.is_finite() && tolerance >= 0.0) {
-            return Err(Error::InvalidArgument(
-                "the tolerance is negative or not finite",
-            ));
+            return Err(Error::invalid("tolerance", "is negative or not finite"));
         }
         let mut equal = 0;
         // SAFETY: both structs are set up and only read.

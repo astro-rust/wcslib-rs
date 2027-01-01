@@ -34,21 +34,16 @@
 //!
 //! ```
 //! use wcslib_rust::tabular::TableData;
-//! use wcslib_rust::{Error, PixelOrigin, WcsParams};
+//! use wcslib_rust::{Error, PixelOrigin, WcsParams, header};
 //!
 //! # fn main() -> Result<(), Error> {
-//! let cards = [
+//! let cards = header::cards([
 //!     "CTYPE1  = 'WAVE-TAB'",
 //!     "CRPIX1  = 1.0",
 //!     "CRVAL1  = 1.0",
 //!     "PS1_0   = 'WCS-TABLE'",
 //!     "PS1_1   = 'WAVELENGTH'",
-//! ]
-//! .map(|text| {
-//!     let mut card = [b' '; 80];
-//!     card[..text.len()].copy_from_slice(text.as_bytes());
-//!     card
-//! });
+//! ])?;
 //! let params = WcsParams::from_header_cards(&cards)?;
 //! let wcs = params.into_wcs_with_tables(|request| {
 //!     assert_eq!((request.extname.as_str(), request.extver), ("WCS-TABLE", 1));
@@ -67,7 +62,7 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 
 use crate::coordinates::{Coordinates, Status};
-use crate::error::{Error, ErrorKind, LibraryError};
+use crate::error::{Error, ErrorKind, Unsupported};
 use crate::ffi::{self, ShimError};
 use crate::params::WcsParams;
 use crate::wcs::Wcs;
@@ -189,7 +184,7 @@ impl Tabular {
     pub fn new(axes: &[TableAxis], coords: &[f64]) -> Result<Self, Error> {
         ffi::init()?;
         if axes.is_empty() || axes.len() > MAX_TABLE_AXES {
-            return Err(Error::InvalidArgument("a table has 1 to 8 axes"));
+            return Err(Error::invalid("axes", "needs 1 to 8 table axes"));
         }
         let lengths: Vec<usize> = axes.iter().map(|axis| axis.length).collect();
         check_coordinates(axes.len(), &lengths, coords)?;
@@ -198,15 +193,19 @@ impl Tabular {
             let element = c_int::try_from(axis.element.unwrap_or(position))
                 .ok()
                 .filter(|&element| element < MAX_WIDTH)
-                .ok_or(Error::InvalidArgument("row element above 31"))?;
+                .ok_or(Error::invalid("axes", "has a row element above 31"))?;
             if map.contains(&element) {
-                return Err(Error::InvalidArgument(
-                    "two table axes for the same row element",
+                return Err(Error::invalid(
+                    "axes",
+                    "has two table axes for the same row element",
                 ));
             }
             map.push(element);
             if !is_table_value(axis.reference) {
-                return Err(Error::InvalidArgument("table reference is not finite"));
+                return Err(Error::invalid(
+                    "axes",
+                    "has a reference value that is not finite",
+                ));
             }
             if let Some(index) = &axis.index {
                 check_index(index)?;
@@ -417,13 +416,12 @@ impl Tabular {
     ) -> Result<(), Error> {
         let width = self.width;
         if !input.len().is_multiple_of(width) {
-            return Err(Error::InvalidArgument(
-                "the input is not a whole number of coordinate rows",
-            ));
+            return Err(Error::invalid("input", "is not a whole number of rows"));
         }
         if output.len() != input.len() || status.len() != input.len() / width {
-            return Err(Error::InvalidArgument(
-                "an output slice does not match the length of the input",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         // SAFETY: self owns a struct that is set up.
@@ -549,26 +547,22 @@ fn is_table_value(value: f64) -> bool {
 /// Check the shape and values of a coordinate array.
 fn check_coordinates(axes: usize, lengths: &[usize], coords: &[f64]) -> Result<(), Error> {
     if lengths.contains(&0) {
-        return Err(Error::InvalidArgument("a table axis has no elements"));
+        return Err(Error::invalid("axes", "has a table axis without elements"));
     }
     // WCSLIB counts array elements, and twice as many extrema, with an int.
     let count = lengths
         .iter()
         .try_fold(axes, |count, &length| count.checked_mul(length))
         .filter(|&count| count <= c_int::MAX as usize / 2)
-        .ok_or(Error::InvalidArgument("the coordinate array is too large"))?;
+        .ok_or(Error::invalid("coordinates", "are too many"))?;
     if coords.len() != count {
-        return Err(Error::InvalidArgument(
-            "the coordinate array does not match the table axes",
-        ));
+        return Err(Error::invalid("coordinates", "do not match the table axes"));
     }
     if coords
         .iter()
         .any(|&value| !value.is_nan() && !is_table_value(value))
     {
-        return Err(Error::InvalidArgument(
-            "the coordinate array has infinities",
-        ));
+        return Err(Error::invalid("coordinates", "must not be infinite"));
     }
     Ok(())
 }
@@ -578,11 +572,11 @@ fn check_index(index: &[f64]) -> Result<(), Error> {
     let [first, .., last] = index else {
         return match index {
             [value] if is_table_value(*value) => Ok(()),
-            _ => Err(Error::InvalidArgument("an index vector is not finite")),
+            _ => Err(Error::invalid("index", "must be finite")),
         };
     };
     if !index.iter().all(|&value| is_table_value(value)) {
-        return Err(Error::InvalidArgument("an index vector is not finite"));
+        return Err(Error::invalid("index", "must be finite"));
     }
     let monotonic = if first < last {
         index.is_sorted()
@@ -592,7 +586,7 @@ fn check_index(index: &[f64]) -> Result<(), Error> {
     if monotonic {
         Ok(())
     } else {
-        Err(Error::InvalidArgument("an index vector is not monotonic"))
+        Err(Error::invalid("index", "must be monotonic"))
     }
 }
 
@@ -658,6 +652,7 @@ pub enum TableArray {
 /// it to [`WcsParams::supply_table`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[doc(alias = "wtbarr")]
+#[non_exhaustive]
 pub struct TableRequest {
     /// `EXTNAME` of the binary table extension, from `PSi_0`.
     pub extname: String,
@@ -673,9 +668,8 @@ pub struct TableRequest {
     pub kind: TableArray,
     /// FITS axis number `i` of the WCS, counted from 1. For a coordinate
     /// array, the first axis that uses the table.
-    pub axis: usize,
-    /// Axis number of [`axis`](Self::axis) within the table, `PVi_3`, counted
-    /// from 1.
+    pub fits_axis: usize,
+    /// Zero-based index of the axis within the table, `PVi_3` minus one.
     pub table_axis: usize,
     /// Number of dimensions of the array: 1 for an index vector, and one more
     /// than the number of table axes for a coordinate array.
@@ -689,7 +683,7 @@ impl fmt::Display for TableRequest {
         write!(
             f,
             "column {} of {} (EXTVER {}, EXTLEVEL {}) for axis {}",
-            self.column, self.extname, self.extver, self.extlevel, self.axis
+            self.column, self.extname, self.extver, self.extlevel, self.fits_axis
         )
     }
 }
@@ -734,13 +728,13 @@ impl WcsParams {
         let text = |axis: usize, index: usize| {
             self.ps()
                 .into_iter()
-                .rfind(|card| (card.axis, card.index) == (axis, index))
+                .rfind(|card| (card.fits_axis, card.index) == (axis, index))
                 .map_or(String::new(), |card| card.value)
         };
         let number = |axis: usize, index: usize| {
             self.pv()
                 .into_iter()
-                .rfind(|card| (card.axis, card.index) == (axis, index))
+                .rfind(|card| (card.fits_axis, card.index) == (axis, index))
                 .map_or(1, |card| (card.value + 0.5) as i32)
         };
         let mut requests = Vec::new();
@@ -753,14 +747,14 @@ impl WcsParams {
                 column,
                 row: 1,
                 kind,
-                axis,
+                fits_axis: axis,
                 table_axis,
                 dimensions,
                 table,
             };
-            // Pairs of WCS axis and table axis, both counted from 1.
+            // Pairs of WCS axis, counted from 1, and zero-based table axis.
             let mut axes: Vec<(usize, usize)> =
-                view.map.iter().map(|&axis| axis + 1).zip(1..).collect();
+                view.map.iter().map(|&axis| axis + 1).zip(0..).collect();
             axes.sort_unstable();
             if let Some(&(axis, table_axis)) = axes.first()
                 && !view.has_coordinates
@@ -777,7 +771,7 @@ impl WcsParams {
             }
             for (axis, table_axis) in axes {
                 let column = text(axis, 2);
-                if !column.is_empty() && !view.has_index[table_axis - 1] {
+                if !column.is_empty() && !view.has_index[table_axis] {
                     requests.push(request(axis, table_axis, TableArray::Index, 1, column));
                 }
             }
@@ -800,9 +794,7 @@ impl WcsParams {
     pub fn supply_table(&mut self, request: &TableRequest, data: &TableData) -> Result<(), Error> {
         let TableData { values, shape } = data;
         if !self.table_requests().contains(request) {
-            return Err(Error::InvalidArgument(
-                "the WCS does not request this array",
-            ));
+            return Err(Error::invalid("request", "is not one of this WCS"));
         }
         let view = self.table_view(request.table);
         let mut error = ShimError::new();
@@ -813,8 +805,9 @@ impl WcsParams {
                     [_] if axes == 1 => shape,
                     [first, lengths @ ..] if *first == axes && lengths.len() == axes => lengths,
                     _ => {
-                        return Err(Error::InvalidArgument(
-                            "the shape of the coordinate array does not match the table axes",
+                        return Err(Error::invalid(
+                            "data",
+                            "has a shape that does not match the table axes",
                         ));
                     }
                 };
@@ -835,14 +828,16 @@ impl WcsParams {
             }
             TableArray::Index => {
                 if !view.has_coordinates {
-                    return Err(Error::InvalidArgument(
-                        "supply the coordinate array of the table before its index vectors",
+                    return Err(Error::invalid(
+                        "request",
+                        "needs the coordinate array of this table first",
                     ));
                 }
-                let axis = request.table_axis - 1;
+                let axis = request.table_axis;
                 if shape[..] != [view.lengths[axis]] || values.len() != view.lengths[axis] {
-                    return Err(Error::InvalidArgument(
-                        "the length of the index vector does not match the coordinate array",
+                    return Err(Error::invalid(
+                        "data",
+                        "has a length that does not match the coordinate array",
                     ));
                 }
                 check_index(values)?;
@@ -946,32 +941,17 @@ pub(crate) fn check_tables(params: &WcsParams) -> Result<(), Error> {
         .map(|table| params.table_view(table))
         .collect();
     if tables.iter().any(|table| table.map.len() > MAX_TABLE_AXES) {
-        return Err(Error::UnsupportedHeader(
-            "lookup tables with more than 8 axes",
-        ));
+        return Err(Error::Unsupported(Unsupported::TooManyTableAxes));
     }
     let without_table = params.ctype().iter().enumerate().any(|(axis, ctype)| {
         ctype.as_bytes().get(4..) == Some(b"-TAB")
             && !tables.iter().any(|table| table.map.contains(&axis))
     });
-    let missing: Vec<String> = params
-        .table_requests()
-        .iter()
-        .map(TableRequest::to_string)
-        .collect();
-    let message = if without_table {
-        "a -TAB axis has no lookup table, see WcsParams::find_tables".to_owned()
-    } else if missing.is_empty() {
-        return Ok(());
-    } else {
-        format!("lookup tables are not supplied: {}", missing.join(", "))
-    };
-    Err(Error::Library(LibraryError {
-        function: "wcsset",
-        kind: ErrorKind::InvalidTable,
-        status: 0,
-        message,
-    }))
+    let requests = params.table_requests();
+    if without_table || !requests.is_empty() {
+        return Err(Error::MissingTables { requests });
+    }
+    Ok(())
 }
 
 impl Wcs {

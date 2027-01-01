@@ -224,8 +224,8 @@ fn add_derived_values(values: &mut Values, wcs: &Wcs) {
             .collect::<Vec<_>>()
             .text(),
     );
-    add("lngtyp", wcs.longitude_type().unwrap().text());
-    add("lattyp", wcs.latitude_type().unwrap().text());
+    add("lngtyp", wcs.longitude_name().unwrap().text());
+    add("lattyp", wcs.latitude_name().unwrap().text());
 
     let linear = wcs.to_linear().unwrap();
     if !linear.is_unity() {

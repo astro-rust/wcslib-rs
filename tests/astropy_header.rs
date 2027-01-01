@@ -116,7 +116,7 @@ fn matches_astropy_headers() {
                         continue;
                     }
                 };
-                let text = wcs.to_header_string(&write).unwrap();
+                let text = wcs.to_header_string_with(&write).unwrap();
                 let reference = from_hex(expected.header);
                 let (actual, reference) = (comparable(text.as_bytes()), comparable(&reference));
                 let first = actual.iter().zip(&reference).find(|(a, b)| a != b);

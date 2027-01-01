@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
 
 use crate::alternate::Alternate;
-use crate::error::Error;
+use crate::error::{Error, Unsupported};
 use crate::ffi::{self, ShimError};
 use crate::header::{ParseFlags, RejectedCard};
 use crate::params::{WcsParams, slice};
@@ -396,7 +396,7 @@ fn guard_lookup_distortion(card: &[u8; CARD]) -> Result<(), Error> {
             .windows(7)
             .any(|text| text.eq_ignore_ascii_case(b"'lookup"));
     if ignored || names_lookup {
-        return Err(Error::UnsupportedHeader("lookup-table distortions"));
+        return Err(Error::Unsupported(Unsupported::LookupDistortion));
     }
     Ok(())
 }
@@ -417,7 +417,7 @@ fn guard_axis_count(card: &[u8; CARD]) -> Result<(), Error> {
             .flatten()
             .any(|axis| axis > limit);
     if too_many {
-        return Err(Error::UnsupportedHeader("more axes than WCSLIB supports"));
+        return Err(Error::Unsupported(Unsupported::TooManyAxes));
     }
     Ok(())
 }
@@ -467,9 +467,7 @@ fn guard_velref(card: &[u8; CARD]) -> Result<(), Error> {
         .is_some_and(|suffix| suffix.len() <= 1);
     let valid = |value| i32::try_from(value).is_ok_and(is_velref);
     if is_key && integer_value(card).is_some_and(|value| !valid(value)) {
-        return Err(Error::UnsupportedHeader(
-            "VELREF outside the AIPS convention",
-        ));
+        return Err(Error::Unsupported(Unsupported::Velref));
     }
     Ok(())
 }

@@ -3,6 +3,7 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
+use wcslib_rust::error::Unsupported;
 use wcslib_rust::header::{
     Columns, FitsValue, KeywordTypes, Location, ParseFlags, ParseOptions, RecordDefect, WcsHeader,
     WriteFlags, WriteOptions, fits_records,
@@ -113,7 +114,7 @@ fn check_values(header: &WcsHeader, output: &str) {
 fn check_round_trip(header: &WcsHeader, parse: impl Fn(&[[u8; 80]]) -> WcsHeader) {
     for (representation, params) in header.iter() {
         let wcs = params.unwrap().into_wcs().unwrap();
-        let written = wcs.to_header(&WriteOptions::new()).unwrap();
+        let written = wcs.to_header().unwrap();
         let copy = parse(&written);
         assert_eq!(copy.rejected(), []);
         assert_eq!(copy.representations(), std::slice::from_ref(representation));
@@ -344,7 +345,7 @@ fn selects_columns_and_keyword_types_of_a_table() {
     ] {
         assert!(matches!(
             count(KeywordTypes::ALL, columns),
-            Err(Error::InvalidArgument(_))
+            Err(Error::InvalidArgument { .. })
         ));
     }
 }
@@ -527,7 +528,7 @@ fn ignores_an_incomplete_plate_solution() {
 
 #[test]
 fn too_many_axes_are_an_error() {
-    let refused = Some(Error::UnsupportedHeader("more axes than WCSLIB supports"));
+    let refused = Some(Error::Unsupported(Unsupported::TooManyAxes));
     for card in [
         "PC1_099 = 1.0",
         "PC001099= 1.0",
@@ -594,7 +595,7 @@ fn replaces_the_wcs_of_a_header() {
 
     let (end, other) = header.other_cards().split_last().unwrap();
     let mut cards = other.to_vec();
-    cards.extend(wcs.to_header(&WriteOptions::new()).unwrap());
+    cards.extend(wcs.to_header().unwrap());
     cards.push(*end);
     let copy = Wcs::from_header_cards(&cards).unwrap();
     assert_eq!(copy.crval(), [10.0, -5.0]);
@@ -611,7 +612,7 @@ fn written_numbers_have_the_precision_asked_for() {
     let wcs = params.into_wcs().unwrap();
 
     let value = |options: WriteOptions, keyword: &str| {
-        let header = wcs.to_header_string(&options).unwrap();
+        let header = wcs.to_header_string_with(&options).unwrap();
         assert_eq!(header.len() % 80, 0);
         let start = header.find(keyword).unwrap() + 10;
         header[start..start + 25]
@@ -628,18 +629,15 @@ fn written_numbers_have_the_precision_asked_for() {
     );
     assert_eq!(value(WriteOptions::new(), "PC1_2").parse(), Ok(1e-9 / 3.0));
     assert_eq!(value(digits(12), "CRVAL1"), "33.3333333333");
-    assert_eq!(
-        value(digits(12).exponent(true), "CRVAL1"),
-        "3.333333333333E+01"
-    );
+    assert_eq!(value(digits(12).exponent(), "CRVAL1"), "3.333333333333E+01");
     let readable: f64 = value(WriteOptions::new().readable(), "PC1_2")
         .parse()
         .unwrap();
     assert!((readable - 1e-9 / 3.0).abs() < 1e-14 && readable != 1e-9 / 3.0);
     for invalid in [0, 11, 18] {
         assert!(matches!(
-            wcs.to_header(&digits(invalid)),
-            Err(Error::InvalidArgument(_))
+            wcs.to_header_with(&digits(invalid)),
+            Err(Error::InvalidArgument { .. })
         ));
     }
 }
@@ -649,18 +647,17 @@ fn written_numbers_have_the_precision_asked_for() {
 fn column_numbers_choose_the_form_of_the_header() {
     let mut params = WcsParams::from_header_cards(&cards(IMAGE)).unwrap();
     let keywords = |params: &WcsParams| {
-        let cards = params
-            .clone()
-            .into_wcs()
-            .unwrap()
-            .to_header(&WriteOptions::new())?;
+        let cards = params.clone().into_wcs().unwrap().to_header()?;
         Ok::<String, Error>(cards.iter().map(|card| text(&card[..8])).collect())
     };
     assert!(keywords(&params).unwrap().contains("CTYPE1  "));
     params.set_pixel_list_columns(&[Some(3), Some(14)]).unwrap();
     assert!(keywords(&params).unwrap().contains("TCTY14  "));
     params.set_pixel_list_columns(&[None, Some(14)]).unwrap();
-    assert!(matches!(keywords(&params), Err(Error::InvalidArgument(_))));
+    assert!(matches!(
+        keywords(&params),
+        Err(Error::InvalidArgument { .. })
+    ));
     params.set_image_array_column(Some(7)).unwrap();
     assert!(keywords(&params).unwrap().contains("1CTY7   "));
 }
@@ -673,7 +670,7 @@ fn write_flags_choose_the_keywords_of_tables() {
             .unwrap();
     let wcs = header.pixel_list_params('P').unwrap().into_wcs().unwrap();
     let keywords = |flags| -> Vec<String> {
-        wcs.to_header(&WriteOptions::new().flags(flags))
+        wcs.to_header_with(&WriteOptions::new().flags(flags))
             .unwrap()
             .iter()
             .map(|card| text(&card[..8]).trim_end().to_owned())
@@ -710,7 +707,7 @@ fn quotes_in_text_survive_or_are_refused() {
     let mut params = WcsParams::new(1).unwrap();
     params.set_wcsname("Barnard's star").unwrap();
     let wcs = params.clone().into_wcs().unwrap();
-    let copy = Wcs::from_header_cards(&wcs.to_header(&WriteOptions::new()).unwrap()).unwrap();
+    let copy = Wcs::from_header_cards(&wcs.to_header().unwrap()).unwrap();
     assert_eq!(copy.wcsname(), "Barnard's star");
 
     let quotes = "'".repeat(68);
@@ -718,15 +715,15 @@ fn quotes_in_text_survive_or_are_refused() {
     name.set_wcsname(&quotes).unwrap();
     params
         .set_ps(&[PsCard {
-            axis: 1,
+            fits_axis: 1,
             index: 0,
             value: quotes,
         }])
         .unwrap();
     for params in [name, params] {
         assert!(matches!(
-            params.into_wcs().unwrap().to_header(&WriteOptions::new()),
-            Err(Error::InvalidArgument(_))
+            params.into_wcs().unwrap().to_header(),
+            Err(Error::InvalidArgument { .. })
         ));
     }
 }

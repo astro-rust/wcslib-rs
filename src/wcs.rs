@@ -44,22 +44,17 @@ pub(crate) enum Direction {
 /// [`Clone`].
 ///
 /// ```
-/// use wcslib_rust::{PixelOrigin, Wcs};
+/// use wcslib_rust::{PixelOrigin, Wcs, header};
 ///
 /// # fn main() -> Result<(), wcslib_rust::Error> {
-/// let cards = [
+/// let cards = header::cards([
 ///     "CTYPE1  = 'RA---TAN'",
 ///     "CTYPE2  = 'DEC--TAN'",
 ///     "CTYPE3  = 'FREQ'",
 ///     "CUNIT3  = 'GHz'",
 ///     "CRVAL3  = 1.4",
 ///     "CDELT3  = 0.001",
-/// ]
-/// .map(|text| {
-///     let mut card = [b' '; 80];
-///     card[..text.len()].copy_from_slice(text.as_bytes());
-///     card
-/// });
+/// ])?;
 /// let wcs = Wcs::from_header_cards(&cards)?;
 /// assert_eq!(wcs.naxis(), 3);
 /// assert_eq!(wcs.spectral_axis(), Some(2));
@@ -173,9 +168,12 @@ impl Wcs {
         self.axis(native::wcsr_get_lat)
     }
 
-    /// Kind of celestial longitude, for example `RA`, `GLON` or `HPLN`.
+    /// Name of the celestial longitude, for example `RA`, `GLON` or `HPLN`.
+    ///
+    /// This is the first part of the axis type. [`ctype`](WcsParams::ctype) has
+    /// all of it, such as `RA---TAN`.
     #[doc(alias = "lngtyp")]
-    pub fn longitude_type(&self) -> Option<&str> {
+    pub fn longitude_name(&self) -> Option<&str> {
         self.longitude_axis()?;
         // SAFETY: the member is an array of 8 characters, unchanged while
         // self is borrowed.
@@ -183,11 +181,11 @@ impl Wcs {
         Some(ffi::str_from_field(field))
     }
 
-    /// Kind of celestial latitude, for example `DEC`, `GLAT` or `HPLT`.
+    /// Name of the celestial latitude, for example `DEC`, `GLAT` or `HPLT`.
     #[doc(alias = "lattyp")]
-    pub fn latitude_type(&self) -> Option<&str> {
+    pub fn latitude_name(&self) -> Option<&str> {
         self.latitude_axis()?;
-        // SAFETY: as in longitude_type.
+        // SAFETY: as in longitude_name.
         let field = unsafe { slice(native::wcsr_get_lattyp(self.as_ptr()), 8) };
         Some(ffi::str_from_field(field))
     }
@@ -360,9 +358,7 @@ impl Wcs {
         direction: Direction,
     ) -> Result<[f64; N], Error> {
         if N != self.naxis() {
-            return Err(Error::InvalidArgument(
-                "the coordinate does not have one value per axis",
-            ));
+            return Err(Error::invalid("input", "needs one value per axis"));
         }
         let (mut output, mut status) = ([0.0; N], [Status::VALID]);
         self.transform(&input, origin, direction, &mut output, &mut status, None)?;
@@ -522,16 +518,15 @@ impl Wcs {
         let naxis = self.naxis();
         let rows = input.len() / naxis;
         if !input.len().is_multiple_of(naxis) {
-            return Err(Error::InvalidArgument(
-                "the input is not a whole number of coordinate rows",
-            ));
+            return Err(Error::invalid("input", "is not a whole number of rows"));
         }
         let steps_match = steps.as_ref().is_none_or(|steps| {
             steps.intermediate.len() == input.len() && steps.native.len() == rows
         });
         if output.len() != input.len() || status.len() != rows || !steps_match {
-            return Err(Error::InvalidArgument(
-                "an output slice does not match the length of the input",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         let batch = Batch {
@@ -666,7 +661,7 @@ impl Wcs {
             "array lengths of a WCSLIB transform"
         );
         let count = c_int::try_from(rows)
-            .map_err(|_| Error::InvalidArgument("too many coordinates for one call"))?;
+            .map_err(|_| Error::invalid("input", "has too many rows for one call"))?;
         let inverse = direction == Direction::WorldToPixel;
         let mut error = ShimError::new();
         // SAFETY: the struct is set up, used by this thread alone and not

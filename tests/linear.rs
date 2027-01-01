@@ -111,12 +111,12 @@ fn invalid_parameters_are_errors() {
     }
     assert!(matches!(
         Linear::new(&[0.0, 0.0], &[1.0, 0.0], &[1.0, 1.0]),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
     let too_many = Linear::new(&[0.0; 40], &[0.0; 1600], &[1.0; 40]);
     assert!(matches!(too_many, Err(Error::Library(_))), "{too_many:?}");
     assert!(matches!(
         tlin().pixel_to_intermediate(&[1.0; 7], FITS),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
 }

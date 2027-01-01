@@ -6,6 +6,7 @@
 //! | Read the primary representation, and accept no mistakes | [`Wcs::from_header_cards`], [`Wcs::from_header_bytes`] |
 //! | Read all representations, or a header that departs from the standard | [`WcsHeader`] |
 //! | Write a header | [`Wcs::to_header`] |
+//! | Make cards from text | [`cards`] |
 //! | Read keywords that are not about coordinates | [`fits_records`] |
 //!
 //! # All representations of a header
@@ -80,6 +81,7 @@ use std::fmt;
 
 use crate::alternate::Alternate;
 use crate::error::Error;
+use crate::flags::flags;
 use crate::params::WcsParams;
 use crate::wcs::Wcs;
 
@@ -87,77 +89,6 @@ use parser::ParsedHeader;
 
 pub use records::{FitsRecord, FitsValue, RecordDefect, fits_records};
 pub use write::{WriteFlags, WriteOptions};
-
-/// Define a set of flags. Constants are numbered in the order of the matching
-/// array in `shim/header.c`, combined ones follow in a separate block.
-macro_rules! flags {
-    (
-        $(#[$meta:meta])*
-        pub struct $name:ident;
-        $native:ident;
-        $($(#[$doc:meta])* $flag:ident = $bit:literal,)*
-        ;
-        $($(#[$set_doc:meta])* $set:ident = $value:expr,)*
-    ) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-        pub struct $name(u32);
-
-        impl $name {
-            $($(#[$doc])* pub const $flag: Self = Self(1 << $bit);)*
-            $($(#[$set_doc])* pub const $set: Self = Self($value);)*
-
-            /// Whether all flags of `other` are set.
-            pub const fn contains(self, other: Self) -> bool {
-                self.0 & other.0 == other.0
-            }
-
-            /// These flags without those of `other`.
-            #[must_use]
-            pub const fn without(self, other: Self) -> Self {
-                Self(self.0 & !other.0)
-            }
-
-            /// The bits of WCSLIB.
-            pub(crate) fn native(self) -> std::ffi::c_int {
-                unsafe extern "C" {
-                    fn $native(bits: std::ffi::c_uint) -> std::ffi::c_int;
-                }
-                // SAFETY: the shim accepts any integer.
-                unsafe { $native(self.0) }
-            }
-        }
-
-        impl std::ops::BitOr for $name {
-            type Output = Self;
-
-            fn bitor(self, other: Self) -> Self {
-                Self(self.0 | other.0)
-            }
-        }
-
-        impl std::ops::BitOrAssign for $name {
-            fn bitor_assign(&mut self, other: Self) {
-                self.0 |= other.0;
-            }
-        }
-
-        /// Lists the names of the flags.
-        impl std::fmt::Debug for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(concat!(stringify!($name), "("))?;
-                let mut separator = "";
-                $(if self.contains(Self::$flag) {
-                    write!(f, "{separator}{}", stringify!($flag))?;
-                    separator = " | ";
-                })*
-                let _ = separator;
-                f.write_str(")")
-            }
-        }
-    };
-}
-pub(crate) use flags;
 
 flags! {
     /// How far a header may depart from the FITS WCS standard. The `relax`
@@ -170,7 +101,7 @@ flags! {
     /// flags.
     #[doc(alias = "relax")]
     pub struct ParseFlags;
-    wcsr_header_parse_flags;
+    => wcsr_header_parse_flags;
 
     /// Accept `CROTAia`, `iCROTna` and `TCROTna`, the AIPS rotation in an
     /// alternate representation.
@@ -260,7 +191,7 @@ flags! {
     /// argument of `wcsbth`.
     #[doc(alias = "keysel")]
     pub struct KeywordTypes;
-    wcsr_header_keyword_types;
+    => wcsr_header_keyword_types;
 
     /// Keywords of image headers, such as `CTYPEia`.
     #[doc(alias = "WCSHDR_IMGHEAD")]
@@ -276,6 +207,41 @@ flags! {
     ;
     /// Keywords of all types.
     ALL = 0b111,
+}
+
+/// Make FITS header cards from lines of text, padded with spaces.
+///
+/// Useful for a header in a text file, and for examples and tests.
+///
+/// ```
+/// use wcslib_rust::{Wcs, header};
+///
+/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// let text = "CTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'";
+/// let wcs = Wcs::from_header_cards(&header::cards(text.lines())?)?;
+/// assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidCard`] for a line with more than 80 characters or
+/// with characters other than printable ASCII.
+pub fn cards<S: AsRef<str>>(lines: impl IntoIterator<Item = S>) -> Result<Vec<[u8; 80]>, Error> {
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let line = line.as_ref().as_bytes();
+            let mut card = [b' '; 80];
+            card.get_mut(..line.len())
+                .filter(|_| line.iter().all(|byte| (b' '..=b'~').contains(byte)))
+                .ok_or(Error::InvalidCard(index))?
+                .copy_from_slice(line);
+            Ok(card)
+        })
+        .collect()
 }
 
 /// Columns of a binary table, counted from 1. The `colsel` argument of `wcsbth`.
@@ -299,15 +265,13 @@ impl Columns {
             Self::All => return Ok(None),
             // A zero count would select all columns.
             Self::Only(columns) if columns.is_empty() => {
-                return Err(Error::InvalidArgument("no table column is selected"));
+                return Err(Error::invalid("columns", "selects no column"));
             }
             Self::Only(columns) => (columns, 1),
             Self::Except(columns) => (columns, -1),
         };
         if columns.len() > 999 || columns.iter().any(|column| !(1..=999).contains(column)) {
-            return Err(Error::InvalidArgument(
-                "table columns are outside the range 1 to 999",
-            ));
+            return Err(Error::invalid("columns", "needs numbers from 1 to 999"));
         }
         let count = sign * columns.len() as c_int;
         Ok(Some(
@@ -413,6 +377,7 @@ impl Default for ParseOptions {
 
 /// The pixels that a representation belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Location {
     /// The image of an image header, or no particular column of a table.
     Image,
@@ -432,6 +397,7 @@ pub enum Location {
 
 /// Key and location of one coordinate representation in a header.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Representation {
     /// Key of the representation.
     pub alternate: Alternate,
@@ -441,6 +407,7 @@ pub struct Representation {
 
 /// A card that WCSLIB did not accept.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RejectedCard {
     /// The card, without trailing spaces.
     pub card: String,
@@ -510,14 +477,13 @@ impl WcsHeader {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for an invalid column selection,
-    /// [`Error::UnsupportedHeader`] if the linked WCSLIB does not support this
-    /// function, or an error as described for [`Self::parse_cards`]. It is a failure
+    /// or an error as described for [`Self::parse_cards`]. It is a failure
     /// in WCSLIB if a matrix element such as `TPn_ka` connects a selected
     /// column with one that is not selected.
     #[doc(alias = "wcsbth")]
     pub fn parse_table_cards(cards: &[[u8; 80]], options: &ParseOptions) -> Result<Self, Error> {
         if options.keyword_types.native() == 0 {
-            return Err(Error::InvalidArgument("no keyword type is selected"));
+            return Err(Error::invalid("keyword_types", "selects no type"));
         }
         parser::parse_table_cards(
             cards,
@@ -688,6 +654,16 @@ impl WcsHeader {
     /// [`Wcs::to_header`] to replace the WCS of a header.
     pub fn other_cards(&self) -> &[[u8; 80]] {
         &self.parsed.remaining
+    }
+}
+
+impl<'a> IntoIterator for &'a WcsHeader {
+    type Item = (&'a Representation, Result<WcsParams, Error>);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    /// As [`WcsHeader::iter`], with all values copied first.
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter().collect::<Vec<_>>().into_iter()
     }
 }
 

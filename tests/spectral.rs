@@ -190,7 +190,7 @@ fn missing_rest_values() {
     assert_eq!(velocities.get(Frequency), None);
 
     let converted = convert(Frequency, Redshift, RestValue::None, &[HI]);
-    assert!(matches!(converted, Err(Error::InvalidArgument(_))));
+    assert!(matches!(converted, Err(Error::InvalidArgument { .. })));
     let axis = Spectral::new("ZOPT-F2W".parse().unwrap(), 0.1, RestValue::None);
     let error = library_error(axis);
     assert_eq!(error.function, "spcset");
@@ -240,7 +240,10 @@ fn invalid_elements_of_a_conversion() {
     for value in [0.0, -HI, f64::NAN, f64::INFINITY] {
         let rest = RestValue::Frequency(value);
         let result = convert(Frequency, Redshift, rest, &[HI]);
-        assert!(matches!(result, Err(Error::InvalidArgument(_))), "{value}");
+        assert!(
+            matches!(result, Err(Error::InvalidArgument { .. })),
+            "{value}"
+        );
     }
 
     let error = library_error(SpectralVariables::new(Frequency, 0.0, rest));
@@ -426,7 +429,7 @@ fn grism_axes_close() {
         RestValue::None,
         GrismParameters::default(),
     );
-    assert!(matches!(none, Err(Error::InvalidArgument(_))));
+    assert!(matches!(none, Err(Error::InvalidArgument { .. })));
 
     // A wavelength that the grating cannot diffract
     let ctype: SpectralType = "AWAV-GRA".parse().unwrap();
@@ -497,7 +500,10 @@ fn spectral_types() {
         "FREQ-LOG2",
     ] {
         let result = text.parse::<SpectralType>();
-        assert!(matches!(result, Err(Error::InvalidArgument(_))), "{text}");
+        assert!(
+            matches!(result, Err(Error::InvalidArgument { .. })),
+            "{text}"
+        );
     }
 }
 
@@ -591,7 +597,7 @@ fn axis_translation() {
         ..limit
     };
     let result = without_width.translate(VacuumWavelength, rest);
-    assert!(matches!(result, Err(Error::InvalidArgument(_))));
+    assert!(matches!(result, Err(Error::InvalidArgument { .. })));
 }
 
 #[test]

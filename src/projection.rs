@@ -53,6 +53,7 @@ use std::str::FromStr;
 use crate::coordinates::{Points, Status};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
+use crate::flags::flags;
 use crate::wcs::Wcs;
 
 /// Number of projection parameters, `PVi_0` to `PVi_29`.
@@ -80,7 +81,7 @@ macro_rules! projection_codes {
         impl ProjectionCode {
             /// All codes, in WCSLIB's order.
             #[doc(alias = "prj_ncode")]
-            pub const ALL: [Self; 28] = [$(Self::$variant,)*];
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
 
             /// The three-letter code as used in `CTYPE`.
             pub const fn code(self) -> &'static str {
@@ -180,9 +181,13 @@ impl FromStr for ProjectionCode {
     /// Parse a three-letter code in capitals.
     fn from_str(code: &str) -> Result<Self, Error> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|candidate| candidate.code() == code)
-            .ok_or(Error::InvalidArgument("unknown projection code"))
+            .ok_or(Error::invalid(
+                "code",
+                "is not a projection of the FITS standard",
+            ))
     }
 }
 
@@ -216,48 +221,43 @@ pub enum ProjectionCategory {
     Healpix,
 }
 
-/// Which points WCSLIB rejects during a transformation. All checks are on by
-/// default.
-#[doc(alias = "bounds")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BoundsChecks {
+flags! {
+    /// Which points WCSLIB rejects during a transformation. All checks are on by
+    /// default.
+    ///
+    /// ```
+    /// use wcslib_rust::projection::BoundsChecks;
+    ///
+    /// let checks = BoundsChecks::ALL.without(BoundsChecks::NATIVE_RANGE);
+    /// assert!(checks.contains(BoundsChecks::FAR_SIDE));
+    /// ```
+    #[doc(alias = "bounds")]
+    pub struct BoundsChecks;
+
     /// Reject native coordinates on the far, overlapped side of `AZP`, `SZP`,
     /// `TAN`, `SIN`, `ZPN` and `COP`.
-    pub far_side: bool,
+    FAR_SIDE = 0,
     /// Reject plane coordinates outside the facets of `HPX` and `XPH`.
-    pub healpix_facets: bool,
+    HEALPIX_FACETS = 1,
     /// Reject plane coordinates that lead to native coordinates outside
     /// −180° to 180° in longitude or −90° to 90° in latitude.
     #[doc(alias = "prjbchk")]
-    pub native_range: bool,
+    NATIVE_RANGE = 2,
+    ;
+    /// No checks. Points without a solution are still rejected.
+    NONE = 0,
+    /// All checks.
+    ALL = 0b111,
 }
 
 impl BoundsChecks {
-    /// All checks on.
-    pub const ALL: Self = Self {
-        far_side: true,
-        healpix_facets: true,
-        native_range: true,
-    };
-    /// All checks off. Points without a solution are still rejected.
-    pub const NONE: Self = Self {
-        far_side: false,
-        healpix_facets: false,
-        native_range: false,
-    };
-
+    /// The `bounds` member of `struct prjprm`.
     pub(crate) fn bits(self) -> c_int {
-        c_int::from(self.far_side)
-            | c_int::from(self.healpix_facets) << 1
-            | c_int::from(self.native_range) << 2
+        self.0.cast_signed()
     }
 
     pub(crate) fn from_bits(bits: c_int) -> Self {
-        Self {
-            far_side: bits & 1 != 0,
-            healpix_facets: bits & 2 != 0,
-            native_range: bits & 4 != 0,
-        }
+        Self(bits.cast_unsigned() & Self::ALL.0)
     }
 }
 
@@ -365,25 +365,24 @@ impl ProjectionBuilder {
             pv_given: 0,
             fiducial_given: 0,
             bounds: self.bounds.bits(),
-            code: ffi::field_from_str(self.code.code())?,
+            code: ffi::field_from_str("code", self.code.code())?,
         };
         for &(m, value) in &self.parameters {
             if !self.code.parameter_range().contains(&m) {
-                return Err(Error::InvalidArgument(
-                    "the projection has no parameter with this index",
+                return Err(Error::invalid(
+                    "parameter",
+                    "has an index that the projection does not use",
                 ));
             }
             if !value.is_finite() {
-                return Err(Error::InvalidArgument(
-                    "projection parameters must be finite",
-                ));
+                return Err(Error::invalid("parameter", "needs a finite value"));
             }
             settings.pv[m] = value;
             settings.pv_given |= 1 << m;
         }
         if let Some(radius) = self.r0 {
             if !(radius.is_finite() && radius > 0.0) {
-                return Err(Error::InvalidArgument("r0 must be positive and finite"));
+                return Err(Error::invalid("r0", "must be positive and finite"));
             }
             // Zero selects the default, for which WCSLIB has exact factors.
             settings.r0 = if radius == DEFAULT_R0 { 0.0 } else { radius };
@@ -403,8 +402,9 @@ pub(crate) fn check_fiducial_point(phi: f64, theta: f64) -> Result<(), Error> {
     if phi.is_finite() && theta.abs() <= 90.0 {
         Ok(())
     } else {
-        Err(Error::InvalidArgument(
-            "the fiducial point needs a finite longitude and a latitude within [-90, 90] degrees",
+        Err(Error::invalid(
+            "fiducial_point",
+            "needs a finite longitude and a latitude within [-90, 90] degrees",
         ))
     }
 }
@@ -463,7 +463,7 @@ impl Projection {
             6 => Ok(ProjectionCategory::Polyconic),
             7 => Ok(ProjectionCategory::QuadCube),
             8 => Ok(ProjectionCategory::Healpix),
-            _ => Err(Error::InvalidArgument("unknown projection category")),
+            _ => Err(Error::invalid("code", "has an unknown category")),
         };
         match (code, category) {
             (Ok(code), Ok(category)) => Ok(Self {
@@ -614,7 +614,7 @@ impl Projection {
     /// Any longitude is accepted. As `prj.h` documents, the latitude is not
     /// checked to be within ±90 degrees: a value outside gives the result of
     /// the projection formula if there is one. With
-    /// [`BoundsChecks::native_range`] off, [`Self::plane_to_native`] can
+    /// [`BoundsChecks::NATIVE_RANGE`] off, [`Self::plane_to_native`] can
     /// return such latitudes, and this method converts them back.
     /// [`Celestial::sky_to_plane`](crate::celestial::Celestial::sky_to_plane)
     /// rejects them, because there the latitude belongs to a point on the sky.
@@ -652,8 +652,9 @@ impl Projection {
         status: &mut [Status],
     ) -> Result<(), Error> {
         if output.len() != input.len() || status.len() != input.len() {
-            return Err(Error::InvalidArgument(
-                "input, output and status must have the same length",
+            return Err(Error::invalid(
+                "output",
+                "does not match the length of the input",
             ));
         }
         let mut points = [[0.0; 2]; CHUNK];
@@ -926,6 +927,12 @@ mod tests {
                 .map(|index| ffi::status_text(native::wcsr_prj_code(index)))
                 .collect()
         };
-        assert_eq!(codes, ProjectionCode::ALL.map(|code| code.to_string()));
+        assert_eq!(
+            codes,
+            ProjectionCode::ALL
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        );
     }
 }

@@ -39,7 +39,7 @@ fn agrees_with_projection_and_rotation() {
         Celestial::builder(plain(ProjectionCode::Ait), [266.4, -29.0])
             .phi0(20.0)
             .theta0(10.0)
-            .offset(true),
+            .offset(),
         car([10.0, 0.0]),
         car([10.0, 30.0]).lonpole(30.0),
         Celestial::builder(plain(ProjectionCode::Hpx), [0.0, 0.0]),
@@ -136,7 +136,7 @@ fn latpole_and_fiducial_point() {
     let shifted = car([50.0, 20.0])
         .phi0(30.0)
         .theta0(10.0)
-        .offset(true)
+        .offset()
         .build()
         .unwrap();
     assert!(shifted.has_offset());
@@ -201,11 +201,11 @@ fn rejected_settings() {
     for builder in [
         car([0.0, 91.0]),
         car([0.0, 0.0]).lonpole(f64::NAN),
-        car([0.0, 0.0]).phi0(10.0).offset(true),
+        car([0.0, 0.0]).phi0(10.0).offset(),
         Celestial::builder(tan().fiducial_point([0.0, 80.0]), [0.0, 0.0]),
     ] {
         assert!(
-            matches!(builder.build(), Err(Error::InvalidArgument(_))),
+            matches!(builder.build(), Err(Error::InvalidArgument { .. })),
             "{builder:?}"
         );
     }

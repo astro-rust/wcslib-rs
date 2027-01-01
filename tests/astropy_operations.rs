@@ -61,10 +61,10 @@ fn compare(a: &Wcs, b: &Wcs) -> Vec<f64> {
             CrpixComparison::Ignore,
         ] {
             for tolerance in [0.0, 1.5e-5, 3e-5, 1.0] {
-                let options = CompareOptions {
-                    ignore_ancillary,
-                    crpix,
-                };
+                let mut options = CompareOptions::new().crpix(crpix);
+                if ignore_ancillary {
+                    options = options.ignore_ancillary();
+                }
                 equal.push(f64::from(a.compare(b, options, tolerance).unwrap()));
             }
         }

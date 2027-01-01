@@ -8,7 +8,7 @@ use wcslib_rust::distortion::{
     Stage,
 };
 use wcslib_rust::error::{ErrorKind, LibraryError};
-use wcslib_rust::header::{ParseOptions, WcsHeader, WriteOptions};
+use wcslib_rust::header::{ParseOptions, WcsHeader};
 use wcslib_rust::linear::Linear;
 use wcslib_rust::{AxisSelector, CelestialWcs, Error, PixelOrigin, Wcs};
 
@@ -385,7 +385,7 @@ fn unusable_distortions_are_errors() {
     // WCSLIB does not evaluate lookup tables.
     for card in ["CPDIS1  = 'Lookup'", "D2IMDIS1= 'Lookup'", "AXISCORR= 1"] {
         assert!(
-            matches!(tangent("TAN", card), Err(Error::UnsupportedHeader(_))),
+            matches!(tangent("TAN", card), Err(Error::Unsupported(_))),
             "{card}"
         );
     }
@@ -439,7 +439,7 @@ fn unusable_distortions_are_errors() {
     let too_many = [Domain::new(0.0, 1e6); 2];
     assert!(matches!(
         distortion.statistics(&too_many),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
 }
 
@@ -614,10 +614,10 @@ fn written_headers_keep_the_distortion() {
         let mut wcs = oriented(latitude_first, code, more);
         let pixel = [20.0, 30.0];
         let expected = wcs.pixel_to_world(&pixel, FITS).unwrap();
-        let cards = wcs.to_header(&WriteOptions::new()).unwrap();
+        let cards = wcs.to_header().unwrap();
         assert!(names(&cards, native), "{code} {native}");
         wcs.write_distortion_as_tpd().unwrap();
-        let translated = wcs.to_header(&WriteOptions::new()).unwrap();
+        let translated = wcs.to_header().unwrap();
         assert!(!names(&translated, "A_2_0") && !names(&translated, "PV1_"));
         assert!(names(&translated, "CPDIS1") || names(&translated, "CQDIS1"));
         for cards in [cards, translated] {

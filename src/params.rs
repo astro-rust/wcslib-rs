@@ -246,58 +246,53 @@ pub(crate) unsafe fn slice<'a, T>(data: *const T, len: usize) -> &'a [T] {
     }
 }
 
-pub(crate) fn check_count(actual: usize, expected: usize) -> Result<(), Error> {
-    check(
-        actual == expected,
-        "the number of values does not match the number of axes",
-    )
+pub(crate) fn check_count(what: &'static str, actual: usize, expected: usize) -> Result<(), Error> {
+    check(actual == expected, what, "needs one value per axis")
 }
 
-pub(crate) fn check(valid: bool, message: &'static str) -> Result<(), Error> {
+pub(crate) fn check(valid: bool, what: &'static str, reason: &'static str) -> Result<(), Error> {
     if valid {
         Ok(())
     } else {
-        Err(Error::InvalidArgument(message))
+        Err(Error::invalid(what, reason))
     }
 }
 
-/// Checks of a setter, with messages that name the keyword. See `keyword!`.
-pub(crate) struct Keyword {
-    pub(crate) count: &'static str,
-    pub(crate) finite: &'static str,
-    pub(crate) text: &'static str,
-}
+/// Checks of a setter, with errors that name the keyword. See `keyword!`.
+pub(crate) struct Keyword(pub(crate) &'static str);
 
 /// The [`Keyword`] with the name of its getter.
 macro_rules! keyword {
     ($name:ident) => {
-        crate::params::keyword!($name, "one value per axis")
-    };
-    ($name:ident, $count:literal) => {
-        crate::params::Keyword {
-            count: concat!("`", stringify!($name), "` needs ", $count),
-            finite: concat!("`", stringify!($name), "` needs finite values"),
-            text: concat!(
-                "`",
-                stringify!($name),
-                "` needs text of at most 68 printable ASCII characters"
-            ),
-        }
+        crate::params::Keyword(stringify!($name))
     };
 }
 pub(crate) use keyword;
 
 impl Keyword {
     pub(crate) fn check_count(&self, actual: usize, expected: usize) -> Result<(), Error> {
-        check(actual == expected, self.count)
+        check_count(self.0, actual, expected)
+    }
+
+    /// Check the number of elements of a square matrix.
+    fn check_matrix(&self, actual: usize, naxis: usize) -> Result<(), Error> {
+        check(
+            actual == naxis * naxis,
+            self.0,
+            "needs naxis * naxis values",
+        )
     }
 
     pub(crate) fn check_finite(&self, values: &[f64]) -> Result<(), Error> {
-        check(values.iter().all(|value| value.is_finite()), self.finite)
+        check(
+            values.iter().all(|value| value.is_finite()),
+            self.0,
+            "needs finite values",
+        )
     }
 
     pub(crate) fn field(&self, text: &str) -> Result<[c_char; FIELD], Error> {
-        ffi::field_from_str(text).map_err(|_| Error::InvalidArgument(self.text))
+        ffi::field_from_str(self.0, text)
     }
 }
 
@@ -306,9 +301,7 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
     if status == 0 {
         Ok(())
     } else {
-        Err(Error::InvalidArgument(
-            "this WCS has no storage for the values of this keyword",
-        ))
+        Err(Error::invalid("values", "have no storage in this WCS"))
     }
 }
 
@@ -361,8 +354,9 @@ impl WcsParams {
         let count = c_int::try_from(naxis)
             .ok()
             .filter(|count| (1..=limit).contains(count))
-            .ok_or(Error::InvalidArgument(
-                "the number of axes is outside the range of WCSLIB",
+            .ok_or(Error::invalid(
+                "naxis",
+                "is outside the range of WCSLIB, 1 to 31",
             ))?;
         let mut output = ptr::null_mut();
         let mut error = ShimError::new();
@@ -443,9 +437,8 @@ impl WcsParams {
     /// # Errors
     ///
     /// Returns [`Error::Library`] with WCSLIB's message for inconsistent or
-    /// invalid values, and [`Error::UnsupportedHeader`] for `-TAB` axes
-    /// without lookup tables and other conventions that this crate does not
-    /// support.
+    /// invalid values, and [`Error::MissingTables`] for `-TAB` axes without
+    /// their lookup tables.
     #[doc(alias = "wcsset")]
     pub fn into_wcs(mut self) -> Result<Wcs, Error> {
         self.check_conventions()?;
@@ -463,11 +456,14 @@ impl WcsParams {
     ///
     /// Call this before any WCSLIB function that sets up the struct.
     pub(crate) fn check_conventions(&self) -> Result<(), Error> {
-        for ctype in self.ctype() {
-            let code = ctype.get(4..8);
-            if code == Some("-TAB") && self.table_count() == 0 {
-                return Err(Error::UnsupportedHeader("tabular coordinates"));
-            }
+        let has_table_axis = self
+            .ctype()
+            .iter()
+            .any(|ctype| ctype.get(4..8) == Some("-TAB"));
+        if has_table_axis && self.table_count() == 0 {
+            return Err(Error::MissingTables {
+                requests: Vec::new(),
+            });
         }
         Ok(())
     }
@@ -591,8 +587,9 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] for any other value.
     pub fn set_velref(&mut self, value: i32) -> Result<(), Error> {
         if !crate::header::parser::is_velref(value) {
-            return Err(Error::InvalidArgument(
-                "VELREF is not a code of the AIPS convention",
+            return Err(Error::invalid(
+                "velref",
+                "is not a code of the AIPS convention",
             ));
         }
         // SAFETY: self owns an initialized struct.
@@ -694,8 +691,8 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// finite values.
     pub fn set_pc(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        let keyword = keyword!(pc, "naxis * naxis values");
-        keyword.check_count(matrix.len(), self.naxis().pow(2))?;
+        let keyword = keyword!(pc);
+        keyword.check_matrix(matrix.len(), self.naxis())?;
         keyword.check_finite(matrix)?;
         // SAFETY: matrix has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_pc(self.as_mut_ptr(), matrix.as_ptr()) })?;
@@ -719,8 +716,8 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// finite values.
     pub fn set_cd(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        let keyword = keyword!(cd, "naxis * naxis values");
-        keyword.check_count(matrix.len(), self.naxis().pow(2))?;
+        let keyword = keyword!(cd);
+        keyword.check_matrix(matrix.len(), self.naxis())?;
         keyword.check_finite(matrix)?;
         // SAFETY: matrix has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_cd(self.as_mut_ptr(), matrix.as_ptr()) })?;
@@ -769,7 +766,7 @@ impl WcsParams {
                     native::wcsr_get_pv(self.as_ptr(), position, &mut axis, &mut index, &mut value);
                 }
                 PvCard {
-                    axis: usize::try_from(axis).unwrap_or(0),
+                    fits_axis: usize::try_from(axis).unwrap_or(0),
                     index: usize::try_from(index).unwrap_or(0),
                     value,
                 }
@@ -788,22 +785,28 @@ impl WcsParams {
     pub fn set_pv(&mut self, cards: &[PvCard]) -> Result<(), Error> {
         for card in cards {
             check(
-                card.axis <= self.naxis(),
-                "`pv` for an axis that does not exist",
+                card.fits_axis <= self.naxis(),
+                "pv",
+                "is for an axis that does not exist",
             )?;
-            check(card.index <= MAX_PARAMETER, "`pv` with a number above 99")?;
+            check(
+                card.index <= MAX_PARAMETER,
+                "pv",
+                "has a parameter number above 99",
+            )?;
             keyword!(pv).check_finite(&[card.value])?;
         }
         check(
-            is_unique(cards.iter().map(|card| (card.axis, card.index))),
-            "`pv` gives a parameter twice",
+            is_unique(cards.iter().map(|card| (card.fits_axis, card.index))),
+            "pv",
+            "gives a parameter twice",
         )?;
         // SAFETY: self owns an initialized struct.
         if unsafe { native::wcsr_resize_pv(self.as_mut_ptr(), card_count(cards.len())?) } != 0 {
             return Err(Error::Allocation);
         }
         for (position, card) in (0..).zip(cards) {
-            let (axis, index) = (card.axis as c_int, card.index as c_int);
+            let (axis, index) = (card.fits_axis as c_int, card.index as c_int);
             // SAFETY: position is below the number of cards just allocated.
             unsafe { native::wcsr_set_pv(self.as_mut_ptr(), position, axis, index, card.value) };
         }
@@ -827,7 +830,7 @@ impl WcsParams {
                     )
                 };
                 PsCard {
-                    axis: usize::try_from(axis).unwrap_or(0),
+                    fits_axis: usize::try_from(axis).unwrap_or(0),
                     index: usize::try_from(index).unwrap_or(0),
                     value: ffi::string_from_field(field),
                 }
@@ -846,14 +849,20 @@ impl WcsParams {
     pub fn set_ps(&mut self, cards: &[PsCard]) -> Result<(), Error> {
         for card in cards {
             check(
-                (1..=self.naxis()).contains(&card.axis),
-                "`ps` for an axis that does not exist",
+                (1..=self.naxis()).contains(&card.fits_axis),
+                "ps",
+                "is for an axis that does not exist",
             )?;
-            check(card.index <= MAX_PARAMETER, "`ps` with a number above 99")?;
+            check(
+                card.index <= MAX_PARAMETER,
+                "ps",
+                "has a parameter number above 99",
+            )?;
         }
         check(
-            is_unique(cards.iter().map(|card| (card.axis, card.index))),
-            "`ps` gives a parameter twice",
+            is_unique(cards.iter().map(|card| (card.fits_axis, card.index))),
+            "ps",
+            "gives a parameter twice",
         )?;
         let fields = cards
             .iter()
@@ -864,7 +873,7 @@ impl WcsParams {
             return Err(Error::Allocation);
         }
         for ((position, card), field) in (0..).zip(cards).zip(&fields) {
-            let (axis, index) = (card.axis as c_int, card.index as c_int);
+            let (axis, index) = (card.fits_axis as c_int, card.index as c_int);
             // SAFETY: position is below the number of cards just allocated,
             // and field has the FIELD characters that the shim copies.
             unsafe {
@@ -885,7 +894,7 @@ fn is_unique(numbers: impl Iterator<Item = (usize, usize)>) -> bool {
 }
 
 fn card_count(count: usize) -> Result<c_int, Error> {
-    c_int::try_from(count).map_err(|_| Error::InvalidArgument("too many parameters"))
+    c_int::try_from(count).map_err(|_| Error::invalid("cards", "are too many"))
 }
 
 impl TryFrom<WcsParams> for Wcs {

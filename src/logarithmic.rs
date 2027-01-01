@@ -142,7 +142,7 @@ fn run(
     invalidate_on_error(output, status, |output, status| {
         ffi::init()?;
         if !crval.is_finite() {
-            return Err(Error::InvalidArgument("the reference value is not finite"));
+            return Err(Error::invalid("crval", "must be finite"));
         }
         transform(input, output, status, call)
     })

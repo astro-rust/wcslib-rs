@@ -282,10 +282,7 @@ fn invalid_points_and_bounds() {
         common::invalid(car.plane_to_native(&[[200.0, 0.0]]).unwrap().status()),
         [1]
     );
-    car.set_bounds_checks(BoundsChecks {
-        native_range: false,
-        ..BoundsChecks::ALL
-    });
+    car.set_bounds_checks(BoundsChecks::ALL.without(BoundsChecks::NATIVE_RANGE));
     let points = car.plane_to_native(&[[200.0, 0.0]]).unwrap();
     let (native, status) = (points.values(), points.status());
     assert!(status[0].is_valid());
@@ -324,7 +321,7 @@ fn rejected_settings() {
         tan().fiducial_point([0.0, 91.0]),
     ] {
         assert!(
-            matches!(builder.build(), Err(Error::InvalidArgument(_))),
+            matches!(builder.build(), Err(Error::InvalidArgument { .. })),
             "{builder:?}"
         );
     }

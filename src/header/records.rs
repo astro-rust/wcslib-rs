@@ -27,6 +27,7 @@ pub enum FitsValue {
 
 /// What is wrong with the syntax of a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RecordDefect {
     /// Invalid characters in the keyword.
     #[doc(alias = "FITSHDR_KEYWORD")]
@@ -48,6 +49,7 @@ pub enum RecordDefect {
 /// Keyword, value and comment of a FITS header card.
 #[derive(Debug, Clone, PartialEq)]
 #[doc(alias = "fitskey")]
+#[non_exhaustive]
 pub struct FitsRecord {
     /// The keyword without trailing spaces, at most 8 characters.
     pub keyword: String,

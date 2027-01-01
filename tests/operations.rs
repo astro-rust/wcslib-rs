@@ -170,7 +170,7 @@ fn sub_handles_unusual_selections() {
     ] {
         assert!(matches!(
             wcs.select_axes(selection),
-            Err(Error::InvalidArgument(_))
+            Err(Error::InvalidArgument { .. })
         ));
     }
 }
@@ -188,7 +188,7 @@ fn celestial_is_the_sky_plane_of_a_cube() {
     assert_near(&plane.get(0).unwrap().unwrap(), &[all[3], all[2]], 1e-12);
 
     let (rest, _) = cube.select_axes(&[AxisSelector::Spectral]).unwrap();
-    assert!(matches!(rest.celestial(), Err(Error::UnsupportedHeader(_))));
+    assert!(matches!(rest.celestial(), Err(Error::Unsupported(_))));
 }
 
 #[test]
@@ -227,10 +227,10 @@ fn compare_follows_twcscompare() {
     let whole = read(header.replace("= 1.0", "= 13.0"));
 
     let equal = |b: &Wcs, ignore_ancillary, crpix| {
-        let options = CompareOptions {
-            ignore_ancillary,
-            crpix,
-        };
+        let mut options = CompareOptions::new().crpix(crpix);
+        if ignore_ancillary {
+            options = options.ignore_ancillary();
+        }
         a.compare(b, options, 0.0).unwrap()
     };
     assert!(equal(&a.clone(), false, CrpixComparison::Match));
@@ -243,7 +243,7 @@ fn compare_follows_twcscompare() {
 
     // Two numbers match within half of the tolerance.
     let near = read(header.replace("= 1.0", "= 1.25"));
-    let options = CompareOptions::default();
+    let options = CompareOptions::new();
     assert!(a.compare(&near, options, 0.5).unwrap());
     assert!(!a.compare(&near, options, 0.49).unwrap());
     assert!(a.compare(&near, options, -1.0).is_err());
@@ -272,22 +272,8 @@ fn bounds_checks_reject_the_far_side() {
 fn each_bounds_check_rejects_its_own_pixels() {
     // Between two facets near a pole, and beyond 180° of native longitude.
     for (projection, pixel, checks) in [
-        (
-            "HPX",
-            [1.0, 80.0],
-            BoundsChecks {
-                healpix_facets: true,
-                ..BoundsChecks::NONE
-            },
-        ),
-        (
-            "CAR",
-            [200.0, 0.0],
-            BoundsChecks {
-                native_range: true,
-                ..BoundsChecks::NONE
-            },
-        ),
+        ("HPX", [1.0, 80.0], BoundsChecks::HEALPIX_FACETS),
+        ("CAR", [200.0, 0.0], BoundsChecks::NATIVE_RANGE),
     ] {
         let header = format!("CTYPE1  = 'RA---{projection}'\nCTYPE2  = 'DEC--{projection}'\n");
         let mut wcs = Wcs::from_header_cards(&cards(&header)).unwrap();
@@ -491,7 +477,7 @@ fn change_of_celestial_system_keeps_the_sky() {
     for axes in [["GLAT", "GLON"], ["DEC", "RA"], ["HPLT", "HPLN"]] {
         let swapped = CelestialRotation { axes, ..rotation };
         let error = wcs.change_celestial_system(&swapped).unwrap_err();
-        assert!(matches!(error, Error::InvalidArgument(_)), "{error}");
+        assert!(matches!(error, Error::InvalidArgument { .. }), "{error}");
     }
     let error = wcs.change_celestial_system(&unknown).unwrap_err();
     assert_eq!(kind(error), ErrorKind::InconsistentAxisTypes);
@@ -564,7 +550,7 @@ fn galactic_pole_and_frequency_as_twcsfix() {
     let cotangent = 1.0 / 27.4_f64.to_radians().tan();
     params
         .set_pv(&[PvCard {
-            axis: 2,
+            fits_axis: 2,
             index: 2,
             value: cotangent,
         }])
@@ -699,18 +685,18 @@ mod mixed {
         params.set_restfrq(RESTFRQ).unwrap();
         let mut pv = vec![
             PvCard {
-                axis: 4,
+                fits_axis: 4,
                 index: 1,
                 value: 0.0,
             },
             PvCard {
-                axis: 4,
+                fits_axis: 4,
                 index: 2,
                 value: 90.0,
             },
         ];
         pv.extend((1..).zip(parameters).map(|(index, &value)| PvCard {
-            axis: 2,
+            fits_axis: 2,
             index,
             value,
         }));
@@ -786,7 +772,7 @@ mod mixed {
                 search,
                 FITS,
             );
-            assert!(matches!(result, Err(Error::InvalidArgument(_))));
+            assert!(matches!(result, Err(Error::InvalidArgument { .. })));
         };
         let (longitude, latitude) = (KnownCelestial::Longitude, KnownCelestial::Latitude);
         invalid(longitude, [0.0, 0.0], MixedSearch::new([60.0, 90.1]));
@@ -826,7 +812,7 @@ mod mixed {
         assert_near(&solve(0.0, -1.0).unwrap().pixel[..1], &[-1.0], 1e-9);
         assert!(matches!(
             solve(f64::NAN, 0.0),
-            Err(Error::InvalidArgument(_))
+            Err(Error::InvalidArgument { .. })
         ));
     }
 }

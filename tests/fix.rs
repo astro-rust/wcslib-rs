@@ -66,10 +66,7 @@ fn wcslib_twcsfix() {
     params.set_velref(2).unwrap();
     assert!(params.clone().into_wcs().is_err());
     let report = params
-        .fix(&FixOptions {
-            ambiguous_units: AmbiguousUnits::AS_TIME,
-            image_size: None,
-        })
+        .fix(&FixOptions::new().ambiguous_units(AmbiguousUnits::AS_TIME))
         .unwrap();
 
     // Status values and messages in the expected output of the C test.
@@ -97,8 +94,8 @@ fn wcslib_twcsfix() {
     assert_eq!(wcs.cunit(), ["deg", "deg", "m/s"]);
     assert_eq!(wcs.specsys(), "BARYCENT");
     let pv = wcs.pv();
-    assert_eq!([pv[0].axis, pv[0].index], [2, 1]);
-    assert_eq!([pv[1].axis, pv[1].index], [2, 2]);
+    assert_eq!([pv[0].fits_axis, pv[0].index], [2, 1]);
+    assert_eq!([pv[1].fits_axis, pv[1].index], [2, 2]);
     close(&[pv[0].value, pv[1].value], &[0.0, 1.9292], 5e-5);
     // The last lines of twcsfix.out, with their number of digits.
     let world = wcs
@@ -206,7 +203,7 @@ fn observatory() {
             .is_changed()
     );
     assert_eq!(replaced.observer_keywords().obsgeo_z, Some(0.0));
-    let report = params.clone().fix(&FixOptions::default()).unwrap();
+    let report = params.clone().fix(&FixOptions::new()).unwrap();
     assert_eq!(
         message(&report[Fixer::Observatory]),
         "Observatory coordinates inconsistent by 1000.0 metres"
@@ -224,26 +221,15 @@ fn units_and_cd_matrix() {
     assert_eq!(params.cunit(), ["km/s", ""]);
 
     // One option per letter.
-    for (letter, unit, ambiguous) in [
-        ("S", "s", [true, false, false]),
-        ("H", "h", [false, true, false]),
-        ("D", "d", [false, false, true]),
+    for (letter, unit, this) in [
+        ("S", "s", AmbiguousUnits::SECONDS),
+        ("H", "h", AmbiguousUnits::HOURS),
+        ("D", "d", AmbiguousUnits::DAYS),
     ] {
         let mut time = WcsParams::new(1).unwrap();
         time.set_cunit(&[letter]).unwrap();
-        let [seconds, hours, days] = ambiguous.map(|flag| !flag);
-        let other = AmbiguousUnits {
-            seconds,
-            hours,
-            days,
-        };
+        let other = AmbiguousUnits::AS_TIME.without(this);
         assert_eq!(time.fix_units(other), FixOutcome::NoChange);
-        let [seconds, hours, days] = ambiguous;
-        let this = AmbiguousUnits {
-            seconds,
-            hours,
-            days,
-        };
         assert!(time.fix_units(this).is_changed());
         assert_eq!(time.cunit(), [unit]);
     }
@@ -268,7 +254,7 @@ fn failure_keeps_the_values() {
     assert_eq!(params.cunit(), ["arcsec", "arcsec"]);
     assert_eq!(params.crval(), [3600.0, 0.0]);
 
-    let mut report = params.fix(&FixOptions::default()).unwrap();
+    let mut report = params.fix(&FixOptions::new()).unwrap();
     assert_eq!(report.errors().count(), 1);
     assert!(!report.is_changed());
     assert!(
@@ -277,7 +263,7 @@ fn failure_keeps_the_values() {
             .starts_with("celfix: WCSLIB celfix failed")
     );
     params.set_crval(&[3600.0, 7200.0]).unwrap();
-    report = params.fix(&FixOptions::default()).unwrap();
+    report = params.fix(&FixOptions::new()).unwrap();
     assert_eq!(report.to_string(), "celfix: Success");
 
     // No setup is possible without the lookup table.
@@ -285,7 +271,7 @@ fn failure_keeps_the_values() {
     params.set_ctype(&["RA---CAR", "WAVE-TAB"]).unwrap();
     assert!(matches!(
         params.fix_projection().error(),
-        Some(Error::UnsupportedHeader(_))
+        Some(Error::MissingTables { .. })
     ));
 }
 
@@ -306,14 +292,11 @@ fn image_size_is_checked() {
     for size in [&[360][..], &[360, 180, 1], &[], &[360, usize::MAX]] {
         assert!(matches!(
             params.fix_cylindrical(size),
-            Err(Error::InvalidArgument(_))
+            Err(Error::InvalidArgument { .. })
         ));
         assert!(
             params
-                .fix(&FixOptions {
-                    image_size: Some(size.to_vec()),
-                    ..FixOptions::default()
-                })
+                .fix(&FixOptions::new().image_size(size.to_vec()))
                 .is_err()
         );
     }
@@ -347,7 +330,7 @@ fn split_cd_keeps_the_transformation() {
         .unwrap();
 
     let mut split = params.clone();
-    assert!(split.split_cd(SplitCdOptions::default()).unwrap().is_some());
+    assert!(split.split_cd(SplitCdOptions::new()).unwrap().is_some());
     assert_eq!(split.cd(), None);
     let world = split
         .into_wcs()
@@ -357,10 +340,7 @@ fn split_cd_keeps_the_transformation() {
     close(world.values(), expected.values(), 1e-5);
 
     let mut permuted = params.clone();
-    let options = SplitCdOptions {
-        permute_axes: true,
-        ..SplitCdOptions::default()
-    };
+    let options = SplitCdOptions::new().permute_axes();
     permuted.split_cd(options).unwrap();
     assert_eq!(permuted.ctype(), ["FREQ", "RA---TAN", "DEC--TAN"]);
     let world = permuted
@@ -376,11 +356,8 @@ fn split_cd_keeps_the_transformation() {
     // PCi_j is only touched on request.
     let mut params = WcsParams::new(2).unwrap();
     params.set_pc(&[2.0, 0.0, 0.0, 4.0]).unwrap();
-    assert!(params.split_cd(SplitCdOptions::default()).is_err());
-    let options = SplitCdOptions {
-        recompose_pc: true,
-        ..SplitCdOptions::default()
-    };
+    assert!(params.split_cd(SplitCdOptions::new()).is_err());
+    let options = SplitCdOptions::new().recompose_pc();
     assert_eq!(params.split_cd(options).unwrap(), None);
     assert_eq!(params.cdelt(), [2.0, 4.0]);
     assert_eq!(params.pc(), [1.0, 0.0, 0.0, 1.0]);
@@ -422,10 +399,9 @@ fn malformed_values() {
         &"D".repeat(68),
     ];
     let keys = ["DATEREF ", "DATE-OBS", "DATE-BEG", "DATE-AVG", "DATE-END"];
-    let options = FixOptions {
-        ambiguous_units: AmbiguousUnits::AS_TIME,
-        image_size: Some(vec![usize::try_from(i32::MAX).unwrap(), 0]),
-    };
+    let options = FixOptions::new()
+        .ambiguous_units(AmbiguousUnits::AS_TIME)
+        .image_size(vec![usize::try_from(i32::MAX).unwrap(), 0]);
     let fix = |text: &str| {
         let mut params = parse(&format!(
             "CTYPE1  = 'RA---CAR'\nCTYPE2  = 'DEC--CAR'\n{text}"
@@ -434,10 +410,7 @@ fn malformed_values() {
         assert!(!report.to_string().is_empty());
         // The struct stays usable.
         let _ = params.fix(&options).unwrap();
-        let _ = params.split_cd(SplitCdOptions {
-            recompose_pc: true,
-            permute_axes: true,
-        });
+        let _ = params.split_cd(SplitCdOptions::new().recompose_pc().permute_axes());
         let _ = params.into_wcs();
         report
     };
@@ -538,10 +511,7 @@ fn repair_keeps_positions(params: &WcsParams, size: &[usize]) {
     let mut repaired = params.clone();
     // The report runs the repair if it has the image size.
     let report = repaired
-        .fix(&FixOptions {
-            image_size: Some(size.to_vec()),
-            ..FixOptions::default()
-        })
+        .fix(&FixOptions::new().image_size(size.to_vec()))
         .unwrap();
     assert!(report[Fixer::Cylindrical].is_changed(), "{report:?}");
     let after = transform(repaired);
@@ -581,7 +551,7 @@ fn cylindrical_repair_keeps_every_position() {
     }
     // PV1_3 takes the place of LONPOLE.
     let pv = |index, value| PvCard {
-        axis: 1,
+        fits_axis: 1,
         index,
         value,
     };

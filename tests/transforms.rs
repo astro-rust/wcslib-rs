@@ -2,7 +2,7 @@
 mod wcs_checks;
 
 use wcs_checks::{ALTERNATE, FITS, TAN, ZERO, cards, near};
-use wcslib_rust::error::{CoordinateError, LibraryError};
+use wcslib_rust::error::{CoordinateError, LibraryError, Unsupported};
 use wcslib_rust::header::{ParseOptions, WcsHeader};
 use wcslib_rust::{CelestialWcs, Error};
 
@@ -257,7 +257,7 @@ fn refuses_a_third_image_or_wcs_axis() {
     for header in [cube, spectral] {
         assert!(matches!(
             header_error(&header),
-            Error::UnsupportedHeader(reason) if reason.contains("two image axes")
+            Error::Unsupported(Unsupported::NotTwoAxes)
         ));
     }
 }
@@ -285,7 +285,7 @@ fn refuses_tabular_coordinates_and_lookup_distortions() {
     );
     assert!(matches!(
         header_error(&tabular),
-        Error::UnsupportedHeader(reason) if reason.contains("tabular")
+        Error::Unsupported(Unsupported::TabularAxes)
     ));
 
     for header in [
@@ -294,7 +294,7 @@ fn refuses_tabular_coordinates_and_lookup_distortions() {
     ] {
         assert!(matches!(
             header_error(&header),
-            Error::UnsupportedHeader(reason) if reason.contains("distortion")
+            Error::Unsupported(Unsupported::LookupDistortion)
         ));
     }
 }
@@ -318,7 +318,7 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
     ));
 
     let linear = TAN.replace("RA---TAN", "X").replace("DEC--TAN", "Y");
-    assert!(matches!(header_error(&linear), Error::UnsupportedHeader(_)));
+    assert!(matches!(header_error(&linear), Error::Unsupported(_)));
 
     let error = header_error(&TAN.replace("TAN", "XYZ"));
     let Error::Library(LibraryError {
@@ -453,7 +453,7 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
         let extra_axis = cards(&ALTERNATE.replace(&original, &format!("{keyword}= 3")));
         assert_eq!(
             alternate(&extra_axis, rejected).err(),
-            Some(Error::UnsupportedHeader("expected two image axes")),
+            Some(Error::Unsupported(Unsupported::NotTwoAxes)),
         );
         let wcs = alternate(&extra_axis, selected).unwrap();
         near(
@@ -469,7 +469,7 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
     let cube = cards(&ALTERNATE.replace("WCSAXES =                    2", "WCSAXES = 3"));
     assert_eq!(
         CelestialWcs::from_header_cards(&cube).err(),
-        Some(Error::UnsupportedHeader("expected two image axes")),
+        Some(Error::Unsupported(Unsupported::NotTwoAxes)),
     );
 }
 

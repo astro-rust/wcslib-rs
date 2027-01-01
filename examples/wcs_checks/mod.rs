@@ -1,20 +1,14 @@
 use wcslib_rust::error::CoordinateError;
 use wcslib_rust::header::{ParseOptions, WcsHeader};
-use wcslib_rust::{CelestialWcs, PixelOrigin};
+use wcslib_rust::{CelestialWcs, PixelOrigin, header};
 
 pub const TAN: &str = include_str!("../tan.hdr");
 pub const ALTERNATE: &str = include_str!("../alternate.hdr");
 pub const FITS: PixelOrigin = PixelOrigin::OneBased;
 pub const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
 
-fn card(text: &str) -> [u8; 80] {
-    let mut card = [b' '; 80];
-    card[..text.len()].copy_from_slice(text.as_bytes());
-    card
-}
-
 pub fn cards(header: &str) -> Vec<[u8; 80]> {
-    header.lines().map(card).collect()
+    header::cards(header.lines()).unwrap()
 }
 
 pub fn near(actual: [f64; 2], expected: [f64; 2]) {

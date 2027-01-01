@@ -2,7 +2,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use wcslib_rust::{CelestialWcs, PixelOrigin};
+use wcslib_rust::{CelestialWcs, PixelOrigin, header};
 
 fn measure(repeats: usize, mut run: impl FnMut()) -> Duration {
     let start = Instant::now();
@@ -19,14 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !(1..=i32::MAX as usize).contains(&target_rows) {
         return Err("supply a positive target row count that fits in int".into());
     }
-    let header: Vec<[u8; 80]> = include_str!("tan.hdr")
-        .lines()
-        .map(|line| {
-            let mut card = [b' '; 80];
-            card[..line.len()].copy_from_slice(line.as_bytes());
-            card
-        })
-        .collect();
+    let header = header::cards(include_str!("tan.hdr").lines())?;
     let parse_repeats = (target_rows / 250).max(1);
     let parse = measure(parse_repeats, || {
         black_box(CelestialWcs::from_header_cards(black_box(&header)).unwrap());

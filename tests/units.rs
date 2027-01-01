@@ -174,11 +174,11 @@ fn parsed_units() {
 
 #[test]
 fn translation_of_ambiguous_letters() {
-    let [seconds, hours, days] = [0, 1, 2].map(|letter| AmbiguousUnits {
-        seconds: letter == 0,
-        hours: letter == 1,
-        days: letter == 2,
-    });
+    let (seconds, hours, days) = (
+        AmbiguousUnits::SECONDS,
+        AmbiguousUnits::HOURS,
+        AmbiguousUnits::DAYS,
+    );
     for (text, options, unit, changed, ambiguous) in [
         ("S", AmbiguousUnits::KEEP, "S", false, true),
         (" M / S", AmbiguousUnits::KEEP, "m/S", true, true),
@@ -246,7 +246,10 @@ fn invalid_units() {
     let large = units::parse("m^4294967297");
     assert_eq!(large.unwrap().exponent(Dimension::Length), 4294967297.0);
     for unit in ["µm", "m\n", &"m ".repeat(36)] {
-        assert!(matches!(units::parse(unit), Err(Error::InvalidArgument(_))));
+        assert!(matches!(
+            units::parse(unit),
+            Err(Error::InvalidArgument { .. })
+        ));
     }
 }
 

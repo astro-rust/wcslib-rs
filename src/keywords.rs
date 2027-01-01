@@ -71,7 +71,7 @@ pub enum MatrixForm {
 #[doc(alias = "pvcard")]
 pub struct PvCard {
     /// FITS axis number `i`, counted from 1. Zero stands for the latitude axis.
-    pub axis: usize,
+    pub fits_axis: usize,
     /// Parameter number `m`, at most 99.
     pub index: usize,
     /// Parameter value.
@@ -83,7 +83,7 @@ pub struct PvCard {
 #[doc(alias = "pscard")]
 pub struct PsCard {
     /// FITS axis number `i`, counted from 1.
-    pub axis: usize,
+    pub fits_axis: usize,
     /// Parameter number `m`, at most 99.
     pub index: usize,
     /// Parameter value, at most 68 printable ASCII characters.
@@ -521,7 +521,7 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there is one element per
     /// axis with a number between 1 and 999.
     pub fn set_pixel_list_columns(&mut self, numbers: &[Option<usize>]) -> Result<(), Error> {
-        check_count(numbers.len(), self.naxis())?;
+        check_count("numbers", numbers.len(), self.naxis())?;
         let numbers = numbers
             .iter()
             .copied()
@@ -615,9 +615,7 @@ fn raw_column(number: Option<usize>) -> Result<c_int, Error> {
     match number {
         None => Ok(0),
         Some(number @ 1..=MAX_COLUMN) => Ok(number as c_int),
-        Some(_) => Err(Error::InvalidArgument(
-            "a column number must be between 1 and 999",
-        )),
+        Some(_) => Err(Error::invalid("number", "needs to be between 1 and 999")),
     }
 }
 

@@ -3,7 +3,7 @@
 mod common;
 
 use common::cards;
-use wcslib_rust::error::{ErrorKind, LibraryError};
+use wcslib_rust::error::{ErrorKind, LibraryError, Unsupported};
 use wcslib_rust::keywords::{MatrixForm, PsCard, PvCard};
 use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
 
@@ -147,11 +147,11 @@ fn invalid_rows_hold_nan_and_keep_their_place() {
     assert!(world.iter().all(|value| value.is_nan()));
     assert!(matches!(
         wcs.pixel_to_world_into(&pixels[..6], FITS, &mut world, &mut status[..1]),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
     assert!(matches!(
         wcs.pixel_to_world(&pixels[..4], FITS),
-        Err(Error::InvalidArgument(_))
+        Err(Error::InvalidArgument { .. })
     ));
     assert!(wcs.pixel_to_world(&[], FITS).unwrap().is_empty());
 }
@@ -210,15 +210,17 @@ fn parameters_and_header_describe_the_same_wcs() {
 fn failed_setup_reports_the_message_of_wcslib() {
     let mut unknown = WcsParams::new(2).unwrap();
     unknown.set_ctype(&["RA---FOO", "DEC--BAR"]).unwrap();
+    let Err(Error::Library(error)) = unknown.into_wcs() else {
+        panic!("an unknown projection must fail");
+    };
     assert_eq!(
-        unknown.into_wcs().unwrap_err(),
-        Error::Library(LibraryError {
-            function: "wcsset",
-            kind: ErrorKind::InconsistentAxisTypes,
-            status: 4,
-            // The text that twcs.c expects.
-            message: "Unrecognized projection code (FOO in CTYPE1)".to_owned(),
-        })
+        (error.function, error.kind, error.status),
+        ("wcsset", ErrorKind::InconsistentAxisTypes, 4)
+    );
+    // The text that twcs.c expects.
+    assert_eq!(
+        error.message,
+        "Unrecognized projection code (FOO in CTYPE1)"
     );
 
     let mut singular = WcsParams::new(2).unwrap();
@@ -234,12 +236,12 @@ fn failed_setup_reports_the_message_of_wcslib() {
 fn setters_refuse_values_that_wcslib_does_not_check() {
     let mut params = WcsParams::new(2).unwrap();
     let pv = |axis, index| PvCard {
-        axis,
+        fits_axis: axis,
         index,
         value: 0.0,
     };
     let ps = |axis, index| PsCard {
-        axis,
+        fits_axis: axis,
         index,
         value: "name".to_owned(),
     };
@@ -256,7 +258,7 @@ fn setters_refuse_values_that_wcslib_does_not_check() {
     for velref in [-7, -1, 8, 9, 255, 264, 300, 1024, i32::MIN, i32::MAX] {
         assert!(matches!(
             params.set_velref(velref),
-            Err(Error::InvalidArgument(_))
+            Err(Error::InvalidArgument { .. })
         ));
     }
     params.set_velref(257).unwrap();
@@ -267,7 +269,10 @@ fn setters_refuse_values_that_wcslib_does_not_check() {
         params.set_equinox(value).unwrap();
         assert_eq!([params.lonpole(), params.equinox()], [value; 2]);
     }
-    assert!(matches!(WcsParams::new(32), Err(Error::InvalidArgument(_))));
+    assert!(matches!(
+        WcsParams::new(32),
+        Err(Error::InvalidArgument { .. })
+    ));
 }
 
 #[test]
@@ -342,7 +347,7 @@ fn rows_agree_with_single_points_in_every_projection() {
         let pv: Vec<_> = pv
             .iter()
             .map(|&(index, value)| PvCard {
-                axis: 2,
+                fits_axis: 2,
                 index,
                 value,
             })
@@ -389,8 +394,6 @@ fn inconsistent_table_parameters_are_an_error() {
             })
         ));
     }
-
-    // An unterminated string continues on the next card.
 }
 
 #[test]
@@ -398,7 +401,7 @@ fn distortions_are_an_error_where_they_would_be_lost() {
     for card in ["D2IMDIS1= 'LOOKUP'", "CPDIS2A = 'Lookup'", "AXISCORR= 1"] {
         assert_eq!(
             Wcs::from_header_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
-            Error::UnsupportedHeader("lookup-table distortions")
+            Error::Unsupported(Unsupported::LookupDistortion)
         );
     }
 }
@@ -406,20 +409,18 @@ fn distortions_are_an_error_where_they_would_be_lost() {
 #[test]
 fn header_validation_names_what_is_not_supported() {
     for (card, reason) in [
-        ("CTYPE40 = 'X'", "more axes than WCSLIB supports"),
-        ("CD1_32  = 1.0", "more axes than WCSLIB supports"),
-        ("WCSAXESB= 32", "more axes than WCSLIB supports"),
-        ("NAXIS   = 99999999999", "more axes than WCSLIB supports"),
-        ("VELREF  = 1024", "VELREF outside the AIPS convention"),
+        ("CTYPE40 = 'X'", Unsupported::TooManyAxes),
+        ("CD1_32  = 1.0", Unsupported::TooManyAxes),
+        ("WCSAXESB= 32", Unsupported::TooManyAxes),
+        ("NAXIS   = 99999999999", Unsupported::TooManyAxes),
+        ("VELREF  = 1024", Unsupported::Velref),
     ] {
         assert_eq!(
             WcsParams::from_header_cards(&cards(&format!("{SKY}{card}"))).unwrap_err(),
-            Error::UnsupportedHeader(reason),
+            Error::Unsupported(reason),
             "{card}"
         );
     }
-
-    // The same axis types are refused when they are set directly.
 }
 
 /// Port of the closure test in WCSLIB's `C/test/twcs.c`: an oblique slice
@@ -451,7 +452,7 @@ fn twcs_closure() {
     params
         .set_pv(
             &[(4, 1, 0.0), (4, 2, 90.0), (2, 1, -30.0)].map(|(axis, index, value)| PvCard {
-                axis,
+                fits_axis: axis,
                 index,
                 value,
             }),
