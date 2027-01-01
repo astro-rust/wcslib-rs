@@ -232,6 +232,51 @@ fn combined_distortions_keep_their_transform() {
     }
 }
 
+/// A distortion on one axis must not determine how the other axis is written.
+#[test]
+fn mixed_distortions_keep_each_axis() -> Result<(), Error> {
+    let sip = "CPDIS1  = 'SIP'\nDP1     = 'NAXES: 2'\nDP1     = 'SIP.FWD.2_0: 1E-4'\n\
+               CPDIS2  = 'TPD'\nDP2     = 'NAXES: 2'\nDP2     = 'TPD.FWD.6: 1E-4'";
+    let tpv = "CQDIS1  = 'TPV'\nDQ1     = 'NAXES: 2'\nDQ1     = 'TPV.1: 1'\nDQ1     = 'TPV.4: 0.02'\n\
+               CQDIS2  = 'TPD'\nDQ2     = 'NAXES: 2'\nDQ2     = 'AXIS.1: 2'\nDQ2     = 'AXIS.2: 1'\n\
+               DQ2     = 'TPD.FWD.4: 0.02'";
+    // Add 1e-4 p² to each pixel before CD, or 0.02 x² to each coordinate after CD.
+    for (records, expected) in [(sip, [0.4016, 0.6036]), (tpv, [0.4032, 0.6072])] {
+        let header = format!(
+            "NAXIS   = 2\nCTYPE1  = 'RA---TAN'\nCTYPE2  = 'DEC--TAN'\n\
+             CD1_1   = 0.01\nCD2_2   = 0.01\n{records}"
+        );
+        let mut image = Wcs::from_header_cards(&cards(&header))?;
+        let check = |written: &[[u8; 80]]| -> Result<(), Error> {
+            let copy = Wcs::from_header_cards(written)?;
+            let result = copy.pixel_to_world_steps(&[40.0, 60.0], PixelOrigin::OneBased)?;
+            assert!(result.all_valid());
+            assert_eq!(result.intermediate().len(), expected.len());
+            for (value, wanted) in result.intermediate().iter().zip(expected) {
+                assert!((value - wanted).abs() < 1e-12, "{value} vs {wanted}");
+            }
+            Ok(())
+        };
+        match image.to_header() {
+            Ok(written) => check(&written)?,
+            Err(Error::InvalidArgument {
+                what: "distortion", ..
+            }) => {}
+            Err(other) => return Err(other),
+        }
+        let mut array = image.to_params()?;
+        array.set_image_array_column(Some(5))?;
+        let mut list = image.to_params()?;
+        list.set_pixel_list_columns(&[Some(3), Some(4)])?;
+        for params in [array, list] {
+            assert!(params.into_wcs()?.to_header().is_err());
+        }
+        image.write_distortion_as_tpd()?;
+        check(&image.to_header()?)?;
+    }
+    Ok(())
+}
+
 /// `twcslint`: every way to get a card of an image header rejected.
 #[test]
 fn rejected_cards_of_wcslib() {

@@ -2,6 +2,7 @@
 
 use std::ptr;
 
+use crate::distortion::{DistortionKind, DistortionParams, Stage};
 use crate::error::Error;
 use crate::ffi::{ShimError, WCS};
 use crate::flags::flags;
@@ -155,6 +156,11 @@ impl Wcs {
     ///   general polynomial (`TPD`).
     /// - Lookup tables of `-TAB` axes are not part of the header.
     ///
+    /// For mixed distortions, such as TPV on one axis and TPD on another,
+    /// writing returns [`Error::InvalidArgument`] if it would omit a distortion.
+    /// For an image, call [`Self::write_distortion_as_tpd`] first to request
+    /// TPD records for both axes.
+    ///
     /// ```
     /// use wcslib::header::WriteOptions;
     /// use wcslib::{Wcs, WcsParams};
@@ -220,6 +226,29 @@ impl Wcs {
         self.write_header(options, |bytes| String::from_utf8_lossy(bytes).into_owned())
     }
 
+    /// Only SIP before the matrix and TPV after it have native forms.
+    /// Every other distorted axis needs its own record, even in a mixed pair.
+    fn omits_distortion_axis(&self, cards: &[[u8; 80]]) -> bool {
+        let alternate = char::from(self.alternate());
+        let missing = |params: DistortionParams| {
+            let (prefix, native) = match params.stage {
+                Stage::Prior => ("CPDIS", DistortionKind::Sip),
+                Stage::Sequent => ("CQDIS", DistortionKind::Tpv),
+            };
+            params.axes.iter().enumerate().any(|(i, axis)| {
+                if axis.as_ref().is_none_or(|axis| axis.kind == native) {
+                    return false;
+                }
+                let keyword = format!("{prefix}{}{alternate}", i + 1);
+                !cards
+                    .iter()
+                    .any(|card| card.starts_with(keyword.as_bytes()))
+            })
+        };
+        self.prior_distortion().is_some_and(missing)
+            || self.sequent_distortion().is_some_and(missing)
+    }
+
     fn write_header<T>(
         &self,
         options: &WriteOptions,
@@ -268,6 +297,13 @@ impl Wcs {
                     Err(Error::invalid(
                         "keywords",
                         "have an infinite or NaN value, which a FITS header cannot express",
+                    ))
+                } else if self.has_distortion()
+                    && self.omits_distortion_axis(bytes.as_chunks::<80>().0)
+                {
+                    Err(Error::invalid(
+                        "distortion",
+                        "would lose an axis when written. For images, try write_distortion_as_tpd",
                     ))
                 } else {
                     Ok(convert(bytes))
