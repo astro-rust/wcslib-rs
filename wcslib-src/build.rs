@@ -2,13 +2,30 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
+    println!("cargo::rerun-if-env-changed=WCSLIB_SYSTEM_HAS_FIXES");
+    let bundled = cfg!(feature = "bundled");
+    // The version number is the same with and without the fixes. A bundled
+    // source tree lists them in a file, a system library needs a statement.
+    let fixes = if bundled {
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
+            .join("wcslib/FIXES.md")
+            .is_file()
+    } else {
+        env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1")
+    };
+    if bundled {
+        println!("cargo::rerun-if-changed=wcslib");
+    }
+    if fixes {
+        println!("cargo::metadata=fixes=1");
+    }
+
+    // Rustdoc needs the metadata above, but no library.
     println!("cargo::rerun-if-env-changed=DOCS_RS");
     if env::var("DOCS_RS").is_ok_and(|value| value == "1") {
         return;
     }
 
-    println!("cargo::rerun-if-env-changed=WCSLIB_SYSTEM_HAS_FIXES");
-    let bundled = cfg!(feature = "bundled");
     let includes = if bundled {
         build_bundled()
     } else {
@@ -20,18 +37,6 @@ fn main() {
             .expect("WCSLIB 8.10 or later is required. Set PKG_CONFIG_PATH for custom installs.")
             .include_paths
     };
-    // The version number is the same with and without the fixes. A bundled
-    // source tree lists them in a file, a system library needs a statement.
-    let fixes = if bundled {
-        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
-            .join("wcslib/FIXES.md")
-            .is_file()
-    } else {
-        env::var("WCSLIB_SYSTEM_HAS_FIXES").is_ok_and(|value| value == "1")
-    };
-    if fixes {
-        println!("cargo::metadata=fixes=1");
-    }
     println!(
         "cargo::metadata=include={}",
         env::join_paths(includes)
@@ -48,7 +53,6 @@ fn build_bundled() -> Vec<PathBuf> {
         "WCSLIB sources are missing. Run git submodule update --init wcslib-src/wcslib."
     );
 
-    println!("cargo::rerun-if-changed=wcslib");
     println!("cargo::rerun-if-changed=wcsconfig.h");
     let units = [
         "cel.c",

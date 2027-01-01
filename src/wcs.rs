@@ -14,7 +14,7 @@ use crate::params::{WcsParams, slice};
 const SCRATCH: [usize; 3] = [64, 512, 2048];
 
 /// Coordinates of the center of the first image pixel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PixelOrigin {
     /// The first pixel center is `[0.0, 0.0]`.
     ZeroBased,
@@ -33,12 +33,14 @@ impl PixelOrigin {
 }
 
 /// Transformed coordinates with a status per row.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Coordinates {
     /// `naxis` values per row, in row-major order. Invalid rows hold NaN.
     pub coords: Vec<f64>,
     /// Zero for a valid row. Otherwise a bit mask of the axes that WCSLIB
     /// rejected, bit `i` for FITS axis `i + 1` of the input.
+    ///
+    /// Zero does not guarantee finite values. [`Self::rows`] checks that too.
     pub status: Vec<u32>,
 }
 
@@ -50,7 +52,7 @@ impl Coordinates {
 }
 
 /// Transformed coordinates with WCSLIB's intermediate results.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CoordinateSteps {
     /// As [`Coordinates::coords`].
     pub coords: Vec<f64>,
@@ -80,13 +82,17 @@ fn rows<'a>(
     coords
         .chunks_exact(naxis)
         .zip(status)
-        .map(|(row, &status)| match status {
-            0 if row.iter().all(|value| value.is_finite()) => Ok(row),
-            0 => Err(CoordinateError::NonFiniteOutput),
-            _ => Err(CoordinateError::InvalidCoordinate {
-                fits_axis_mask: status,
-            }),
-        })
+        .map(|(row, &status)| check_row(row, status).map(|()| row))
+}
+
+fn check_row(row: &[f64], status: u32) -> Result<(), CoordinateError> {
+    match status {
+        0 if row.iter().all(|value| value.is_finite()) => Ok(()),
+        0 => Err(CoordinateError::NonFiniteOutput),
+        _ => Err(CoordinateError::InvalidCoordinate {
+            fits_axis_mask: status,
+        }),
+    }
 }
 
 /// Caller-owned output of a transform with WCSLIB's intermediate results.
@@ -130,6 +136,9 @@ pub(crate) enum Direction {
 /// WCSLIB writes to its internals when it transforms. Give each thread a
 /// [`Clone`].
 ///
+/// Depending on the linked WCSLIB, `TSC`, `CSC`, `QSC` and `HPX` coordinates
+/// are transformed one at a time.
+///
 /// ```
 /// use wcslib_rust::{PixelOrigin, Wcs};
 ///
@@ -158,21 +167,23 @@ pub(crate) enum Direction {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone)]
 #[doc(alias = "wcsprm")]
 pub struct Wcs {
-    params: SetParams,
+    params: WcsParams,
+    /// Give WCSLIB one point per call.
+    #[cfg(not(wcslib_fixes))]
+    single_points: bool,
 }
 
-/// Parameters after `wcsset`. Copying repeats the setup.
-struct SetParams(WcsParams);
-
-impl Clone for SetParams {
+impl Clone for Wcs {
+    /// Deep copy, see [`Wcs::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if WCSLIB cannot allocate the copy, the only reason to fail.
     fn clone(&self) -> Self {
-        match self.0.clone().set() {
-            Ok(wcs) => wcs.params,
-            Err(error) => panic!("could not copy the WCS: {error}"),
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the WCS: {error}"))
     }
 }
 
@@ -180,7 +191,7 @@ impl Deref for Wcs {
     type Target = WcsParams;
 
     fn deref(&self) -> &WcsParams {
-        &self.params.0
+        &self.params
     }
 }
 
@@ -188,7 +199,12 @@ impl Wcs {
     /// Wrap parameters after a successful `wcsset` in bypass mode.
     pub(crate) fn from_set_params(params: WcsParams) -> Self {
         Self {
-            params: SetParams(params),
+            #[cfg(not(wcslib_fixes))]
+            single_points: params
+                .ctype()
+                .iter()
+                .any(|ctype| matches!(ctype.get(4..8), Some("-TSC" | "-CSC" | "-QSC" | "-HPX"))),
+            params,
         }
     }
 
@@ -211,14 +227,19 @@ impl Wcs {
     /// `&self` because the type is not `Sync` and no Rust reference points to
     /// those members.
     pub(crate) fn as_call_ptr(&self) -> *mut c_void {
-        self.params.0.as_ptr().cast_mut()
+        self.params.as_ptr().cast_mut()
     }
 
     /// Give up the setup to change keyword values.
     ///
     /// The values are the normalized ones, see [`Wcs`].
     pub fn into_params(self) -> WcsParams {
-        let mut params = self.params.0;
+        // A second setup of the same struct does not release the matrices of
+        // the first, but freeing the struct does.
+        #[cfg(not(wcslib_fixes))]
+        let mut params = self.params.clone();
+        #[cfg(wcslib_fixes)]
+        let mut params = self.params;
         params.unset();
         params
     }
@@ -231,7 +252,17 @@ impl Wcs {
     ///
     /// Returns an error if WCSLIB cannot allocate the copy.
     pub fn to_params(&self) -> Result<WcsParams, Error> {
-        self.try_clone()
+        self.params.try_clone()
+    }
+
+    /// Copy this WCS, ready for use. Wraps `wcssub` and `wcsset`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if WCSLIB cannot allocate the copy.
+    #[doc(alias = "wcscopy")]
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        self.to_params()?.set()
     }
 
     fn axis(&self, get: unsafe extern "C" fn(*const c_void) -> c_int) -> Option<usize> {
@@ -317,6 +348,76 @@ impl Wcs {
     #[doc(alias = "wcss2p")]
     pub fn world_to_pixel(&self, world: &[f64], origin: PixelOrigin) -> Result<Coordinates, Error> {
         self.allocate(world, origin, Direction::WorldToPixel)
+    }
+
+    /// Transform one pixel to world coordinates. Wraps `wcsp2s`.
+    ///
+    /// The array has one value per axis, in FITS axis order, with the units
+    /// of [`cunit`](WcsParams::cunit). Prefer [`Self::pixel_to_world`] for many
+    /// pixels.
+    ///
+    /// ```
+    /// use wcslib_rust::{PixelOrigin, Wcs};
+    ///
+    /// # fn main() -> Result<(), wcslib_rust::Error> {
+    /// let cube = Wcs::builder(3)
+    ///     .ctype(["RA---TAN", "DEC--TAN", "FREQ"])
+    ///     .crval([83.0, 22.0, 1.4e9])
+    ///     .cdelt([-0.01, 0.01, 1e6])
+    ///     .build()?;
+    /// let [_ra, _dec, freq] =
+    ///     cube.pixel_to_world_one([9.0, 9.0, 2.0], PixelOrigin::FitsOneBased)?;
+    /// assert_eq!(freq, 1.402e9);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if the array does not have
+    /// [`naxis`](WcsParams::naxis) elements, [`Error::Coordinate`] if the
+    /// pixel is invalid and [`Error::Library`] if WCSLIB fails otherwise.
+    #[doc(alias = "wcsp2s")]
+    pub fn pixel_to_world_one<const N: usize>(
+        &self,
+        pixel: [f64; N],
+        origin: PixelOrigin,
+    ) -> Result<[f64; N], Error> {
+        self.transform_one(pixel, origin, Direction::PixelToWorld)
+    }
+
+    /// Transform one world coordinate to a pixel. Wraps `wcss2p`.
+    ///
+    /// The inverse of [`Self::pixel_to_world_one`]. Prefer
+    /// [`Self::world_to_pixel`] for many coordinates.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::pixel_to_world_one`].
+    #[doc(alias = "wcss2p")]
+    pub fn world_to_pixel_one<const N: usize>(
+        &self,
+        world: [f64; N],
+        origin: PixelOrigin,
+    ) -> Result<[f64; N], Error> {
+        self.transform_one(world, origin, Direction::WorldToPixel)
+    }
+
+    fn transform_one<const N: usize>(
+        &self,
+        input: [f64; N],
+        origin: PixelOrigin,
+        direction: Direction,
+    ) -> Result<[f64; N], Error> {
+        if N != self.naxis() {
+            return Err(Error::InvalidArgument(
+                "the coordinate does not have one value per axis",
+            ));
+        }
+        let (mut output, mut status) = ([0.0; N], [0]);
+        self.transform(&input, origin, direction, &mut output, &mut status, None)?;
+        check_row(&output, status[0])?;
+        Ok(output)
     }
 
     /// As [`Self::pixel_to_world`], writing into slices of the caller.
@@ -613,7 +714,7 @@ impl Wcs {
         Ok(())
     }
 
-    /// Call `wcsp2s` or `wcss2p` once, with FITS pixel coordinates. The
+    /// Transform with `wcsp2s` or `wcss2p`, with FITS pixel coordinates. The
     /// values of rows with a nonzero status are undefined.
     #[allow(clippy::too_many_arguments, reason = "mirrors the WCSLIB function")]
     pub(crate) fn call(
@@ -634,6 +735,23 @@ impl Wcs {
                 && [phi.len(), theta.len()] == [rows; 2],
             "array lengths of a WCSLIB transform"
         );
+        #[cfg(not(wcslib_fixes))]
+        if self.single_points && rows > 1 {
+            let naxis = self.naxis();
+            for row in 0..rows {
+                let values = row * naxis..(row + 1) * naxis;
+                self.call(
+                    direction,
+                    &input[values.clone()],
+                    &mut output[values.clone()],
+                    &mut intermediate[values],
+                    &mut phi[row..=row],
+                    &mut theta[row..=row],
+                    &mut status[row..=row],
+                )?;
+            }
+            return Ok(());
+        }
         let count = c_int::try_from(rows)
             .map_err(|_| Error::InvalidArgument("too many coordinates for one call"))?;
         let inverse = direction == Direction::WorldToPixel;
@@ -680,7 +798,41 @@ struct Batch<'a> {
 
 impl fmt::Debug for Wcs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Wcs").field(&self.params.0).finish()
+        f.debug_tuple("Wcs").field(&self.params).finish()
+    }
+}
+
+impl fmt::Display for Wcs {
+    /// One line per axis with its type, unit, reference pixel, reference
+    /// value and increment.
+    ///
+    /// The values are the normalized ones, see [`Wcs`]. With a `CD` matrix,
+    /// `CDELT` is 1 and [`pc`](WcsParams::pc) has the scale.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let quote = |texts: Vec<&str>| texts.iter().map(|text| format!("'{text}'")).collect();
+        let show = |values: &[f64]| values.iter().map(f64::to_string).collect();
+        let columns: [(&str, Vec<String>); 5] = [
+            ("CTYPE", quote(self.ctype())),
+            ("CUNIT", quote(self.cunit())),
+            ("CRPIX", show(self.crpix())),
+            ("CRVAL", show(self.crval())),
+            ("CDELT", show(self.cdelt())),
+        ];
+        for axis in 0..self.naxis() {
+            if axis > 0 {
+                f.write_str("\n")?;
+            }
+            write!(f, "Axis {}:", axis + 1)?;
+            for (position, (name, values)) in columns.iter().enumerate() {
+                let width = match position {
+                    // No blanks at the end of the line.
+                    4 => 0,
+                    _ => values.iter().map(String::len).max().unwrap_or(0),
+                };
+                write!(f, " {name} {:width$}", values[axis])?;
+            }
+        }
+        Ok(())
     }
 }
 

@@ -134,6 +134,24 @@ fn two_axes_with_index_close() {
     assert_eq!(x.status, [1]);
 }
 
+// More rows than one call into WCSLIB takes.
+#[test]
+fn large_batches_keep_their_order() {
+    let table = Tabular::new(&[TableAxis::new(2)], &[10.0, 20.0]).unwrap();
+    let mut x: Vec<f64> = (0..5000).map(|row| 1.0 + f64::from(row) / 5000.0).collect();
+    x[4500] = 9.0;
+    x[4600] = f64::NAN;
+    let world = table.intermediate_to_world(&x).unwrap();
+    for (row, (x, world_x)) in x.iter().zip(&world.coords).enumerate() {
+        if row == 4500 || row == 4600 {
+            assert!(world.status[row] == 1 && world_x.is_nan());
+        } else {
+            assert_eq!(world.status[row], 0);
+            assert!((world_x - 10.0 * x).abs() < 1e-12);
+        }
+    }
+}
+
 #[test]
 fn tables_copy_and_compare() {
     let axes = [
@@ -225,7 +243,7 @@ fn inconsistent_table_parameters_are_errors() {
 #[cfg(wcslib_fixes)]
 mod header {
     use super::*;
-    use common::{keyrec_cards, wcslib_test_file};
+    use common::{keyrec_cards, wcslib_test_text};
     use wcslib_rust::tabular::{TableArray, TableData, TableRequest};
     use wcslib_rust::{PixelOrigin, PsCard, PvCard};
 
@@ -313,8 +331,7 @@ mod header {
         assert_eq!(params.table_requests(), requests[2..]);
         let wcs = params.set_with_tables(twcstab_array).unwrap().clone();
 
-        let output = std::fs::read(wcslib_test_file("twcstab.out")).unwrap();
-        let output = String::from_utf8_lossy(&output);
+        let output = wcslib_test_text("twcstab.out");
         let (_, corners) = output.split_once("Corner world coordinates:").unwrap();
         let mut count = 0;
         for line in corners.lines().skip(2) {
@@ -356,7 +373,8 @@ mod header {
         }
 
         let tables = wcs.tables().unwrap();
-        assert_eq!(tables.len(), 3);
+        let widths: Vec<_> = tables.iter().map(Tabular::row_width).collect();
+        assert_eq!(widths, [2, 3, 4]);
         assert_eq!(tables[2].coords(), TIME_COORDS);
         assert_eq!(
             tables[2].axes()[0],
@@ -378,6 +396,7 @@ PV2_3   = 1
 PS3_0   = 'SPECTRUM'
 PS3_1   = 'FREQUENCY'
 PV3_1   = 4.0
+PV3_2   = 7
 PS3_2   = 'CHANNEL'
 CTYPE1A = 'WAVE-TAB'
 PS1_0A  = 'OTHER'
@@ -392,7 +411,11 @@ PS1_1A  = 'WAVELENGTH'";
         };
         assert_eq!((sky.axis, sky.table_axis, sky.dimensions), (1, 2, 3));
         assert_eq!((sky_index.axis, sky_index.table_axis), (2, 1));
-        assert_eq!((spectrum.extver, spectrum.table), (4, 1));
+        assert_eq!(
+            (spectrum.extver, spectrum.extlevel, spectrum.table),
+            (4, 7, 1)
+        );
+        assert_eq!((sky.extver, sky.extlevel), (1, 1));
 
         let error = params.clone().set().unwrap_err().to_string();
         assert!(
@@ -440,6 +463,76 @@ PS1_1A  = 'WAVELENGTH'";
 
         let alternate = WcsParams::from_fits_cards_with_key(&cards(TWO_TABLES), 'A').unwrap();
         assert_eq!(alternate.table_requests()[0].extname, "OTHER");
+    }
+
+    fn wave_table() -> WcsParams {
+        let text = "CTYPE1  = 'WAVE-TAB'\nCRPIX1  = 1\nCRVAL1  = 1\nPS1_0   = 'T'\nPS1_1   = 'C'";
+        let mut params = WcsParams::from_fits_cards(&cards(text)).unwrap();
+        let request = params.table_requests().remove(0);
+        params
+            .supply_table(&request, &[10.0, 20.0, 40.0], &[3])
+            .unwrap();
+        params
+    }
+
+    #[test]
+    fn keywords_can_change_after_supplying() {
+        let world = |params: WcsParams| {
+            let wcs = params.set().unwrap();
+            let world = wcs
+                .pixel_to_world(&[1.0], PixelOrigin::FitsOneBased)
+                .unwrap();
+            (world.coords[0], wcs)
+        };
+        let (value, wcs) = world(wave_table());
+        assert_eq!(value, 10.0);
+
+        let mut params = wave_table();
+        params.set_crval(&[2.0]).unwrap();
+        assert_eq!(world(params).0, 20.0);
+        let mut params = wcs.to_params().unwrap();
+        params.set_crval(&[3.0]).unwrap();
+        let (value, wcs) = world(params);
+        assert_eq!(value, 40.0);
+        assert_eq!(world(wcs.clone().into_params()).0, 40.0);
+
+        // The table still belongs to the axis.
+        let mut params = wave_table();
+        params.set_ctype(&["WAVE"]).unwrap();
+        assert!(params.set().is_err());
+    }
+
+    #[test]
+    fn incomplete_or_large_tables_are_refused() {
+        let text = "CTYPE1  = 'WAVE-TAB'\nCTYPE2  = 'LINEAR'\nPS1_0   = 'T'\nPS1_1   = 'C'";
+        let mut params = WcsParams::from_fits_cards(&cards(text)).unwrap();
+        let request = params.table_requests().remove(0);
+        params.supply_table(&request, &[1.0, 2.0], &[2]).unwrap();
+        assert!(params.clone().set().is_ok());
+        params.set_ctype(&["WAVE-TAB", "TIME-TAB"]).unwrap();
+        let error = params.set().unwrap_err().to_string();
+        assert!(error.contains("no lookup table"), "{error}");
+
+        let set = |axes: usize| {
+            let text: Vec<String> = (1..=axes)
+                .map(|i| {
+                    format!(
+                        "CTYPE{i}  = 'AX{i:02}-TAB'\nPS{i}_0   = 'T'\nPS{i}_1   = 'C'\nPV{i}_3   = {i}"
+                    )
+                })
+                .collect();
+            let params = WcsParams::from_fits_cards(&cards(&text.join("\n"))).unwrap();
+            params.set_with_tables(|request| {
+                let mut shape = vec![1; request.dimensions];
+                shape[0] = axes;
+                Ok::<_, Error>(TableData {
+                    values: vec![0.0; axes],
+                    shape,
+                })
+            })
+        };
+        assert!(set(8).is_ok());
+        assert!(matches!(set(9), Err(Error::UnsupportedHeader(_))));
     }
 
     #[test]

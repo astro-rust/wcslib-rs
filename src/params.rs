@@ -76,6 +76,7 @@ macro_rules! optional_double {
 #[allow(unused_imports, reason = "for the other modules with accessors")]
 pub(crate) use optional_double;
 
+#[allow(unused_macros, reason = "for the other modules with accessors")]
 macro_rules! int {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
         $(#[$doc])*
@@ -120,12 +121,15 @@ macro_rules! axis_doubles {
         /// unless there is one value per axis.
         pub fn $set(&mut self, values: &[f64]) -> Result<(), crate::Error> {
             unsafe extern "C" {
-                fn $c_set(wcs: *mut std::ffi::c_void, values: *const f64);
+                fn $c_set(wcs: *mut std::ffi::c_void, values: *const f64) -> std::ffi::c_int;
             }
-            crate::params::check_count(values.len(), self.naxis())?;
+            crate::params::check_values(
+                values.len(),
+                self.naxis(),
+                concat!("`", stringify!($get), "` needs one value per axis"),
+            )?;
             // SAFETY: values has the naxis elements that the shim copies.
-            unsafe { $c_set(self.as_mut_ptr(), values.as_ptr()) };
-            Ok(())
+            crate::params::check_stored(unsafe { $c_set(self.as_mut_ptr(), values.as_ptr()) })
         }
     };
 }
@@ -196,16 +200,19 @@ macro_rules! axis_texts {
         /// ASCII characters.
         pub fn $set(&mut self, values: &[impl AsRef<str>]) -> Result<(), crate::Error> {
             unsafe extern "C" {
-                fn $c_set(wcs: *mut std::ffi::c_void, fields: *const std::ffi::c_char);
+                fn $c_set(wcs: *mut std::ffi::c_void, fields: *const std::ffi::c_char) -> std::ffi::c_int;
             }
-            crate::params::check_count(values.len(), self.naxis())?;
+            crate::params::check_values(
+                values.len(),
+                self.naxis(),
+                concat!("`", stringify!($get), "` needs one value per axis"),
+            )?;
             let fields = values
                 .iter()
                 .map(|value| crate::ffi::field_from_str::<{ crate::ffi::FIELD }>(value.as_ref()))
                 .collect::<Result<Vec<_>, _>>()?;
             // SAFETY: fields has the naxis arrays that the shim copies.
-            unsafe { $c_set(self.as_mut_ptr(), fields.as_ptr().cast()) };
-            Ok(())
+            crate::params::check_stored(unsafe { $c_set(self.as_mut_ptr(), fields.as_ptr().cast()) })
         }
     };
 }
@@ -228,11 +235,33 @@ pub(crate) unsafe fn slice<'a, T>(data: *const T, len: usize) -> &'a [T] {
 }
 
 pub(crate) fn check_count(actual: usize, expected: usize) -> Result<(), Error> {
+    check_values(
+        actual,
+        expected,
+        "the number of values does not match the number of axes",
+    )
+}
+
+/// As [`check_count`], with a message that names the keyword.
+pub(crate) fn check_values(
+    actual: usize,
+    expected: usize,
+    message: &'static str,
+) -> Result<(), Error> {
     if actual == expected {
         Ok(())
     } else {
+        Err(Error::InvalidArgument(message))
+    }
+}
+
+/// Error for the nonzero status of a setter whose member is null.
+pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
+    if status == 0 {
+        Ok(())
+    } else {
         Err(Error::InvalidArgument(
-            "the number of values does not match the number of axes",
+            "this WCS has no storage for the values of this keyword",
         ))
     }
 }
@@ -240,9 +269,10 @@ pub(crate) fn check_count(actual: usize, expected: usize) -> Result<(), Error> {
 /// The form in which the linear transformation is given.
 ///
 /// See `altlin` in `wcs.h`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum MatrixForm {
     /// `PCi_j` and `CDELTi`, the default.
+    #[default]
     Pc,
     /// `CDi_j`. `CDELTi` is ignored.
     Cd,
@@ -278,6 +308,7 @@ pub struct PsCard {
 ///
 /// Parse a header or start from [`WcsParams::new`], change the values, then
 /// call [`WcsParams::set`] to get a [`Wcs`] that transforms coordinates.
+/// [`Wcs::builder`] is shorter for a new WCS with the common keywords.
 ///
 /// ```
 /// use wcslib_rust::{PixelOrigin, WcsParams};
@@ -384,11 +415,11 @@ impl WcsParams {
 
     /// Copy the keyword values, tables and distortions. Wraps `wcssub`.
     ///
-    /// [`Clone`] does the same and panics on failure.
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
     ///
     /// # Errors
     ///
-    /// Returns an error if WCSLIB cannot allocate or rejects the values.
+    /// Returns an error if WCSLIB cannot allocate the copy.
     #[doc(alias = "wcssub")]
     #[doc(alias = "wcscopy")]
     pub fn try_clone(&self) -> Result<Self, Error> {
@@ -405,16 +436,11 @@ impl WcsParams {
     ///
     /// Returns [`Error::Library`] with WCSLIB's message for inconsistent or
     /// invalid values, and [`Error::UnsupportedHeader`] for `-TAB` axes
-    /// without lookup tables.
+    /// without lookup tables and other conventions that this crate does not
+    /// support.
     #[doc(alias = "wcsset")]
     pub fn set(mut self) -> Result<Wcs, Error> {
-        let tabular = self
-            .ctype()
-            .iter()
-            .any(|ctype| ctype.as_bytes().get(4..8) == Some(b"-TAB"));
-        if tabular && self.table_count() == 0 {
-            return Err(Error::UnsupportedHeader("tabular coordinates"));
-        }
+        self.check_conventions()?;
         crate::tabular::check_tables(&self)?;
         let mut error = ShimError::new();
         // SAFETY: self owns an initialized struct, error is a local value.
@@ -423,6 +449,36 @@ impl WcsParams {
             return Err(ffi::wcs_error("wcsset", status, error));
         }
         Ok(Wcs::from_set_params(self))
+    }
+
+    /// Refuse values that `wcsset` would not treat as documented.
+    ///
+    /// Call this before any WCSLIB function that sets up the struct.
+    pub(crate) fn check_conventions(&self) -> Result<(), Error> {
+        for ctype in self.ctype() {
+            let code = ctype.get(4..8);
+            if code == Some("-TAB") && self.table_count() == 0 {
+                return Err(Error::UnsupportedHeader("tabular coordinates"));
+            }
+            #[cfg(not(wcslib_fixes))]
+            {
+                if crate::header::names_distortion(ctype) {
+                    return Err(Error::UnsupportedHeader("image distortions"));
+                }
+                if ctype.get(4..9) == Some("-----") {
+                    return Err(Error::UnsupportedHeader("distortion code of a linear axis"));
+                }
+                if matches!(code, Some("-LOG" | "-TAB"))
+                    && ["FREQ", "VELO", "FELO"].contains(&&ctype[..4])
+                    && self.velref() != 0
+                {
+                    return Err(Error::UnsupportedHeader(
+                        "VELREF for a logarithmic or tabular axis",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Mark the struct as changed, so that the next setup is complete.
@@ -500,8 +556,11 @@ impl WcsParams {
         wcsr_get_lonpole,
         wcsr_set_lonpole
     );
-    optional_double!(
+    double!(
         /// Native latitude of the celestial pole in degrees, `LATPOLE`.
+        ///
+        /// The default is 90. WCSLIB uses the value to choose between two
+        /// solutions, so it can be outside the range of a latitude.
         #[doc(alias = "LATPOLE")]
         latpole,
         set_latpole,
@@ -524,14 +583,32 @@ impl WcsParams {
         wcsr_get_restwav,
         wcsr_set_restwav
     );
-    int!(
-        /// AIPS velocity code `VELREF`. Zero if it is not given.
-        #[doc(alias = "VELREF")]
-        velref,
-        set_velref,
-        wcsr_get_velref,
-        wcsr_set_velref
-    );
+    /// AIPS velocity code `VELREF`. Zero if it is not given.
+    #[doc(alias = "VELREF")]
+    pub fn velref(&self) -> i32 {
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_get_velref(self.as_ptr()) }
+    }
+
+    /// Set the value of [`Self::velref`].
+    ///
+    /// The code is a reference frame from 0 to 7, plus 256 for a radio
+    /// velocity. See `spcaips` in `spc.h`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] for any other value.
+    pub fn set_velref(&mut self, value: i32) -> Result<(), Error> {
+        if !crate::header::is_velref(value) {
+            return Err(Error::InvalidArgument(
+                "VELREF is not a code of the AIPS convention",
+            ));
+        }
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_set_velref(self.as_mut_ptr(), value) };
+        Ok(())
+    }
+
     text!(
         /// Name of this coordinate representation, `WCSNAME`.
         #[doc(alias = "WCSNAME")]
@@ -627,12 +704,15 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// values.
     pub fn set_pc(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        check_count(matrix.len(), self.naxis().pow(2))?;
+        check_values(
+            matrix.len(),
+            self.naxis().pow(2),
+            "`pc` needs naxis * naxis values",
+        )?;
         // SAFETY: matrix has the values that the shim copies.
-        unsafe {
-            native::wcsr_set_pc(self.as_mut_ptr(), matrix.as_ptr());
-            native::wcsr_set_altlin(self.as_mut_ptr(), native::PC);
-        }
+        check_stored(unsafe { native::wcsr_set_pc(self.as_mut_ptr(), matrix.as_ptr()) })?;
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_set_altlin(self.as_mut_ptr(), native::PC) };
         Ok(())
     }
 
@@ -651,12 +731,15 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// values.
     pub fn set_cd(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        check_count(matrix.len(), self.naxis().pow(2))?;
+        check_values(
+            matrix.len(),
+            self.naxis().pow(2),
+            "`cd` needs naxis * naxis values",
+        )?;
         // SAFETY: matrix has the values that the shim copies.
-        unsafe {
-            native::wcsr_set_cd(self.as_mut_ptr(), matrix.as_ptr());
-            native::wcsr_set_altlin(self.as_mut_ptr(), native::CD);
-        }
+        check_stored(unsafe { native::wcsr_set_cd(self.as_mut_ptr(), matrix.as_ptr()) })?;
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_set_altlin(self.as_mut_ptr(), native::CD) };
         Ok(())
     }
 
@@ -677,12 +760,15 @@ impl WcsParams {
     ///
     /// Returns [`Error::InvalidArgument`] unless there is one value per axis.
     pub fn set_crota(&mut self, angles: &[f64]) -> Result<(), Error> {
-        check_count(angles.len(), self.naxis())?;
+        check_values(
+            angles.len(),
+            self.naxis(),
+            "`crota` needs one value per axis",
+        )?;
         // SAFETY: angles has the values that the shim copies.
-        unsafe {
-            native::wcsr_set_crota(self.as_mut_ptr(), angles.as_ptr());
-            native::wcsr_set_altlin(self.as_mut_ptr(), native::CROTA);
-        }
+        check_stored(unsafe { native::wcsr_set_crota(self.as_mut_ptr(), angles.as_ptr()) })?;
+        // SAFETY: self owns an initialized struct.
+        unsafe { native::wcsr_set_altlin(self.as_mut_ptr(), native::CROTA) };
         Ok(())
     }
 
@@ -813,7 +899,7 @@ impl Clone for WcsParams {
     ///
     /// # Panics
     ///
-    /// Panics if WCSLIB cannot allocate the copy.
+    /// Panics if WCSLIB cannot allocate the copy, the only reason to fail.
     fn clone(&self) -> Self {
         self.try_clone()
             .unwrap_or_else(|error| panic!("could not copy the WCS: {error}"))
@@ -873,11 +959,13 @@ mod native {
         pub fn wcsr_get_altlin(wcs: *const c_void) -> c_int;
         pub fn wcsr_set_altlin(wcs: *mut c_void, value: c_int);
         pub fn wcsr_get_pc(wcs: *const c_void) -> *const c_double;
-        pub fn wcsr_set_pc(wcs: *mut c_void, values: *const c_double);
+        pub fn wcsr_set_pc(wcs: *mut c_void, values: *const c_double) -> c_int;
         pub fn wcsr_get_cd(wcs: *const c_void) -> *const c_double;
-        pub fn wcsr_set_cd(wcs: *mut c_void, values: *const c_double);
+        pub fn wcsr_set_cd(wcs: *mut c_void, values: *const c_double) -> c_int;
         pub fn wcsr_get_crota(wcs: *const c_void) -> *const c_double;
-        pub fn wcsr_set_crota(wcs: *mut c_void, values: *const c_double);
+        pub fn wcsr_set_crota(wcs: *mut c_void, values: *const c_double) -> c_int;
+        pub fn wcsr_get_velref(wcs: *const c_void) -> c_int;
+        pub fn wcsr_set_velref(wcs: *mut c_void, value: c_int);
         pub fn wcsr_get_npv(wcs: *const c_void) -> c_int;
         pub fn wcsr_get_nps(wcs: *const c_void) -> c_int;
         pub fn wcsr_get_pv(

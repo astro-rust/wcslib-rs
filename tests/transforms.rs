@@ -21,7 +21,10 @@ fn reversed_celestial_axes_and_radian_units() {
                   CRPIX1  = 64.5\nCRPIX2  = 12.5\nCRVAL1  = 0.4\nCRVAL2  = 1.2\n\
                   CUNIT1  = 'rad'\nCUNIT2  = 'rad'\nCDELT1  = 0.004\nCDELT2  = -0.002\nEND";
     let wcs = CelestialWcs::from_fits_cards(&cards(header)).unwrap();
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
     let [lon_axis, lat_axis] = wcs.celestial_axis_indices();
     assert_eq!([lon_axis, lat_axis], [1, 0]);
     let projected = [1.2_f64.to_degrees(), (0.4 + 0.004_f64.atan()).to_degrees()];
@@ -97,7 +100,10 @@ fn metadata_handles_full_length_and_empty_strings() {
     let header = TAN.replace("RADESYS = 'ICRS'", &format!("RADESYS = '{name}'"));
     let wcs = CelestialWcs::from_fits_cards(&cards(&header)).unwrap();
     assert_eq!(wcs.radesys(), Some(name.as_str()));
-    assert_eq!(wcs.ctype(), ["RA---TAN", "DEC--TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["RA---TAN", "DEC--TAN"]
+    );
 
     let galactic = TAN
         .replace("RA---TAN", "GLON-TAN")
@@ -105,7 +111,10 @@ fn metadata_handles_full_length_and_empty_strings() {
         .replace("RADESYS = 'ICRS'\n", "");
     let wcs = CelestialWcs::from_fits_cards(&cards(&galactic)).unwrap();
     assert_eq!(wcs.radesys(), None);
-    assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["GLON-TAN", "GLAT-TAN"]
+    );
     assert_eq!(wcs.celestial_axis_indices(), [0, 1]);
 }
 
@@ -190,7 +199,7 @@ fn header_error(header: &str) -> Error {
 }
 
 #[test]
-fn accepts_an_image_extension_and_refuses_a_table_extension() {
+fn accepts_an_image_extension() {
     let image = TAN
         .replace("SIMPLE  =                    T", "XTENSION= 'IMAGE   '")
         .replace("CTYPE1", "PCOUNT  = 0\nGCOUNT  = 1\nCTYPE1");
@@ -199,11 +208,6 @@ fn accepts_an_image_extension_and_refuses_a_table_extension() {
         wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap()[0].unwrap(),
         [83.0, 22.0],
     );
-    let table = image.replace("IMAGE   ", "BINTABLE");
-    assert!(matches!(
-        header_error(&table),
-        Error::UnsupportedHeader(reason) if reason.contains("image")
-    ));
 }
 
 #[test]
@@ -228,7 +232,7 @@ fn refuses_a_third_image_or_wcs_axis() {
 }
 
 #[test]
-fn refuses_tabular_coordinates_and_image_distortions() {
+fn refuses_tabular_coordinates_and_lookup_distortions() {
     // Without the PS cards, WCSLIB cannot identify the coordinate table.
     let malformed = header_error(&TAN.replace("TAN", "TAB"));
     #[cfg(not(wcslib_fixes))]
@@ -257,11 +261,8 @@ fn refuses_tabular_coordinates_and_image_distortions() {
     ));
 
     for header in [
-        TAN.replace("END", "A_ORDER = 2\nB_ORDER = 2\nA_2_0   = 1E-5\nEND"),
         TAN.replace("END", "CPDIS1  = 'LOOKUP'\nEND"),
         TAN.replace("END", "D2IMDIS1= 'LOOKUP'\nEND"),
-        TAN.replace("TAN", "TAN-SIP"),
-        TAN.replace("TAN", "TPV"),
     ] {
         assert!(matches!(
             header_error(&header),
@@ -285,7 +286,7 @@ fn malformed_header_errors_identify_the_card_or_library_call() {
     let malformed = TAN.replace("                128.5", "               'text'");
     assert_eq!(header_error(&malformed), Error::RejectedWcsCards(2));
 
-    let linear = TAN.replace("RA---TAN", "RA").replace("DEC--TAN", "DEC");
+    let linear = TAN.replace("RA---TAN", "X").replace("DEC--TAN", "Y");
     assert!(matches!(header_error(&linear), Error::UnsupportedHeader(_)));
 
     let error = header_error(&TAN.replace("TAN", "XYZ"));
@@ -373,7 +374,10 @@ fn accepts_alternate_only_logical_cards_without_naxis() {
     );
     assert_eq!(header_error(header), Error::NoPrimaryWcs);
     let wcs = CelestialWcs::from_fits_cards_with_key(&cards(header), 'Z').unwrap();
-    assert_eq!(wcs.ctype(), ["GLON-CAR", "GLAT-CAR"]);
+    assert_eq!(
+        [wcs.longitude_ctype(), wcs.latitude_ctype()],
+        ["GLON-CAR", "GLAT-CAR"]
+    );
     assert_eq!(wcs.radesys(), None);
     near(
         wcs.pixel_to_world(&[[1.0, 1.0]], FITS).unwrap()[0].unwrap(),
@@ -415,19 +419,11 @@ fn checks_axis_counts_for_each_wcs_and_the_image() {
         );
         let wcs = CelestialWcs::from_fits_cards_with_key(&extra_axis, selected).unwrap();
         near(wcs.pixel_to_world(&[pixel], FITS).unwrap()[0].unwrap(), sky);
-
-        for invalid in ["0", "33", "'two'"] {
-            let header = cards(&ALTERNATE.replace(&original, &format!("{keyword}= {invalid}")));
-            assert_eq!(
-                CelestialWcs::from_fits_cards_with_key(&header, selected).err(),
-                Some(Error::UnsupportedHeader("unselected WCS axis count")),
-            );
-        }
     }
 
-    let cube = cards(&ALTERNATE.replace("NAXIS   =                    2", "NAXIS   = 3"));
+    let cube = cards(&ALTERNATE.replace("WCSAXES =                    2", "WCSAXES = 3"));
     assert_eq!(
-        CelestialWcs::from_fits_cards_with_key(&cube, 'A').err(),
+        CelestialWcs::from_fits_cards(&cube).err(),
         Some(Error::UnsupportedHeader("expected two image axes")),
     );
 }

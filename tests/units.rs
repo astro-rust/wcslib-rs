@@ -3,7 +3,6 @@
 mod common;
 
 use std::f64::consts::{LN_10, PI};
-use std::fs;
 
 use wcslib_rust::units::{self, AmbiguousUnits, Dimension, UnitFunction};
 use wcslib_rust::{Error, ErrorKind};
@@ -25,8 +24,8 @@ fn near(actual: f64, expected: f64) {
 /// word, with the numbers and texts in the expected output file.
 #[test]
 fn report_matches_tunits_out() {
-    let input = fs::read_to_string(common::wcslib_test_file("units_test")).unwrap();
-    let expected = fs::read_to_string(common::wcslib_test_file("tunits.out")).unwrap();
+    let input = common::wcslib_test_text("units_test");
+    let expected = common::wcslib_test_text("tunits.out");
 
     let mut report = String::new();
     let mut lines = input.lines();
@@ -157,6 +156,16 @@ fn parsed_units() {
         assert_eq!(unit.dimensions().collect::<Vec<_>>(), [(dimension, 1.0)]);
     }
 
+    for (text, function, name) in [
+        ("log(Hz)", UnitFunction::Log10, "log"),
+        ("ln(Hz)", UnitFunction::Ln, "ln"),
+        ("exp(Hz)", UnitFunction::Exp, "exp"),
+    ] {
+        assert_eq!(units::parse(text).unwrap().function, Some(function));
+        assert_eq!(function.to_string(), name);
+    }
+    assert_eq!(units::parse("log(m)^2"), units::parse("log(m2)"));
+
     let unit = units::parse("m^(0.333333333333)").unwrap();
     assert_eq!(unit.exponent(Dimension::Length), 0.333333333333);
     assert!(units::parse("").unwrap().is_dimensionless());
@@ -164,14 +173,17 @@ fn parsed_units() {
 
 #[test]
 fn translation_of_ambiguous_letters() {
-    let seconds = AmbiguousUnits {
-        seconds: true,
-        ..AmbiguousUnits::KEEP
-    };
+    let [seconds, hours, days] = [0, 1, 2].map(|letter| AmbiguousUnits {
+        seconds: letter == 0,
+        hours: letter == 1,
+        days: letter == 2,
+    });
     for (text, options, unit, changed, ambiguous) in [
         ("S", AmbiguousUnits::KEEP, "S", false, true),
         (" M / S", AmbiguousUnits::KEEP, "m/S", true, true),
         ("S H D", seconds, "s H D", true, true),
+        ("S H D", hours, "S h D", true, true),
+        ("S H D", days, "S H d", true, true),
         ("S H D", AmbiguousUnits::AS_TIME, "s h d", true, true),
         (" km / s ", AmbiguousUnits::AS_TIME, "km/s", false, false),
         (
@@ -229,13 +241,30 @@ fn invalid_units() {
         assert_eq!(error.kind, ErrorKind::InvalidUnit);
         assert_eq!((error.status, error.message.as_str()), (status, message));
     }
+    // An exponent beyond the range of a C int.
+    let large = units::parse("m^4294967297");
     #[cfg(not(wcslib_fixes))]
-    assert!(matches!(
-        units::parse("m^12345678901"),
-        Err(Error::InvalidArgument(_))
-    ));
+    assert!(matches!(large, Err(Error::InvalidArgument(_))));
+    #[cfg(wcslib_fixes)]
+    assert_eq!(large.unwrap().exponent(Dimension::Length), 4294967297.0);
     for unit in ["µm", "m\n", &"m ".repeat(36)] {
         assert!(matches!(units::parse(unit), Err(Error::InvalidArgument(_))));
+    }
+}
+
+/// A blank that means multiplication survives the translation.
+#[cfg(wcslib_fixes)]
+#[test]
+fn translated_products_parse() {
+    for (text, product) in [
+        ("10 SEC", "10.s"),
+        ("(KM)  SEC", "km.s"),
+        ("JY M2 HZ", "Jy.m2.Hz"),
+        ("m^(-2) SEC", "s/m2"),
+    ] {
+        let unit = units::translate(text, AmbiguousUnits::KEEP).unwrap().unit;
+        assert_eq!(units::parse(&unit), units::parse(product), "{unit}");
+        assert!(units::parse(&unit).is_ok());
     }
 }
 

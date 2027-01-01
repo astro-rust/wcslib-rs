@@ -361,8 +361,12 @@ impl Tabular {
     /// Transform world to intermediate world coordinates. Wraps `tabs2x`.
     ///
     /// WCSLIB searches the table for the first solution. It extrapolates only
-    /// tables with one axis, and by less than half an element if the values
-    /// of the index vector are more than 1 apart or decrease.
+    /// tables with one axis.
+    ///
+    /// The search can take very long in a table with several axes whose world
+    /// coordinates nearly depend on each other. For a table in which two
+    /// coordinates are equal everywhere, the time for a point that lies off
+    /// this line by `d` grows as `1 / d`, to more than ten seconds for `1e-7`.
     ///
     /// # Errors
     ///
@@ -475,10 +479,11 @@ impl Tabular {
                 map.iter().for_each(|&element| row[element] = f64::NAN);
             }
             let mut error = ShimError::new();
-            // SAFETY: the struct is set up. WCSLIB writes scratch members
-            // that no reference points to, and the type is not Sync. All arrays have the size of this chunk, whose number of rows is at
-            // most CHUNK. WCSLIB reads and writes the mapped elements, which
-            // are below width.
+            // SAFETY: the struct is set up. WCSLIB writes scratch members that
+            // no reference points to, and the type is not Sync. All arrays
+            // have the size of this chunk, which has at most CHUNK rows.
+            // WCSLIB reads and writes the mapped elements, which are below
+            // width.
             let result = unsafe {
                 native::wcsr_tab_transform(
                     self.native.as_ptr(),

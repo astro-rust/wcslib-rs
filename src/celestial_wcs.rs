@@ -1,9 +1,9 @@
-//! Two-dimensional sky images. A typed layer over [`Wcs`] without distortions.
+//! Two-dimensional sky images. A typed layer over [`Wcs`].
 
-use std::ops::Deref;
+use std::fmt;
 
 use crate::error::{CoordinateError, Error};
-use crate::header::{self, header_constructors, keyword, plain_value, starts_with_number};
+use crate::header::header_constructors;
 use crate::params::WcsParams;
 use crate::wcs::{Direction, PixelOrigin, Wcs};
 
@@ -16,14 +16,34 @@ pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 
 /// The WCS of a two-dimensional image of the sky.
 ///
-/// A [`Wcs`] with exactly one celestial longitude and latitude axis, and
-/// without distortions or `-TAB` lookup tables. World coordinates are
-/// `[longitude, latitude]` in degrees, whatever the order of the FITS axes,
-/// and every row has its own `Result`.
+/// A [`Wcs`] with two axes, one celestial longitude and one latitude. World
+/// coordinates are `[longitude, latitude]` in degrees, whatever the order of
+/// the FITS axes, and every row has its own `Result`.
 ///
-/// The header constructors also refuse headers of tables and cubes, and
-/// headers with any card of a distortion convention. Create one from a
-/// [`Wcs`] with [`TryFrom`] to check only the WCS itself.
+/// Distortions that WCSLIB reads from the header, such as SIP, TPV, TNX, ZPX
+/// and DSS, are part of the transformation.
+///
+/// Read a header directly, or convert a [`Wcs`] with [`TryFrom`].
+/// [`Self::as_wcs`] gives access to everything else, in the order of the FITS
+/// axes.
+///
+/// ```
+/// use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+///
+/// # fn main() -> Result<(), wcslib_rust::Error> {
+/// let wcs = CelestialWcs::try_from(
+///     Wcs::builder(2)
+///         .ctype(["DEC--TAN", "RA---TAN"])
+///         .crval([22.0, 83.0])
+///         .cdelt([0.01, -0.01])
+///         .build()?,
+/// )?;
+/// let [ra, dec] = wcs.pixel_to_world_one([0.0, 0.0], PixelOrigin::FitsOneBased)?;
+/// assert!((ra - 83.0).abs() < 1e-12 && (dec - 22.0).abs() < 1e-12);
+/// assert_eq!(wcs.as_wcs().crval(), [22.0, 83.0]);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct CelestialWcs {
     wcs: Wcs,
@@ -33,10 +53,17 @@ pub struct CelestialWcs {
 impl CelestialWcs {
     header_constructors!(read);
 
-    /// WCSLIB's CTYPEs in longitude, latitude order.
-    pub fn ctype(&self) -> [&str; 2] {
-        let ctype = self.wcs.ctype();
-        self.celestial_axis_indices().map(|axis| ctype[axis])
+    /// Axis type of the longitude, for example `RA---TAN`.
+    ///
+    /// [`ctype`](WcsParams::ctype) and the other keyword values are in
+    /// the order of the FITS axes.
+    pub fn longitude_ctype(&self) -> &str {
+        self.wcs.ctype()[self.longitude_axis]
+    }
+
+    /// Axis type of the latitude, for example `DEC--TAN`.
+    pub fn latitude_ctype(&self) -> &str {
+        self.wcs.ctype()[1 - self.longitude_axis]
     }
 
     /// Zero-based FITS axis indices for `[longitude, latitude]`, in that order.
@@ -52,6 +79,13 @@ impl CelestialWcs {
     /// The RADESYS reference system for equatorial or ecliptic axes, when applicable.
     pub fn radesys(&self) -> Option<&str> {
         Some(self.wcs.radesys()).filter(|radesys| !radesys.is_empty())
+    }
+
+    /// The general form of this WCS, with all keyword values.
+    ///
+    /// Its transforms and values are in the order of the FITS axes.
+    pub fn as_wcs(&self) -> &Wcs {
+        &self.wcs
     }
 
     /// Give up the restriction to sky images.
@@ -98,6 +132,47 @@ impl CelestialWcs {
         self.transform(world, origin, true)
     }
 
+    /// Transform one pixel to `[longitude_deg, latitude_deg]`. Wraps `wcsp2s`.
+    ///
+    /// The result is that of [`Self::pixel_to_world`] for a single row.
+    /// Prefer that method for many pixels.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Coordinate`] if the pixel has no sky position, and
+    /// [`Error::Library`] if WCSLIB fails otherwise.
+    #[doc(alias = "wcsp2s")]
+    pub fn pixel_to_world_one(
+        &self,
+        pixel: [f64; 2],
+        origin: PixelOrigin,
+    ) -> Result<[f64; 2], Error> {
+        check_input(pixel, false)?;
+        let world = self.wcs.pixel_to_world_one(pixel, origin)?;
+        Ok(self.celestial_axis_indices().map(|axis| world[axis]))
+    }
+
+    /// Transform one `[longitude_deg, latitude_deg]` to a pixel. Wraps `wcss2p`.
+    ///
+    /// The result is that of [`Self::world_to_pixel`] for a single row.
+    /// Prefer that method for many positions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Coordinate`] if the position is invalid or has no
+    /// pixel, and [`Error::Library`] if WCSLIB fails otherwise.
+    #[doc(alias = "wcss2p")]
+    pub fn world_to_pixel_one(
+        &self,
+        world: [f64; 2],
+        origin: PixelOrigin,
+    ) -> Result<[f64; 2], Error> {
+        check_input(world, true)?;
+        // Swapping two axes is its own inverse.
+        let world = self.celestial_axis_indices().map(|axis| world[axis]);
+        self.wcs.world_to_pixel_one(world, origin)
+    }
+
     fn transform(
         &self,
         coords: &[[f64; 2]],
@@ -142,19 +217,15 @@ impl CelestialWcs {
         for chunk in coords.chunks(CAPACITY) {
             let mut count = 0;
             for (&[a, b], skip) in chunk.iter().zip(&mut skipped) {
-                *skip = if !a.is_finite() || !b.is_finite() {
-                    Some(CoordinateError::NonFiniteInput)
-                } else if inverse && !(-90.0..=90.0).contains(&b) {
-                    Some(CoordinateError::LatitudeOutOfRange)
-                } else {
+                *skip = check_input([a, b], inverse).err();
+                if skip.is_none() {
                     input[count] = match (inverse, swap) {
                         (true, true) => [b, a],
                         (true, false) => [a, b],
                         (false, _) => [a + offset, b + offset],
                     };
                     count += 1;
-                    None
-                };
+                }
             }
             if count > 0 {
                 self.wcs.call(
@@ -194,11 +265,21 @@ impl CelestialWcs {
     }
 }
 
-impl Deref for CelestialWcs {
-    type Target = Wcs;
+/// Check a pixel, or a `[longitude, latitude]` for the inverse.
+fn check_input([a, b]: [f64; 2], inverse: bool) -> Result<(), CoordinateError> {
+    if !a.is_finite() || !b.is_finite() {
+        Err(CoordinateError::NonFiniteInput)
+    } else if inverse && !(-90.0..=90.0).contains(&b) {
+        Err(CoordinateError::LatitudeOutOfRange)
+    } else {
+        Ok(())
+    }
+}
 
-    fn deref(&self) -> &Wcs {
-        &self.wcs
+impl fmt::Display for CelestialWcs {
+    /// As for [`Wcs`].
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.wcs.fmt(f)
     }
 }
 
@@ -207,105 +288,37 @@ impl TryFrom<Wcs> for CelestialWcs {
 
     /// # Errors
     ///
-    /// Returns [`Error::UnsupportedHeader`] if the WCS does not have exactly
-    /// two axes that form a projected celestial pair, or has a distortion or
-    /// lookup table.
+    /// Returns [`Error::UnsupportedHeader`] unless the WCS has exactly two
+    /// axes, one celestial longitude and one latitude. Also refuses celestial
+    /// axes with a `-TAB` lookup table, which can have other units than
+    /// degrees.
     fn try_from(wcs: Wcs) -> Result<Self, Error> {
-        check_features(&wcs)?;
-        match (wcs.longitude_axis(), wcs.latitude_axis(), wcs.axis_types()) {
-            (Some(longitude_axis @ 0), Some(1), [2200, 2201])
-            | (Some(longitude_axis @ 1), Some(0), [2201, 2200]) => Ok(Self {
+        check_axes(&wcs)?;
+        match (wcs.longitude_axis(), wcs.latitude_axis()) {
+            (Some(longitude_axis), Some(_)) => Ok(Self {
                 wcs,
                 longitude_axis,
             }),
             _ => Err(Error::UnsupportedHeader(
-                "expected a projected celestial pair",
+                "expected a celestial longitude and latitude axis",
             )),
         }
     }
 }
 
 fn read(cards: &[[u8; 80]], key: char) -> Result<CelestialWcs, Error> {
-    header::check_key(key)?;
-    check_header(header::check_cards(cards)?, key)?;
     let params = WcsParams::from_fits_cards_with_key(cards, key)?;
-    check_features(&params)?;
+    // Name the reason before the setup asks for tables.
+    check_axes(&params)?;
     params.set()?.try_into()
 }
 
-/// Refuse a WCS outside the scope of [`CelestialWcs`].
-///
-/// Call this also before the setup, which translates some conventions.
-fn check_features(params: &WcsParams) -> Result<(), Error> {
+fn check_axes(params: &WcsParams) -> Result<(), Error> {
     if params.naxis() != 2 {
         return Err(Error::UnsupportedHeader("expected two image axes"));
     }
     if params.table_count() > 0 {
         return Err(Error::UnsupportedHeader("tabular coordinates"));
-    }
-    if params.has_distortion() {
-        return Err(Error::UnsupportedHeader("image distortions"));
-    }
-    for ctype in params.ctype() {
-        match ctype.get(4..) {
-            Some("-TAB") => return Err(Error::UnsupportedHeader("tabular coordinates")),
-            Some("-TPV" | "-TPU" | "-TNX" | "-ZPX") => {
-                return Err(Error::UnsupportedHeader("image distortions"));
-            }
-            _ if ctype.len() > 8 => return Err(Error::UnsupportedHeader("image distortions")),
-            _ => (),
-        }
-    }
-    Ok(())
-}
-
-/// Refuse headers that do not describe an undistorted two-dimensional image.
-fn check_header(cards: &[[u8; 80]], selected_key: char) -> Result<(), Error> {
-    for card in cards {
-        let key = keyword(card);
-        let axes = || plain_value(card).and_then(|number| number.parse::<u16>().ok());
-        let wcsaxes_key = key
-            .strip_prefix("WCSAXES")
-            .and_then(|suffix| match suffix.as_bytes() {
-                [] => Some(' '),
-                [letter @ b'A'..=b'Z'] => Some(char::from(*letter)),
-                _ => None,
-            });
-        if key == "NAXIS" || wcsaxes_key == Some(selected_key) {
-            if axes() != Some(2) {
-                return Err(Error::UnsupportedHeader("expected two image axes"));
-            }
-        } else if wcsaxes_key.is_some() && !axes().is_some_and(|axes| (1..=31).contains(&axes)) {
-            // wcspih allocates all representations before we can select one.
-            return Err(Error::UnsupportedHeader("unselected WCS axis count"));
-        }
-        match key {
-            "XTENSION" => {
-                if plain_value(card)
-                    .and_then(|value| value.strip_prefix('\''))
-                    .and_then(|value| value.strip_suffix('\''))
-                    .map(str::trim_end)
-                    != Some("IMAGE")
-                {
-                    return Err(Error::UnsupportedHeader("expected a FITS image header"));
-                }
-            }
-            // Lookup distortions known under FITS Paper IV and common
-            // conventions may require external HDUs. Reject their locators
-            // even if wcspih would treat them as unrelated FITS cards.
-            "AXISCORR" | "A_ORDER" | "B_ORDER" | "AP_ORDER" | "BP_ORDER" => {
-                return Err(Error::UnsupportedHeader("image distortions"));
-            }
-            _ if [
-                "CPDIS", "CQDIS", "DP", "DQ", "D2IMDIS", "D2IM", "DET2IM", "A_", "B_", "AP_", "BP_",
-            ]
-            .iter()
-            .any(|prefix| starts_with_number(key, prefix)) =>
-            {
-                return Err(Error::UnsupportedHeader("image distortions"));
-            }
-            _ => (),
-        }
     }
     Ok(())
 }
