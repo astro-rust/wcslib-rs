@@ -727,7 +727,6 @@ fn wat_strings_in_full_cards_agree_with_astropy() {
 }
 
 #[test]
-#[ignore = "needs the WATi_m fixes of 2027-01-01 in the bundled WCSLIB"]
 fn wat_strings_give_the_same_or_are_refused() {
     for (file, expected) in &ASTROPY_WAT {
         // Short cards, divided at blanks, and several blanks in a row.
