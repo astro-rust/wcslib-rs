@@ -25,8 +25,9 @@ minimum Rust version of `wcslib-src` requires a new provider version and an upda
 exact dependency in `wcslib`. Both inherit `rust-version` from the workspace.
 CI runs on stable Rust. Test the stated minimum separately if it differs.
 
-Keep the bundled WCSLIB commit reachable on the public mirror. Both READMEs and
-`docs/wcslib-fixes.md` name the submodule commit. CI checks the three references.
+Keep the bundled WCSLIB commit reachable on the public mirror. CI checks
+that the source links in both READMEs, `docs/testing.md` and
+`docs/wcslib-fixes.md` name the submodule commit.
 
 ## The first release
 

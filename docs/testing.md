@@ -15,7 +15,7 @@ both directions with a second implementation of the equations in the WCS papers.
 | Astropy | `astropy.wcs`. It also calls WCSLIB but has its own code for SIP | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
 | Sanitizers | Nothing: they stop at memory errors, leaks and undefined behavior in the C code | `scripts/test-sanitizers.sh` | Linux |
 | System library | The same tests with an installed WCSLIB that has the fixes | `.github/workflows/ci.yml` | Linux |
-| WebAssembly | The same tests in Node, without two that need threads | `scripts/check-browser.sh` | Linux |
+| WebAssembly | Node runs the example, unit tests and integration tests. Two tests need threads and are skipped | `scripts/check-browser.sh` | Linux |
 
 [Commands](../AGENTS.md#commands)
 

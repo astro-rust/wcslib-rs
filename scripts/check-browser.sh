@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Build a browser page and run its example and the Rust tests in Node.
+# Usage: bash scripts/check-browser.sh EXTERNAL_OUTPUT_DIR
+# Needs Emscripten, Node and the Rust target wasm32-unknown-emscripten.
+# Only the optional command to serve the page uses uv.
 set -euo pipefail
 
 if [[ $# != 1 ]]; then
@@ -77,4 +81,5 @@ grep -Fqx 'PASS: WCSLIB TAN round trip (1025 coordinates), SIN row status and al
         --skip five_axes_match_the_matrix_and_close \
         --skip separate_handles_can_be_constructed_and_used_on_separate_threads
 ) 2>&1 | tee "$work/tests.log"
-printf 'Serve over loopback: python3 -m http.server 8765 --bind 127.0.0.1 --directory %q\n' "$browser"
+printf 'To view the example, run this command and open http://127.0.0.1:8765/\n'
+printf 'uv run python -m http.server 8765 --bind 127.0.0.1 --directory %q\n' "$browser"
