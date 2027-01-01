@@ -262,7 +262,9 @@ impl Wcs {
     /// Returns an error if WCSLIB cannot allocate the copy.
     #[doc(alias = "wcscopy")]
     pub fn try_clone(&self) -> Result<Self, Error> {
-        self.to_params()?.set()
+        let mut copy = self.to_params()?.set()?;
+        copy.set_bounds_checks(self.bounds_checks());
+        Ok(copy)
     }
 
     fn axis(&self, get: unsafe extern "C" fn(*const c_void) -> c_int) -> Option<usize> {
