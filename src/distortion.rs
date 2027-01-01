@@ -85,6 +85,9 @@
 //!   WCSLIB applies.
 //! - **TNX and ZPX without `WATi_nnn`** are read as TAN and ZPN, as there is
 //!   no correction to apply.
+//! - **`WATi_nnn` continue one string** in pieces of 68 characters. A shorter
+//!   piece is filled with blanks. The header is refused if a number or a word
+//!   is then incomplete, or if a piece is missing.
 //! - **The inverse is iterative** and assumes that the distortion is small
 //!   and smooth. A row that does not converge in 30 steps is invalid.
 //! - **Speed.** WCSLIB transforms coordinates with a distortion one row at a

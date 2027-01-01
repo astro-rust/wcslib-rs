@@ -629,3 +629,129 @@ fn written_headers_keep_the_distortion() {
         }
     }
 }
+
+/// The cards of a WCSLIB sample header with its `WATi_nnn` strings in new
+/// pieces, which `divide` makes of each complete string.
+fn with_wat(file: &str, divide: impl Fn(&str) -> Vec<String>) -> Vec<[u8; 80]> {
+    let text = |card: &[u8; 80]| String::from_utf8(card.to_vec()).unwrap();
+    let (wat, mut header): (Vec<_>, Vec<_>) = keyrec_cards(file)
+        .into_iter()
+        .filter(|card| !card.starts_with(b"END"))
+        .partition(|card| card.starts_with(b"WAT1_") || card.starts_with(b"WAT2_"));
+    for axis in ["WAT1_", "WAT2_"] {
+        let string: String = wat
+            .iter()
+            .map(text)
+            .filter(|card| card.starts_with(axis))
+            .map(|card| format!("{:68}", card[11..].split('\'').next().unwrap()))
+            .collect();
+        for (index, piece) in divide(string.trim_end()).iter().enumerate() {
+            header.extend(cards(&format!("{axis}{:03}= '{piece}'", index + 1)));
+        }
+    }
+    header
+}
+
+/// Divide a string after at most `width` characters.
+fn pieces(string: &str, width: usize) -> Vec<String> {
+    let bytes = string.as_bytes().chunks(width);
+    bytes
+        .map(|piece| String::from_utf8(piece.to_vec()).unwrap())
+        .collect()
+}
+
+/// Divide a string at blanks, which are lost, as by a program that trims.
+fn pieces_at_blanks(string: &str, width: usize) -> Vec<String> {
+    let mut pieces = vec![String::new()];
+    for word in string.split(' ') {
+        let last = pieces.last_mut().unwrap();
+        if last.is_empty() {
+            *last = word.to_owned();
+        } else if last.len() + 1 + word.len() <= width {
+            *last += " ";
+            *last += word;
+        } else {
+            pieces.push(word.to_owned());
+        }
+    }
+    pieces
+}
+
+/// World coordinates of the pixels (1, 1), (400, 1) and (200, 400) from
+/// Astropy 8.0.3, `WCS(header).all_pix2world(pixels, 1)`, for the original
+/// cards.
+const ASTROPY_WAT: [(&str, [f64; 6]); 2] = [
+    (
+        "TNX.keyrec",
+        [
+            266.713_922_443_598,
+            -30.148_961_674_446,
+            266.713_906_146_747,
+            -30.119_039_064_803,
+            266.748_503_959_364,
+            -30.134_038_450_248,
+        ],
+    ),
+    (
+        "ZPX.keyrec",
+        [
+            321.056_617_361_503,
+            37.205_397_421_576,
+            321.057_144_384_053,
+            37.177_418_831_934,
+            321.021_738_700_106,
+            37.192_079_594_075,
+        ],
+    ),
+];
+
+fn assert_astropy(header: &[[u8; 80]], expected: &[f64; 6], name: &str) {
+    let wcs = Wcs::from_header_cards(header).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let world = wcs
+        .pixel_to_world(&[1.0, 1.0, 400.0, 1.0, 200.0, 400.0], FITS)
+        .unwrap();
+    for (actual, expected) in world.values().iter().zip(expected) {
+        assert!(
+            (actual - expected).abs() < 1e-10,
+            "{name}: {actual} {expected}"
+        );
+    }
+}
+
+#[test]
+fn wat_strings_in_full_cards_agree_with_astropy() {
+    for (file, expected) in &ASTROPY_WAT {
+        assert_astropy(&keyrec_cards(file), expected, file);
+        assert_astropy(&with_wat(file, |string| pieces(string, 68)), expected, file);
+    }
+}
+
+#[test]
+fn wat_strings_give_the_same_or_are_refused() {
+    for (file, expected) in &ASTROPY_WAT {
+        // Short cards, divided at blanks, and several blanks in a row.
+        for width in 32..=68 {
+            let header = with_wat(file, |string| pieces_at_blanks(string, width));
+            assert_astropy(&header, expected, &format!("{file} {width}"));
+        }
+        let header = with_wat(file, |string| pieces(&string.replace(' ', "  "), 68));
+        assert_astropy(&header, expected, file);
+
+        // Divided within a word or number, or with a card left out.
+        let mut damaged: Vec<_> = (30..68)
+            .map(|width| with_wat(file, |string| pieces(string, width)))
+            .collect();
+        for card in 1..=5 {
+            for axis in 1..=2 {
+                let missing = format!("WAT{axis}_{card:03}");
+                let mut header = with_wat(file, |string| pieces(string, 68));
+                header.retain(|card| !card.starts_with(missing.as_bytes()));
+                damaged.push(header);
+            }
+        }
+        for (index, header) in damaged.iter().enumerate() {
+            let result = Wcs::from_header_cards(header);
+            assert!(result.is_err(), "{file} {index}: {result:?}");
+        }
+    }
+}
