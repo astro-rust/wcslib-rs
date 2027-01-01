@@ -1,0 +1,377 @@
+//! Distortions in headers and on their own, against the tests of WCSLIB.
+#![cfg(wcslib_fixes)]
+
+mod common;
+
+use common::{cards, keyrec_cards, wcslib_test_file};
+use wcslib_rust::distortion::{
+    AxisDistortion, Distortion, DistortionKind, DistortionParams, RecordValue, Stage,
+};
+use wcslib_rust::linear::{Domain, Linear, Sampling};
+use wcslib_rust::{Error, ErrorKind, LibraryError, PixelOrigin, Wcs};
+
+const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
+/// Absolute (pixels) and relative tolerance `ATOL` and `FTOL` of `tdis1.c`. As
+/// there, the relative one applies to pixel coordinates above 1.
+const CLOSURE: (f64, f64) = (1e-9, 1e-10);
+
+/// Closure tolerances for the two headers where `tdis1.c` exceeds its own.
+///
+/// `disx2p` stops at a residual of 1e-13, relative for coordinates above 1.
+/// For TNX that is 1e-13 degrees at 7.4e-5 degrees per pixel, 1.4e-9 pixels.
+/// For DSS the coordinates are offsets of some 5000 pixels from the plate
+/// center, which gives 5e-10 pixels, also where the pixel coordinate is small.
+const CLOSURE_TNX: (f64, f64) = (2e-9, f64::INFINITY);
+const CLOSURE_DSS: (f64, f64) = (1e-9, f64::INFINITY);
+
+/// Closure of the full transformation in pixels. The deprojection of ZPN
+/// stops at a residual of 1e-13 radians, 8e-8 pixels in `ZPX.keyrec`.
+const CLOSURE_SKY: f64 = 1e-7;
+
+fn wcs(file: &str, key: char) -> Wcs {
+    Wcs::from_fits_cards_with_key(&keyrec_cards(file), key)
+        .unwrap_or_else(|error| panic!("{file} {key:?}: {error}"))
+}
+
+/// Pixels of a grid over an image, about `points` in each direction.
+fn grid(size: [u32; 2], points: u32) -> Vec<f64> {
+    let axis = |size: u32| (1..=size).step_by((size / points).max(1) as usize);
+    axis(size[1])
+        .flat_map(|y| axis(size[0]).flat_map(move |x| [f64::from(x), f64::from(y)]))
+        .collect()
+}
+
+/// `C/test/tdis1.c`: closure of the linear part with its distortion.
+#[test]
+fn pixels_close_through_every_distortion() {
+    for (file, size, prior, sequent) in [
+        ("TPV7.keyrec", [8192, 8192], None, Some(DistortionKind::Tpv)),
+        (
+            "SIPTPV.keyrec",
+            [2048, 4096],
+            Some(DistortionKind::Sip),
+            None,
+        ),
+        ("DSS.keyrec", [891, 893], None, Some(DistortionKind::Dss)),
+        ("TNX.keyrec", [400, 400], None, Some(DistortionKind::Tnx)),
+        ("ZPX.keyrec", [512, 512], None, Some(DistortionKind::Zpx)),
+    ] {
+        let wcs = wcs(file, ' ');
+        let kind = |params: Option<DistortionParams>| {
+            params.map(|params| params.axes[0].clone().unwrap().kind)
+        };
+        assert_eq!(kind(wcs.prior_distortion()), prior, "{file}");
+        assert_eq!(kind(wcs.sequent_distortion()), sequent, "{file}");
+
+        let pixels = grid(size, 100);
+        let linear = wcs.to_linear().unwrap();
+        assert!(!linear.is_affine());
+        let image = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
+        let closed = linear.intermediate_to_pixel(&image.coords, FITS).unwrap();
+        let tolerance = match file {
+            "TNX.keyrec" => CLOSURE_TNX,
+            "DSS.keyrec" => CLOSURE_DSS,
+            _ => CLOSURE,
+        };
+        assert_closed(file, &pixels, &closed.coords, tolerance);
+
+        let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
+        assert!(world.status.iter().all(|&status| status == 0), "{file}");
+        let closed = wcs.world_to_pixel(&world.coords, FITS).unwrap();
+        for (pixel, closed) in pixels.iter().zip(&closed.coords) {
+            assert!(
+                (pixel - closed).abs() < CLOSURE_SKY,
+                "{file}: {pixel} {closed}"
+            );
+        }
+    }
+}
+
+fn assert_closed(file: &str, pixels: &[f64], closed: &[f64], tolerance: (f64, f64)) {
+    assert_eq!(pixels.len(), closed.len());
+    for (pixel, closed) in pixels.iter().zip(closed) {
+        let residual = (pixel - closed).abs();
+        assert!(
+            residual <= tolerance.0 && (*pixel <= 1.0 || residual / pixel <= tolerance.1),
+            "{file}: {pixel} {closed}"
+        );
+    }
+}
+
+/// `C/test/tdis1.c`: TPV written as a general polynomial gives the same.
+#[test]
+fn tpv_agrees_with_the_general_polynomial() {
+    // Powers of x, y and r in each term of TPV.
+    let mut powers = vec![[0, 0, 0]];
+    for degree in 1..=7 {
+        powers.extend((0..=degree).map(|y| [degree - y, y, 0]));
+        if degree % 2 == 1 {
+            powers.push([0, 0, degree]);
+        }
+    }
+    assert_eq!(powers.len(), 40);
+
+    let wcs = wcs("TPV7.keyrec", ' ');
+    let tpv = wcs.sequent_distortion().unwrap();
+    let mut general = DistortionParams::new(Stage::Sequent, 2);
+    for (axis, source) in tpv.axes.iter().enumerate() {
+        let source = source.as_ref().unwrap();
+        let axis_number = i32::try_from(axis).unwrap() + 1;
+        let terms = source.records.iter().filter_map(|record| {
+            let term: usize = record.field.strip_prefix("TPV.")?.parse().unwrap();
+            Some((powers[term], record.value.as_f64()))
+        });
+        let mut target = AxisDistortion::new(DistortionKind::GeneralPolynomial)
+            .with("NAXES", 2)
+            .with("AXIS.1", axis_number)
+            .with("AXIS.2", 3 - axis_number)
+            .with("DOCORR", 0)
+            .with("NAUX", 1)
+            .with("AUX.1.COEFF.0", 0.0)
+            .with("AUX.1.POWER.0", 0.5)
+            .with("AUX.1.COEFF.1", 1.0)
+            .with("AUX.1.POWER.1", 2.0)
+            .with("AUX.1.COEFF.2", 1.0)
+            .with("AUX.1.POWER.2", 2.0)
+            .with("NTERMS", i32::try_from(terms.clone().count()).unwrap());
+        for (index, ([x, y, r], coefficient)) in terms.enumerate() {
+            let term = format!("TERM.{}", index + 1);
+            target = target
+                .with(&format!("{term}.COEFF"), coefficient)
+                .with(&format!("{term}.VAR.1"), x)
+                .with(&format!("{term}.VAR.2"), y)
+                .with(&format!("{term}.AUX.1"), r);
+        }
+        general.axes[axis] = Some(target);
+    }
+
+    let linear = Linear::new(wcs.crpix(), wcs.pc(), wcs.cdelt()).unwrap();
+    let general = linear
+        .with_distortion(Distortion::new(&general).unwrap())
+        .unwrap();
+    let pixels = grid([8192, 8192], 60);
+    let actual = general.pixel_to_intermediate(&pixels, FITS).unwrap();
+    let expected = wcs.pixel_to_world_steps(&pixels, FITS).unwrap();
+    for (actual, expected) in actual.coords.iter().zip(&expected.intermediate) {
+        assert!(
+            (actual - expected).abs() <= CLOSURE.0,
+            "{actual} {expected}"
+        );
+    }
+    let closed = general.intermediate_to_pixel(&actual.coords, FITS).unwrap();
+    assert_closed("Polynomial", &pixels, &closed.coords, CLOSURE);
+}
+
+/// `C/test/tdis3`: intermediate and world coordinates of image corners, for
+/// ten descriptions of one image and three other conventions.
+#[test]
+fn image_corners_agree_with_wcslibs_reference_output() {
+    let output = std::fs::read_to_string(wcslib_test_file("tdis3.out")).unwrap();
+    let mut transformation = None;
+    let mut pixel = Vec::new();
+    let mut steps = None;
+    let mut compared = 0;
+    for line in output.lines() {
+        let numbers = |text: &str| -> Vec<f64> {
+            text.split(',')
+                .map(|value| value.trim().parse().unwrap())
+                .collect()
+        };
+        if let Some(name) = line.strip_prefix("Using ") {
+            let (file, alternate) = name.split_once(" alternate ").unwrap();
+            let index: usize = alternate.trim_end_matches(':').parse().unwrap();
+            // The alternates of SIPTPV.keyrec in the order of the header.
+            let key = b" ABCPQRSTU"[index].into();
+            transformation = Some(wcs(&format!("{file}.keyrec"), key));
+        } else if let Some((_, text)) = line.split_once(": Pixel:") {
+            pixel = numbers(text);
+            let wcs = transformation.as_ref().unwrap();
+            steps = Some(wcs.pixel_to_world_steps(&pixel, FITS).unwrap());
+        } else if let Some((name, text)) = line.split_once(':')
+            && matches!(name, "Image" | "World")
+        {
+            let steps = steps.as_ref().unwrap();
+            let actual = if name == "Image" {
+                &steps.intermediate
+            } else {
+                &steps.coords
+            };
+            for (actual, expected) in actual.iter().zip(numbers(text)) {
+                // Half of the last digit in the file.
+                assert!(
+                    (actual - expected).abs() < 5.1e-7,
+                    "{name} of {pixel:?}: {actual} {expected}"
+                );
+                compared += 1;
+            }
+        }
+    }
+    assert_eq!(compared, 13 * 4 * 4);
+}
+
+/// `C/test/tdis2.c`: statistics of SIP on the first two of four axes.
+#[test]
+fn statistics_agree_with_wcslibs_reference_output() {
+    let output = std::fs::read_to_string(wcslib_test_file("tdis2.out")).unwrap();
+    let (_, table) = output.split_once("Initial linwarp()").unwrap();
+    let expected: Vec<f64> = table
+        .lines()
+        .skip(1)
+        .take(15)
+        .map(|line| {
+            let (_, value) = line.split_once(':').unwrap();
+            value.trim_end_matches("pixels").trim().parse().unwrap()
+        })
+        .collect();
+
+    let wcs = wcs("SIP.keyrec", ' ');
+    let domain = [
+        Domain::new(1.0, 256.0),
+        Domain::new(1.0, 256.0).sampled(Sampling::Points(256)),
+        Domain::new(1.0, 1.0),
+        Domain::new(1.0, 1.0).sampled(Sampling::Points(5)),
+    ];
+    let statistics = wcs.distortion_statistics(&domain, FITS).unwrap();
+    assert_eq!(statistics.samples, 65536);
+    let all: Vec<_> = statistics.axes.iter().chain([&statistics.total]).collect();
+    let actual = [
+        all.iter().map(|m| m.max).collect::<Vec<_>>(),
+        all.iter().map(|m| m.mean).collect(),
+        all.iter().map(|m| m.rms).collect(),
+    ]
+    .concat();
+    for (actual, expected) in actual.iter().zip(&expected) {
+        assert!((actual - expected).abs() < 5.1e-6, "{actual} {expected}");
+    }
+
+    // The distortion alone gives the same measures.
+    let params = wcs.prior_distortion().unwrap();
+    let distortion = Distortion::new(&params).unwrap();
+    assert_eq!(distortion.params(), params);
+    let alone = distortion.clone().statistics(&domain).unwrap();
+    assert_eq!(alone, statistics);
+    // A_DMAX and a coefficient of the header.
+    let axis = params.axes[0].as_ref().unwrap();
+    assert_eq!(axis.max_correction, 1.394);
+    assert_eq!(axis.get("SIP.FWD.1_1"), Some(RecordValue::Float(2.1886e-5)));
+    assert_eq!(params.axes[2], None);
+}
+
+fn tangent(code: &str, more: &str) -> Result<Wcs, Error> {
+    Wcs::from_fits_cards(&cards(&format!(
+        "NAXIS   = 2\nCTYPE1  = 'RA---{code}'\nCTYPE2  = 'DEC--{code}'\n\
+         CRPIX1  = 50.0\nCRPIX2  = 50.0\nCD1_1   = -0.01\nCD2_2   = 0.01\n\
+         CRVAL1  = 150.0\nCRVAL2  = -30.0\n{more}"
+    )))
+}
+
+fn intermediate(wcs: &Wcs, pixel: [f64; 2]) -> [f64; 2] {
+    let steps = wcs.pixel_to_world_steps(&pixel, FITS).unwrap();
+    assert_eq!(steps.status, [0]);
+    [steps.intermediate[0], steps.intermediate[1]]
+}
+
+fn assert_near(actual: [f64; 2], expected: [f64; 2]) {
+    let near = |i: usize| (actual[i] - expected[i]).abs() < 1e-14;
+    assert!(near(0) && near(1), "{actual:?} {expected:?}");
+}
+
+#[test]
+fn conventions_apply_their_defaults() {
+    // Missing PVi_1 is 1: TPV without parameters is TAN.
+    let tpv = tangent("TPV", "").unwrap();
+    assert_near(intermediate(&tpv, [1.0, 20.0]), [0.49, -0.3]);
+    let shifted = tangent("TPV", "PV1_0   = 0.1\n").unwrap();
+    assert_near(intermediate(&shifted, [1.0, 20.0]), [0.59, -0.3]);
+
+    // SIP without an inverse polynomial. -SIP is not needed.
+    let sip = tangent("TAN", "A_2_0   = 1.0E-3\nB_0_2   = 1.0E-3\n").unwrap();
+    assert_near(intermediate(&sip, [40.0, 50.0]), [0.099, 0.0]);
+
+    // Coefficients after a zero in WATi_nnn: 0, 0.01 x.
+    let wat = |axis: u32, name: &str, x: &str| {
+        format!("WAT{axis}_001= 'wtype=tnx {name} = \"3. 2. 2. 2. -1. 1. -1. 1. 0. {x} 0. \"'\n")
+    };
+    let more = wat(1, "lngcor", "0.01") + &wat(2, "latcor", "0.");
+    let tnx = tangent("TNX", &more).unwrap();
+    assert_near(intermediate(&tnx, [1.0, 20.0]), [0.4949, -0.3]);
+
+    // IRAF writes WATi_nnn for undistorted images too.
+    let plain = tangent("TAN", "WAT1_001= 'wtype=tan axtype=ra'\n").unwrap();
+    assert_near(intermediate(&plain, [1.0, 20.0]), [0.49, -0.3]);
+    assert_eq!(plain.sequent_distortion(), None);
+}
+
+/// The polynomials of TPV are defined for degrees, but come before `CDELTia`.
+#[test]
+fn sequent_polynomials_come_before_the_scale() {
+    let quadratic = "PV1_4   = 0.1\n";
+    let with_cd = tangent("TPV", quadratic).unwrap();
+    assert_near(
+        intermediate(&with_cd, [1.0, 50.0]),
+        [0.49 + 0.1 * 0.49 * 0.49, 0.0],
+    );
+
+    let with_cdelt = Wcs::from_fits_cards(&cards(&format!(
+        "NAXIS   = 2\nCTYPE1  = 'RA---TPV'\nCTYPE2  = 'DEC--TPV'\n\
+         CRPIX1  = 50.0\nCRPIX2  = 50.0\nCDELT1  = -0.01\nCDELT2  = 0.01\n\
+         CRVAL1  = 150.0\nCRVAL2  = -30.0\n{quadratic}"
+    )))
+    .unwrap();
+    let pixels: f64 = -49.0;
+    let expected = -0.01 * (pixels + 0.1 * pixels * pixels);
+    let steps = with_cdelt.pixel_to_world_steps(&[1.0, 50.0], FITS).unwrap();
+    assert!((steps.intermediate[0] - expected).abs() < 1e-12);
+}
+
+#[test]
+fn unusable_distortions_are_errors() {
+    // WCSLIB does not evaluate lookup tables.
+    for card in ["CPDIS1  = 'Lookup'", "D2IMDIS1= 'Lookup'", "AXISCORR= 1"] {
+        assert!(
+            matches!(tangent("TAN", card), Err(Error::UnsupportedHeader(_))),
+            "{card}"
+        );
+    }
+
+    // Records that do not describe a function.
+    let base = || AxisDistortion::new(DistortionKind::Tpd).with("NAXES", 2);
+    for axis in [
+        AxisDistortion::new(DistortionKind::Tpd).with("TPD.FWD.4", 1.0),
+        base().with("OFFSET.99", 1.0),
+        base().with("AXIS.1", 99),
+        base().with("TPD.FWD.60", 1.0),
+        AxisDistortion::new(DistortionKind::Other("Lookup".into())).with("NAXES", 2),
+    ] {
+        let mut params = DistortionParams::new(Stage::Prior, 2);
+        params.axes[0] = Some(axis);
+        let error = Distortion::new(&params).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::Library(LibraryError {
+                    kind: ErrorKind::InvalidParameter,
+                    ..
+                })
+            ),
+            "{error}"
+        );
+    }
+
+    // x + x^2 never gives -10: this row fails, the others do not.
+    let mut params = DistortionParams::new(Stage::Prior, 2);
+    params.axes[0] = Some(base().with("TPD.FWD.4", 1.0));
+    let distortion = Distortion::new(&params).unwrap();
+    let raw = distortion
+        .undistort(&[6.0, 1.0, -10.0, 1.0, f64::NAN, 1.0])
+        .unwrap();
+    assert_eq!(raw.status, [0, 3, 1]);
+    assert!((raw.coords[0] - 2.0).abs() < 1e-9 && raw.coords[1] == 1.0);
+    assert!(raw.coords[2..].iter().all(|value| value.is_nan()));
+
+    let too_many = [Domain::new(0.0, 1e6); 2];
+    assert!(matches!(
+        distortion.statistics(&too_many),
+        Err(Error::InvalidArgument(_))
+    ));
+}
