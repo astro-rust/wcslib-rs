@@ -176,7 +176,6 @@ fn sub_handles_unusual_selections() {
 }
 
 #[test]
-#[ignore = "needs WCSLIB fix wcscompare(): allow for tiles that are more than 2^31 pixels apart"]
 fn tiles_can_be_far_apart() {
     let map = |crpix| Wcs::builder(1).crpix([crpix]).build().unwrap();
     let tiling = CompareOptions::new().crpix(CrpixComparison::Tiling);

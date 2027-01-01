@@ -200,7 +200,6 @@ RESTFRQ = 1.420405752E9
 
 /// An axis number of 0 stands for the latitude axis, which is absent here.
 #[test]
-#[ignore = "needs WCSLIB fix: wcshdo(): skip parameters of an axis that does not exist"]
 fn header_of_a_pixel_list_without_a_latitude_axis() {
     let mut params = WcsParams::new(1).unwrap();
     let latitude = PvCard {
@@ -225,7 +224,6 @@ fn header_of_a_pixel_list_without_a_latitude_axis() {
 }
 
 #[test]
-#[ignore = "needs WCSLIB fix: wcspih(): allow for more than two axes in the translation of DSS"]
 fn dss_plate_solution_with_a_third_axis() {
     let image = keyrec_cards("DSS.keyrec");
     let mut cube = cards("WCSAXES = 3");
@@ -248,7 +246,6 @@ fn dss_plate_solution_with_a_third_axis() {
 
 /// The rest wavelength cancels between two velocities.
 #[test]
-#[ignore = "needs WCSLIB fix: spcspxe(), spcxpse(): supply a rest value where the result does not depend on it"]
 fn velocity_translation_without_a_rest_value() {
     let doppler = |v: f64| ((1.0 + v / C) / (1.0 - v / C)).sqrt();
     let optical = |v: f64| C * (doppler(v) - 1.0);
@@ -277,7 +274,6 @@ fn velocity_translation_without_a_rest_value() {
 
 /// `x + 1e-4 sqrt(x)` is not defined for negative `x`.
 #[test]
-#[ignore = "needs WCSLIB fix: disx2p(): return DISERR_DEDISTORT if the distortion is not defined"]
 fn one_invalid_row_of_a_polynomial_distortion() {
     let axis = wcs("\
 NAXIS   = 1
@@ -300,7 +296,6 @@ DQ1     = 'TERM.1.VAR.1: 0.5'");
 }
 
 #[test]
-#[ignore = "needs WCSLIB fix: wcsccs(): use the fiducial point given by PVi_1a and PVi_2a"]
 fn celestial_system_with_a_fiducial_point() {
     // The celestial pole is at the native pole in the first two.
     for (code, native, latitude, lonpole) in [
@@ -345,7 +340,6 @@ LONPOLE = {lonpole:.1}"
 
 /// GLS and NCP depend on the reference latitude, also with a suffix.
 #[test]
-#[ignore = "needs WCSLIB fix: celfix(): translate NCP and GLS with a suffix"]
 fn celestial_system_of_aips_projections_with_sip() {
     for code in ["GLS", "NCP"] {
         let original = wcs(&format!(
@@ -378,7 +372,6 @@ B_0_2   = 1E-4"
 }
 
 #[test]
-#[ignore = "needs WCSLIB fix: disx2p(): do not iterate on an axis without distortion"]
 fn inverse_far_from_the_reference_of_an_undistorted_axis() {
     let cube = wcs("\
 CTYPE1  = 'RA---TPV'
@@ -405,7 +398,6 @@ PV2_4   = 0.01");
 /// A distortion on axis 1 and a table on axis 3: the status names the axes
 /// of each row, whatever the rows before it or an earlier call contain.
 #[test]
-#[ignore = "needs WCSLIB fix: wcsp2s(), wcss2p(): set the status of each coordinate if a distortion fails"]
 fn status_with_a_distortion_and_a_table() {
     let text = "\
 CTYPE1  = 'LINEAR'
