@@ -1,0 +1,16 @@
+COMMENT Paper II, 2.4, rule 2, LATPOLE = -90
+CTYPE1  = 'GLON-AIT'
+CTYPE2  = 'GLAT-AIT'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+PC1_1   =                  0.9
+PC1_2   =                 -0.3
+PC2_1   =                 0.25
+PC2_2   =                  1.1
+CRVAL1  =                  0.0
+CRVAL2  =                  0.0
+LATPOLE =                -90.0
+LONPOLE =                 30.0
+END

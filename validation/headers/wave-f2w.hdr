@@ -1,0 +1,7 @@
+COMMENT Paper III, 3.4, WAVE-F2W
+CTYPE1  = 'WAVE-F2W'
+CUNIT1  = 'm       '
+CRPIX1  =                 33.0
+CRVAL1  =                5e-07
+CDELT1  =                1e-09
+END

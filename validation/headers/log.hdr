@@ -1,0 +1,7 @@
+COMMENT Paper III, 3.2, FREQ-LOG
+CTYPE1  = 'FREQ-LOG'
+CUNIT1  = 'Hz      '
+CRPIX1  =                 33.0
+CRVAL1  =         1400000000.0
+CDELT1  =            2000000.0
+END

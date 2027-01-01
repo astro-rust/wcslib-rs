@@ -1,0 +1,11 @@
+COMMENT Paper II, 6.1, CROTA2
+CTYPE1  = 'RA---TAN'
+CTYPE2  = 'DEC--TAN'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+CRVAL1  =               150.25
+CRVAL2  =                -35.5
+CROTA2  =                 25.0
+END

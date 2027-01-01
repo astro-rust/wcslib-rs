@@ -1,0 +1,18 @@
+COMMENT Paper II, 5.1.7
+CTYPE1  = 'RA---ZPN'
+CTYPE2  = 'DEC--ZPN'
+CRPIX1  =                120.5
+CRPIX2  =               -30.25
+CDELT1  =                 -0.5
+CDELT2  =                0.625
+PC1_1   =                  0.9
+PC1_2   =                 -0.3
+PC2_1   =                 0.25
+PC2_2   =                  1.1
+CRVAL1  =                359.9
+CRVAL2  =                 20.0
+PV2_0   =                 0.05
+PV2_1   =                0.975
+PV2_2   =                 -0.1
+PV2_3   =                 0.05
+END

@@ -1,0 +1,24 @@
+COMMENT SIP paper
+CTYPE1  = 'RA---TAN-SIP'
+CTYPE2  = 'DEC--TAN-SIP'
+CRPIX1  =               1024.5
+CRPIX2  =                980.0
+CD1_1   =              -0.0004
+CD1_2   =                3e-05
+CD2_1   =              2.5e-05
+CD2_2   =              0.00041
+CRVAL1  =               210.75
+CRVAL2  =                35.25
+A_ORDER =                    3
+A_2_0   =                2e-06
+A_1_1   =             -1.5e-06
+A_0_2   =                5e-07
+A_3_0   =                1e-10
+A_1_2   =               -2e-10
+B_ORDER =                    3
+B_2_0   =               -7e-07
+B_1_1   =              1.2e-06
+B_0_2   =              1.8e-06
+B_2_1   =                3e-10
+B_0_3   =               -1e-10
+END
