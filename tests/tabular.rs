@@ -703,6 +703,26 @@ PS1_1A  = 'WAVELENGTH'";
     }
 
     #[test]
+    fn missing_table_coordinates_match_only_missing_values() -> Result<(), Error> {
+        let load = |middle| {
+            one_table()
+                .into_wcs_with_tables(|_| Ok::<_, Error>(TableData::new([1.0, middle, 3.0], [3])))
+        };
+        let missing = load(f64::NAN)?;
+        let copy = load(f64::NAN)?;
+        let complete = load(2.0)?;
+        let options = wcslib::compare::CompareOptions::new();
+        assert!(!missing.compare(&complete, options, 1e-6)?);
+        assert!(!complete.compare(&missing, options, 1e-6)?);
+        assert!(!missing.compare(&copy, options, 0.0)?);
+        assert!(missing.compare(&copy, options, 1e-6)?);
+        let table = &missing.to_tables()?[0];
+        assert!(table.approx_eq(&copy.to_tables()?[0], 0.0));
+        assert!(!table.approx_eq(&complete.to_tables()?[0], 1e-6));
+        Ok(())
+    }
+
+    #[test]
     fn a_table_with_nan_flags_the_same_rows_as_the_wcs() {
         let wcs = one_table()
             .into_wcs_with_tables(|_| Ok::<_, Error>(TableData::new([1.0, f64::NAN, 2.4], [3])))

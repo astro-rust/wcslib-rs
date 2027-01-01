@@ -64,11 +64,10 @@ impl Wcs {
     /// `tolerance`, in the unit of the keyword. A tolerance of zero asks for
     /// equal numbers.
     ///
-    /// WCSLIB ignores distortions. With zero tolerance a lookup table with
-    /// NaN differs even from its copy. With positive tolerance the bundled
-    /// WCSLIB can match NaN to a finite value. To compare missing entries,
-    /// use [`Self::to_tables`] and
-    /// [`Tabular::approx_eq`](crate::tabular::Tabular::approx_eq).
+    /// WCSLIB ignores distortions. In a lookup table a missing coordinate
+    /// (NaN) never matches a finite value. Two NaNs match only with positive
+    /// tolerance. [`Tabular::approx_eq`](crate::tabular::Tabular::approx_eq)
+    /// treats two NaNs as equal even at zero tolerance.
     ///
     /// Repeated `PVi_m` or `PSi_m` keywords with conflicting values can make a
     /// WCS differ from itself. The setters refuse such parameters.

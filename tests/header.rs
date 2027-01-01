@@ -3,7 +3,7 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_text};
-use wcslib::error::Unsupported;
+use wcslib::error::{ErrorKind, Unsupported};
 use wcslib::header::{
     Columns, FitsValue, KeywordTypes, Location, ParseFlags, ParseOptions, RecordDefect, WcsHeader,
     WriteFlags, WriteOptions, fits_records,
@@ -257,13 +257,7 @@ fn mixed_distortions_keep_each_axis() -> Result<(), Error> {
             }
             Ok(())
         };
-        match image.to_header() {
-            Ok(written) => check(&written)?,
-            Err(Error::InvalidArgument {
-                what: "distortion", ..
-            }) => {}
-            Err(other) => return Err(other),
-        }
+        check(&image.to_header()?)?;
         let mut array = image.to_params()?;
         array.set_image_array_column(Some(5))?;
         let mut list = image.to_params()?;
@@ -816,8 +810,16 @@ fn table_headers_require_column_distortion_keywords() -> Result<(), Error> {
                 check(parsed.iter().next().unwrap().1?.into_wcs()?)?;
                 table.write_distortion_as_tpd()?;
             }
-            assert!(table.to_header().is_err(), "{projection}");
-            assert!(table.to_header_string().is_err(), "{projection}");
+            for error in [
+                table.to_header().unwrap_err(),
+                table.to_header_string().unwrap_err(),
+            ] {
+                assert!(
+                    matches!(&error, Error::Library(e) if e.function == "wcshdo"
+                        && e.kind == ErrorKind::InvalidParameter),
+                    "{projection}: {error}"
+                );
+            }
         }
     }
     Ok(())

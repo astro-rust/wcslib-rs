@@ -57,9 +57,9 @@ cargo test --locked --workspace
 git add wcslib-src/wcslib
 ```
 
-Put the new commit id into `README.md`, `wcslib-src/README.md` and
-`docs/wcslib-fixes.md`. Changes in the C code have the license of WCSLIB,
-LGPL-3.0-or-later.
+Update the WCSLIB links in `README.md`, `wcslib-src/README.md` and
+`docs/testing.md`, and the link and checkout command in `docs/wcslib-fixes.md`.
+Changes in the C code have the license of WCSLIB, LGPL-3.0-or-later.
 
 ## Tests and speed
 

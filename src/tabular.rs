@@ -482,23 +482,11 @@ impl Tabular {
     #[doc(alias = "tabcmp")]
     #[must_use]
     pub fn approx_eq(&self, other: &Self, tolerance: f64) -> bool {
-        let (first, second) = (self.coordinates(), other.coordinates());
-        // tabcmp does not see a difference between NaN and other values.
-        first.len() == second.len()
-            && first
-                .iter()
-                .zip(second)
-                .all(|(first, second)| first.is_nan() == second.is_nan())
-            // SAFETY: both values own a struct that is set up. WCSLIB
-            // compares with half of the argument. The smallest positive
-            // number stands for zero, for which NaN would differ from NaN.
-            && unsafe {
-                native::wcsr_tab_equal(
-                    self.as_ptr(),
-                    other.as_ptr(),
-                    (2.0 * tolerance).max(f64::MIN_POSITIVE),
-                )
-            } != 0
+        // WCSLIB compares with half the argument. Keep it positive so
+        // that two NaNs compare equal even at zero tolerance.
+        let tolerance = (2.0 * tolerance).max(f64::MIN_POSITIVE);
+        // SAFETY: both values own a struct that is set up.
+        unsafe { native::wcsr_tab_equal(self.as_ptr(), other.as_ptr(), tolerance) != 0 }
     }
 
     /// WCSLIB's printout of all members, for diagnosis. Wraps `tabprt`.

@@ -8,7 +8,7 @@ The crate bundles WCSLIB 8.10 with fixes, kept on the branch
 | What is the branch? | WCSLIB 8.10 and one commit per fix. [All changes](https://github.com/astro-rust/wcslib-mirror/compare/v8.10...fixes) |
 | Who made the fixes? | The astro-rust project, with the help of AI coding agents, as the commits say. WCSLIB's author, Mark Calabretta, has not reviewed them |
 | Does he get them? | Yes, they are being sent to him. The branch ends when a release has them |
-| Do results change? | Some do. [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/9e2b5a672e3f13666caadcaf0a1880948c1a79c1/FIXES.md) ends with the changes that existing programs may notice |
+| Do results change? | Some do. [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5/FIXES.md) ends with the changes that existing programs may notice |
 | Where is the original? | At the [home page of WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/), and in the mirror at the tag [`v8.10`](https://github.com/astro-rust/wcslib-mirror/tree/v8.10) |
 
 ## How the crate uses them
@@ -26,7 +26,7 @@ tested with:
 ```sh
 git clone https://github.com/astro-rust/wcslib-mirror.git
 cd wcslib-mirror
-git checkout 9e2b5a672e3f13666caadcaf0a1880948c1a79c1
+git checkout 3c8207416193bf4f6ab159b4aafe0b6474c7f5c5
 touch configure  # Otherwise make may run it again, without these options
 ./configure --prefix="$HOME/wcslib" --disable-fortran --disable-flex \
     --without-pgplot --without-cfitsio

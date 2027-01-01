@@ -247,6 +247,28 @@ fn description_has_no_build_directory() {
     }
 }
 
+/// The center of face 2 is at longitude 90 degrees (FITS Paper II).
+/// The face supplied in the world coordinate is ignored.
+#[test]
+fn cube_face_follows_the_direction_in_any_axis_order() -> Result<(), Error> {
+    for (axes, sky, pixel) in [
+        (
+            ["RA---TSC", "DEC--TSC", "CUBEFACE"],
+            [90.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0],
+        ),
+        (
+            ["CUBEFACE", "RA---TSC", "DEC--TSC"],
+            [0.0, 90.0, 0.0],
+            [2.0, 0.0, 0.0],
+        ),
+    ] {
+        let wcs = Wcs::builder(3).ctype(axes).build()?;
+        assert_near(&wcs.world_to_pixel_one(sky, FITS)?, &pixel, 1e-10);
+    }
+    Ok(())
+}
+
 /// Positions depend on the face, so it stays with the celestial axes.
 #[test]
 fn a_quad_cube_keeps_its_face() {
