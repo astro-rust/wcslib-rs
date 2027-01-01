@@ -823,7 +823,6 @@ fn sip_provides_the_second_axis() {
 /// Parameters in column 100: written if the keyword has at most eight
 /// characters, an error if not, because FITS has no other form for it.
 #[test]
-#[ignore = "needs the table keyword check of 2027-01-01 in the bundled WCSLIB"]
 fn table_keywords_are_never_cut() {
     for (key, index, in_array, in_list) in [
         (' ', 10, Ok("1V100_10"), Ok("TV100_10")),
