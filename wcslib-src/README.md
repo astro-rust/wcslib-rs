@@ -20,9 +20,10 @@ The version of this crate is its own, not that of WCSLIB.
 
 It is **WCSLIB 8.10 plus the fixes listed in
 [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5/FIXES.md)**.
-The astro-rust project made them and is sending them to WCSLIB's author, Mark
-Calabretta, who has not reviewed them. This is not a fork: when a release has them,
-this crate will use the release.
+The AI coding agents Claude and Codex wrote the fixes for astro-rust. We ran
+WCSLIB's tests. No human, including WCSLIB's author Mark Calabretta, has reviewed
+the full patch set. We plan to send it to him and use an upstream release once
+it includes the fixes.
 [About the fixes](https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md)
 
 To use your own library, [build the same commit](https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library).

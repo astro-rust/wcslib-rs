@@ -94,10 +94,13 @@ Those below are written in Rust and need no C compiler. There are more on
 
 The crate compiles WCSLIB 8.10 with
 [fixes](https://github.com/astro-rust/wcslib-mirror/blob/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5/FIXES.md)
-that its author has not reviewed yet. They are on a side branch, not a fork: they
-are being sent to him, and the branch ends when a release has them. [`library()`]
-returns the version in use. An installed WCSLIB works too, if it has the fixes:
-[how to build and link it](https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library).
+written by the AI coding agents Claude and Codex for astro-rust. We ran WCSLIB's
+tests. No human, including WCSLIB's author Mark Calabretta, has reviewed the full
+patch set. We plan to send it to him and use an upstream release once it includes
+the fixes.
+
+[`library()`] returns the version in use. To use an installed WCSLIB,
+[build and link it with the same fixes](https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md#use-a-system-library).
 
 ### Browser
 
