@@ -723,6 +723,11 @@ impl Wcs {
 
 /// Copy the finite rows of `input`, with `shift` added, to the front of
 /// `target`, and count them.
+#[expect(
+    clippy::inline_always,
+    reason = "a call costs 6% of the transform of one row"
+)]
+#[inline(always)]
 fn pack_finite_rows(input: &[f64], naxis: usize, shift: f64, target: &mut [f64]) -> usize {
     let mut count = 0;
     for row in input.chunks_exact(naxis) {

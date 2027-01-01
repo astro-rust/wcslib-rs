@@ -125,8 +125,9 @@ pub struct Library {
 /// assert!(library.version >= (8, 10, 0));
 /// ```
 #[doc(alias = "wcslib_version")]
+#[must_use]
 pub fn library() -> Library {
-    let [major, minor, patch] = ffi::version().map(i32::unsigned_abs);
+    let [major, minor, patch] = ffi::version();
     Library {
         version: (major, minor, patch),
         bundled: cfg!(wcslib_bundled),

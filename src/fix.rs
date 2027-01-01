@@ -81,7 +81,9 @@
 
 use std::ffi::c_int;
 use std::fmt;
+use std::iter::Zip;
 use std::ops::Index;
+use std::slice;
 
 use crate::error::Error;
 #[cfg(doc)]
@@ -215,8 +217,9 @@ pub struct FixReport {
 
 impl FixReport {
     /// All outcomes in the order in which the fixers ran.
-    pub fn iter(&self) -> impl Iterator<Item = (Fixer, &FixOutcome)> {
-        Fixer::ALL.iter().copied().zip(&self.outcomes)
+    #[must_use]
+    pub fn iter(&self) -> FixReportIter<'_> {
+        FixReportIter(Fixer::ALL.iter().zip(&self.outcomes))
     }
 
     /// Whether any fixer succeeded and changed values.
@@ -236,12 +239,30 @@ impl FixReport {
 
 impl<'a> IntoIterator for &'a FixReport {
     type Item = (Fixer, &'a FixOutcome);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
+    type IntoIter = FixReportIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.iter().collect::<Vec<_>>().into_iter()
+        self.iter()
     }
 }
+
+/// Iterator over a [`FixReport`], made by [`FixReport::iter`].
+#[derive(Debug, Clone)]
+pub struct FixReportIter<'a>(Zip<slice::Iter<'a, Fixer>, slice::Iter<'a, FixOutcome>>);
+
+impl<'a> Iterator for FixReportIter<'a> {
+    type Item = (Fixer, &'a FixOutcome);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(&fixer, outcome)| (fixer, outcome))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for FixReportIter<'_> {}
 
 impl Index<Fixer> for FixReport {
     type Output = FixOutcome;
@@ -254,7 +275,7 @@ impl Index<Fixer> for FixReport {
 impl fmt::Display for FixReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut empty = true;
-        for (fixer, outcome) in self.iter() {
+        for (fixer, outcome) in self {
             if matches!(
                 outcome,
                 FixOutcome::Changed { .. } | FixOutcome::Failed { .. }

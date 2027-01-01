@@ -80,11 +80,11 @@ pub enum Error {
     /// The loaded WCSLIB is older than 8.10.
     UnsupportedLibraryVersion {
         /// Major version number.
-        major: i32,
+        major: u32,
         /// Minor version number.
-        minor: i32,
+        minor: u32,
         /// Patch number.
-        patch: i32,
+        patch: u32,
     },
     /// There is no memory for a struct or a text of WCSLIB.
     Allocation,

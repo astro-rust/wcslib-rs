@@ -414,7 +414,8 @@ fn unusable_distortions_are_errors() {
         );
     }
 
-    // WCSLIB would cut this field name.
+    // The limit is the same for all axes: WCSLIB would cut this field name behind
+    // the keyword of an axis with two digits, such as `DP10.`.
     let mut params = DistortionParams::new(Stage::Prior, 2);
     params.axes[0] = Some(base().with(&"X".repeat(67), 1.0));
     let error = Distortion::new(&params).unwrap_err();

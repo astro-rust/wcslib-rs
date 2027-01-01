@@ -6,6 +6,11 @@
 #include <wcsmath.h>
 #include <wcsprintf.h>
 
+int wcsr_no_memory(void)
+{
+    return WCSR_NO_MEMORY;
+}
+
 void wcsr_init(void)
 {
     wcserr_enable(1);

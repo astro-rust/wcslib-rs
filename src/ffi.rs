@@ -99,11 +99,11 @@ pub(crate) fn describe<R>(print: impl FnOnce() -> R) -> Result<(R, String), Erro
 }
 
 /// The linked WCSLIB version as major, minor and patch number.
-pub(crate) fn version() -> [i32; 3] {
+pub(crate) fn version() -> [u32; 3] {
     let mut version = [0; 3];
     // SAFETY: the shim writes three integers.
     unsafe { native::wcsr_version(version.as_mut_ptr()) };
-    version
+    version.map(i32::unsigned_abs)
 }
 
 /// WCSLIB's limit of the number of axes, 31.
@@ -146,6 +146,13 @@ macro_rules! status_codes {
             // WCSLIB for any integer.
             unsafe { crate::ffi::StatusCodes::new($kind, $text) }
         };
+
+        /// For each header, with the name of its function.
+        #[cfg(test)]
+        #[test]
+        fn $kind() {
+            $name.accept_any_status();
+        }
     };
 }
 pub(crate) use status_codes;
@@ -168,6 +175,17 @@ impl StatusCodes {
         text: extern "C" fn(c_int) -> *const c_char,
     ) -> Self {
         Self { kind, text }
+    }
+
+    /// The functions are declared safe, so no status may lead outside the texts
+    /// of WCSLIB. The sanitizers see it if one does.
+    #[cfg(test)]
+    pub(crate) fn accept_any_status(&self) {
+        let record = ShimError::new();
+        for status in (-200..=200).chain([c_int::MIN, c_int::MAX]) {
+            let error = self.error("test", status, &record);
+            assert!(!error.message.is_empty(), "{status}");
+        }
     }
 
     pub(crate) fn kind(&self, status: c_int) -> ErrorKind {
@@ -306,7 +324,7 @@ pub(crate) fn field_from_str<const N: usize>(
     Ok(field)
 }
 
-/// Copy a C string, or `default` if it is null.
+/// Copy a C string, or `default` if it is null or empty.
 ///
 /// # Safety
 ///
@@ -317,7 +335,11 @@ pub(crate) unsafe fn text_or(text: *const c_char, default: &str) -> String {
     }
     // SAFETY: guaranteed by the caller.
     let text = unsafe { CStr::from_ptr(text) };
-    text.to_string_lossy().into_owned()
+    if text.is_empty() {
+        default.to_owned()
+    } else {
+        text.to_string_lossy().into_owned()
+    }
 }
 
 mod native {
@@ -328,7 +350,19 @@ mod native {
         pub fn wcsr_version(version: *mut c_int);
         pub fn wcsr_capture(call: extern "C" fn(*mut c_void), data: *mut c_void) -> *mut c_char;
         pub fn wcsr_free_text(text: *mut c_char);
+        #[cfg(test)]
+        pub safe fn wcsr_no_memory() -> c_int;
         pub safe fn wcsr_undefined() -> c_double;
         pub safe fn wcsr_max_axes() -> c_int;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shim_has_the_same_status_without_memory() {
+        assert_eq!(native::wcsr_no_memory(), NO_MEMORY);
     }
 }

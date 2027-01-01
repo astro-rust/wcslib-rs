@@ -85,6 +85,8 @@ mod write;
 
 use std::ffi::c_int;
 use std::fmt;
+use std::iter::Enumerate;
+use std::slice;
 
 use crate::alternate::Alternate;
 use crate::celestial_wcs::CelestialWcs;
@@ -662,12 +664,14 @@ impl WcsHeader {
     /// All representations with their keyword values, in the order of
     /// [`Self::representations`].
     ///
-    /// The result is an error if WCSLIB cannot allocate.
-    pub fn iter(&self) -> impl Iterator<Item = (&Representation, Result<WcsParams, Error>)> {
-        self.representations
-            .iter()
-            .enumerate()
-            .map(|(index, representation)| (representation, self.parsed.params(index)))
+    /// The values are copied step by step. The result is an error if WCSLIB
+    /// cannot allocate.
+    #[must_use]
+    pub fn iter(&self) -> RepresentationIter<'_> {
+        RepresentationIter {
+            parsed: &self.parsed,
+            representations: self.representations.iter().enumerate(),
+        }
     }
 
     /// The cards that WCSLIB rejected, in header order.
@@ -691,11 +695,41 @@ impl WcsHeader {
 
 impl<'a> IntoIterator for &'a WcsHeader {
     type Item = (&'a Representation, Result<WcsParams, Error>);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
+    type IntoIter = RepresentationIter<'a>;
 
-    /// As [`WcsHeader::iter`], with all values copied first.
+    /// As [`WcsHeader::iter`].
     fn into_iter(self) -> Self::IntoIter {
-        self.iter().collect::<Vec<_>>().into_iter()
+        self.iter()
+    }
+}
+
+/// Iterator over the representations of a [`WcsHeader`], made by
+/// [`WcsHeader::iter`].
+pub struct RepresentationIter<'a> {
+    parsed: &'a ParsedHeader,
+    representations: Enumerate<slice::Iter<'a, Representation>>,
+}
+
+impl<'a> Iterator for RepresentationIter<'a> {
+    type Item = (&'a Representation, Result<WcsParams, Error>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (index, representation) = self.representations.next()?;
+        Some((representation, self.parsed.params(index)))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.representations.size_hint()
+    }
+}
+
+impl ExactSizeIterator for RepresentationIter<'_> {}
+
+impl fmt::Debug for RepresentationIter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RepresentationIter")
+            .field("representations", &self.representations)
+            .finish_non_exhaustive()
     }
 }
 

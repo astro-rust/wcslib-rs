@@ -16,8 +16,8 @@
 // wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of
 // https://github.com/astro-rust/wcslib-mirror. If the compiler stops here, the
 // installed WCSLIB does not have them, although WCSLIB_SYSTEM_HAS_FIXES=1 is
-// set. See https://github.com/astro-rust/wcslib_rust#system-library.
-_Static_assert(WCSHDRERR_BAD_NAXIS > 0, "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of astro-rust/wcslib-mirror; see the README, System library");
+// set. See the address in the message.
+_Static_assert(WCSHDRERR_BAD_NAXIS > 0, "wcslib_rust needs WCSLIB 8.10 with the fixes of the branch `fixes` of astro-rust/wcslib-mirror, see https://github.com/astro-rust/wcslib-rs/blob/main/docs/wcslib-fixes.md");
 
 // Copy of a struct wcserr with fixed-size, NUL-terminated strings.
 // src/ffi.rs mirrors this layout as ShimError.
@@ -35,6 +35,8 @@ _Static_assert(sizeof(struct wcsr_error) == 2 * sizeof(int) + 72 + 72 + 1024,
 // Status of a shim function that could not allocate memory itself. It is
 // outside the range of all status codes of WCSLIB. Mirrored in src/ffi.rs.
 enum { WCSR_NO_MEMORY = -100 };
+
+int wcsr_no_memory(void);
 
 // Enable WCSLIB's error messages. Call once per process.
 void wcsr_init(void);

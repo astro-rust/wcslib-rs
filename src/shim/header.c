@@ -229,9 +229,10 @@ int wcsr_records_kind(int status)
     }
 }
 
+// WCSLIB has no text for FITSHDRERR_DATA_TYPE.
 const char *wcsr_records_text(int status)
 {
-    return status >= 0 && status <= FITSHDRERR_DATA_TYPE ? fitshdr_errmsg[status]
+    return status >= 0 && status <= FITSHDRERR_FLEX_PARSER ? fitshdr_errmsg[status]
                                                          : NULL;
 }
 
