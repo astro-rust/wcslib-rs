@@ -134,6 +134,14 @@ fn dates() {
         let keywords = params.time_keywords();
         assert_eq!((keywords.dateobs, keywords.mjdobs), (date, None));
     }
+    // So does a date that does not exist.
+    for date in ["2000-99-99", "1900-02-29", "31/04/99", "0000-00-00"] {
+        let mut params = parse(&format!("CTYPE1  = 'X       '\nDATE-OBS= '{date}'"));
+        let expected = format!("Invalid date in DATE-OBS '{date}'");
+        assert_eq!(message(&params.fix_dates()), expected);
+        let keywords = params.time_keywords();
+        assert_eq!((&*keywords.dateobs, keywords.mjdobs), (date, None));
+    }
     let mut params = parse("CTYPE1  = 'X       '\nMJD-OBS = 51543.9999999999");
     assert_eq!(
         message(&params.fix_dates()),
@@ -164,6 +172,26 @@ fn observatory() {
         "Set OBSGEO-X to        0.000 from OBSGEO-[LBH].\n\
          Set OBSGEO-Y to  6378240.000 from OBSGEO-[LBH]"
     );
+
+    // The geocentre has no longitude and latitude, a pole has.
+    let mut params = parse("CTYPE1  = 'X       '\nOBSGEO-X= 0.0\nOBSGEO-Y= 0.0\nOBSGEO-Z= 0.0");
+    assert_eq!(
+        params.fix_observatory(IncompleteTriplet::Complete),
+        FixOutcome::NoChange
+    );
+    let keywords = params.observer_keywords();
+    assert_eq!(
+        [keywords.obsgeo_l, keywords.obsgeo_b, keywords.obsgeo_h],
+        [None; 3]
+    );
+    let mut params =
+        parse("CTYPE1  = 'X       '\nOBSGEO-X= 0.0\nOBSGEO-Y= 0.0\nOBSGEO-Z= -6359600.0");
+    assert!(
+        params
+            .fix_observatory(IncompleteTriplet::Complete)
+            .is_changed()
+    );
+    assert_eq!(params.observer_keywords().obsgeo_b, Some(-90.0));
 
     // A wrong value in the incomplete triplet.
     let params = parse(
@@ -438,7 +466,7 @@ fn malformed_values() {
         let _ = fix(&format!("CUNIT1  = '{unit}'\nCUNIT2  = '{unit}'"));
     }
     let report = fix("OBSGEO-X= 0.0\nOBSGEO-Y= 0.0\nOBSGEO-Z= 0.0");
-    assert!(report[Fixer::Observatory].error().is_some());
+    assert_eq!(report[Fixer::Observatory], FixOutcome::NoChange);
     let report = fix("MJD-OBS = 1E12");
     assert!(report[Fixer::Date].error().is_some());
 
