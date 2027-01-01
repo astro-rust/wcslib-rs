@@ -2,8 +2,7 @@
 //!
 //! Pass the path of a text file with one card per line to check your own header.
 
-use wcslib_rust::fix::FixOptions;
-use wcslib_rust::header::{self, ParseOptions, WcsHeader};
+use wcslib_rust::{Wcs, header};
 
 const HEADER: &str = "\
 CTYPE1  = 'RA---GLS'
@@ -23,18 +22,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => std::fs::read_to_string(path)?,
         None => HEADER.to_owned(),
     };
-    let options = ParseOptions::relaxed().report_ignored();
-    let header = WcsHeader::parse_cards(&header::cards(text.lines())?, &options)?;
-    println!("Rejected cards:");
-    for card in header.rejected() {
-        println!("  {card}");
+    let cards = header::cards(text.lines())?;
+    if let Err(error) = Wcs::from_header_cards(&cards) {
+        println!("Strict: {error}\n");
     }
 
-    let mut params = header.params(' ')?;
-    println!("\nRepairs:\n{}", params.fix(&FixOptions::new())?);
-
-    println!("\nAxes:");
-    for axis in params.into_wcs()?.axes() {
+    // `WcsHeader` and `WcsParams::fix` do the same in separate steps.
+    let (wcs, repairs) = Wcs::from_header_cards_lenient(&cards)?;
+    println!("Lenient:\n{repairs}\n\nAxes:");
+    for axis in wcs.axes() {
         println!("  {} [{}], {:?}", axis.ctype, axis.unit, axis.kind);
     }
     Ok(())

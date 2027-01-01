@@ -14,6 +14,8 @@ projections, distortions, spectral axes, lookup tables, units and header repair.
 The default build compiles WCSLIB and links it statically. WCSLIB has the
 license **LGPL-3.0-or-later**, see [Licenses](#licenses).
 
+Add the crate with `cargo add wcslib_rust`, then:
+
 ```rust
 use wcslib_rust::{CelestialWcs, PixelOrigin, header};
 
@@ -39,7 +41,8 @@ fn main() -> Result<(), wcslib_rust::Error> {
 
 If your FITS reader returns the header as bytes, use `from_header_bytes`. The
 [guide] has an example for every common task, and tables for users of Astropy
-and of WCSLIB in C.
+and of WCSLIB in C. See also [how this crate compares with other WCS libraries
+for Rust](https://astro-rust.org/wcs/).
 
 ## Ten items to know
 
@@ -63,11 +66,12 @@ without a header.
 
 | Step | Result | Type |
 | --- | --- | --- |
-| 1. Distortion, before or after the matrix | corrected pixels | [`Distortion`] |
-| 2. Reference pixel, matrix and scale | intermediate world coordinates | [`Linear`] |
+| 1. Distortion of pixels (SIP) | corrected pixels | [`Distortion`] |
+| 2. Reference pixel, matrix, distortion after the matrix (TPV, TNX, ZPX, DSS), scale | intermediate world coordinates | [`Linear`], [`Distortion`] |
 | 3. Deprojection | native longitude and latitude | [`Projection`] |
 | 4. Rotation on the sphere | celestial longitude and latitude | [`Celestial`], with step 3 |
 | 3. on a spectral axis | frequency, wavelength or velocity | [`Spectral`] |
+| 3. on a `-LOG` axis | any coordinate | [`logarithmic`] |
 | 3. on a `-TAB` axis | any coordinate | [`Tabular`] |
 
 [`Wcs::pixel_to_world_steps`] returns the intermediate results.
@@ -79,10 +83,10 @@ without a header.
 | First pixel | Explicit in each call: `ZeroBased` or `OneBased`. `CRPIX` counts from 1, as in FITS |
 | Axis order | [`Wcs`]: as in the header. [`CelestialWcs`]: always longitude, latitude |
 | Axis numbers | Count from 0. Fields named `fits_axis` and table columns count from 1 |
-| Units | Degrees and SI units. WCSLIB converts the header, [`cunit`] has the result |
+| Units | Celestial axes in degrees, spectral axes in SI units (an energy in J). Time, linear and `-TAB` axes keep the unit of the header. [`cunit`] has the result |
 | Many rows | One slice, row by row: `n * naxis` numbers, or `[f64; 2]` for the sky |
 | Bad rows | NaN and a [`Status`]. The other rows are valid |
-| Headers | Read strictly. A card that is not standard is an error that names it. The guide shows the [lenient way][repair] |
+| Headers | The standard, with its deprecated `CROTAn`, `EPOCH`, `VELREF` and `RESTFREQ`. Another form of a WCS keyword, such as `RADECSYS` or `PC001001`, is an error that names the card. For those, use the [lenient read][`from_header_bytes_lenient`] |
 | Threads | `Send` and `Clone`, not `Sync`: give each thread a clone |
 
 ## Not included
@@ -105,30 +109,41 @@ You need the latest stable Rust and a C11 compiler.
 | Browser | [Emscripten](#browser) |
 
 The bundled library is WCSLIB 8.10 with
-[fixes](https://github.com/astro-rust/wcslib-mirror/blob/fixes/FIXES.md). The
+[fixes](https://github.com/astro-rust/wcslib-mirror/blob/faa31ea6a503b888ae172837695ae2615b93e9ff/FIXES.md). The
 list ends with the changes that existing programs may notice. [`library()`]
 returns the version in use. In a Git checkout, run `git submodule update --init` first.
 
 ### System library
 
 The crate needs the same fixes in an installed library. WCSLIB releases do not
-have them yet, so build the `fixes` branch. The environment variable confirms it.
+have them yet, so build the commit that this crate is tested with:
 
 ```sh
-git clone --branch fixes https://github.com/astro-rust/wcslib-mirror.git
+git clone https://github.com/astro-rust/wcslib-mirror.git
 cd wcslib-mirror
+git checkout faa31ea6a503b888ae172837695ae2615b93e9ff
 ./configure --prefix="$HOME/wcslib" --disable-fortran --disable-flex \
     --without-pgplot --without-cfitsio
 make && make install
+```
 
+Turn off the bundled library in the `Cargo.toml` of your program. Every crate that
+depends on `wcslib_rust` has to do so.
+
+```toml
+wcslib_rust = { version = "0.1", default-features = false }
+```
+
+Then build your program. The second variable confirms the fixes.
+
+```sh
 export PKG_CONFIG_PATH="$HOME/wcslib/lib/pkgconfig" WCSLIB_SYSTEM_HAS_FIXES=1
-cargo build --no-default-features
+cargo build
 ```
 
 The program must find the shared library when it runs, for example through
-`LD_LIBRARY_PATH`. Do not build the library with `WCSTRIG_MACRO`, which loses
-exact values at multiples of 90°. Every crate that depends on `wcslib_rust` has to disable the
-default features.
+`LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. Do not build the
+library with `WCSTRIG_MACRO`, which loses exact values at multiples of 90°.
 
 ### Browser
 
@@ -140,38 +155,9 @@ builds an example page and runs the tests in Node.
 
 ## Coverage of WCSLIB
 
-The C names of wrapped functions are search terms in the documentation. Try `wcsp2s`.
-
-| WCSLIB header | Module | Functions | In Astropy |
-| --- | --- | ---: | --- |
-| `wcs.h` | the crate root, [`axis`], [`compare`], [`keywords`], [`mixed`] | 15 of 23 | yes, without `wcsccs` |
-| `wcshdr.h` | [`header`] | 5 of 7 | yes |
-| `wcsfix.h` | [`fix`] | 8 of 10 | yes, without `wcspcx` |
-| `wcsunits.h` | [`units`] | 3 of 6 | only to repair headers |
-| `lin.h` | [`linear`] | 9 of 15 | the matrices |
-| `dis.h` | [`distortion`] | 11 of 17 | only in transforms |
-| `cel.h` | [`celestial`] | 6 of 9 | the parameters |
-| `prj.h` | [`projection`] | 90 of 94 | yes |
-| `sph.h` | [`sphere`] | 4 of 4 | no |
-| `spc.h`, `spx.h` | [`spectral`] | 37 of 46 | only in transforms |
-| `log.h` | [`logarithmic`] | 2 of 2 | only in transforms |
-| `tab.h`, `wtbarr.h` | [`tabular`] | 9 of 12 | the parameters |
-| `fitshdr.h` | [`header::fits_records`] | 1 of 1 | no |
-| `wcserr.h`, `wcsprintf.h` | [`error`] | used inside | messages |
-
-Most functions that are left out are deprecated forms of others or belong to the
-C structs. Each module lists those of its header. Of the other headers:
-
-| Left out | Reason |
-| --- | --- |
-| `wcsini`, `wcsnpv`, `wcsnps` | Use limits for the whole process. `wcsinit` gets them as arguments |
-| `wcstrim` | Frees members that other functions read |
-| `wcssize`, `auxsize`, `wcsenq`, `wcserr_size` | Report internal state of the C structs |
-| `wcsperr`, `wcserr_prt` | Print what [`Error`] shows |
-| `fits_read_wcstab` | Needs CFITSIO. [`into_wcs_with_tables`] takes the arrays from any reader |
-| `wcserr_set`, `wcserr_copy`, `wcsprintf`, `wcsfprintf`, `wcsutil_*` | For internal use by WCSLIB |
-| `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | Trigonometric functions in degrees, used inside WCSLIB |
-| PGSBOX, Fortran wrappers, utility programs | Not part of the C library |
+205 of the 283 functions in the C headers are wrapped or used. The guide lists
+[what is wrapped and what is left out][wrapped], with the reasons. Search for the C
+name, such as `wcsp2s`. For a single projection, search for `prjx2s`.
 
 ## Licenses
 
@@ -180,9 +166,10 @@ C structs. Each module lists those of its header. Of the other headers:
 | This crate | [MIT](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/astro-rust/wcslib_rust/blob/main/LICENSE-APACHE), at your option |
 | WCSLIB, in the crate `wcslib-src` | [LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0.html), copyright Mark Calabretta. The fixes have the same license |
 
-If you distribute a program with this crate, in WebAssembly too, section 4 of
-the [LGPL](https://www.gnu.org/licenses/lgpl-3.0.html#section4) applies to its
-WCSLIB part: notices, and a way to relink with a modified WCSLIB.
+If you distribute a program with this crate, in WebAssembly too, [section 4 of the
+LGPL](https://www.gnu.org/licenses/lgpl-3.0.html#section4) applies: among other
+things a notice, the license texts, and a way to relink with a modified WCSLIB. The
+license text decides.
 
 [`CelestialWcs`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.CelestialWcs.html
 [`Wcs`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Wcs.html
@@ -197,7 +184,6 @@ WCSLIB part: notices, and a way to relink with a modified WCSLIB.
 [`AxisSelector`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.AxisSelector.html
 [`Error`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/enum.Error.html
 [`header::cards`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/header/fn.cards.html
-[`header::fits_records`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/header/fn.fits_records.html
 [`Distortion`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/distortion/struct.Distortion.html
 [`Linear`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/linear/struct.Linear.html
 [`Projection`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/projection/struct.Projection.html
@@ -207,22 +193,7 @@ WCSLIB part: notices, and a way to relink with a modified WCSLIB.
 [`Wcs::pixel_to_world_steps`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.Wcs.html#method.pixel_to_world_steps
 [`cunit`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.WcsParams.html#method.cunit
 [`library()`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/fn.library.html
-[`into_wcs_with_tables`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.WcsParams.html#method.into_wcs_with_tables
-[`axis`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/axis/index.html
-[`compare`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/compare/index.html
-[`keywords`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/keywords/index.html
-[`mixed`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/mixed/index.html
-[`header`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/header/index.html
-[`fix`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/fix/index.html
-[`units`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/units/index.html
-[`linear`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/linear/index.html
-[`distortion`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/distortion/index.html
-[`celestial`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/celestial/index.html
-[`projection`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/projection/index.html
-[`sphere`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/sphere/index.html
-[`spectral`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/spectral/index.html
 [`logarithmic`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/logarithmic/index.html
-[`tabular`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/tabular/index.html
-[`error`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/error/index.html
 [guide]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html
-[repair]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html#repair-a-non-standard-header
+[`from_header_bytes_lenient`]: https://docs.rs/wcslib_rust/latest/wcslib_rust/struct.CelestialWcs.html#method.from_header_bytes_lenient
+[wrapped]: https://docs.rs/wcslib_rust/latest/wcslib_rust/guide/index.html#what-is-wrapped

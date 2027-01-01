@@ -7,7 +7,7 @@
 //! | Headers | [build and write](#build-a-wcs-and-write-its-header), [repair](#repair-a-non-standard-header), [alternates](#read-an-alternate-representation), [update a header](#replace-the-wcs-of-a-header), [compare](#compare-two-wcs) |
 //! | Special images | [SIP and TPV](#use-an-image-with-sip-or-tpv), [lookup tables](#load-the-tables-of-a--tab-axis), [event lists](#read-the-wcs-of-an-event-list) |
 //! | Parts of WCSLIB | [units](#convert-units), [projections](#use-a-projection-on-its-own), [separations](#measure-a-separation-and-position-angle) |
-//! | Coming from elsewhere | [arrays](#arrays-and-columns), [traps](#traps), [Astropy](#coming-from-astropy), [WCSLIB in C](#coming-from-wcslib-in-c) |
+//! | Coming from elsewhere | [arrays](#arrays-and-columns), [traps](#traps), [Astropy](#coming-from-astropy), [WCSLIB in C](#coming-from-wcslib-in-c), [what is wrapped](#what-is-wrapped) |
 //!
 //! # Convert a pixel to the sky and back
 //!
@@ -51,8 +51,8 @@
 //!
 //! # Turn channels into frequencies
 //!
-//! [`Wcs::spectral`] returns a [`Wcs`] with one axis. WCSLIB has converted its
-//! unit to SI: [`cunit`](WcsParams::cunit) says `Hz`.
+//! [`Wcs::spectral`] returns a [`Wcs`] with one axis. WCSLIB converts
+//! spectral axes to SI units: [`cunit`](WcsParams::cunit) says `Hz`.
 //!
 //! ```
 //! use wcslib_rust::{PixelOrigin, Wcs};
@@ -116,30 +116,32 @@
 //!
 //! # Repair a non-standard header
 //!
-//! The short constructors refuse a header with mistakes. To read it anyway, parse
-//! at the relaxed level, run the fixers, then set up. Each step reports.
+//! The short constructors refuse non-standard WCS keywords and units. The lenient
+//! ones use what WCSLIB can interpret and return a report.
 //!
 //! ```
-//! use wcslib_rust::fix::FixOptions;
-//! use wcslib_rust::header::{ParseOptions, WcsHeader};
+//! use wcslib_rust::{CelestialWcs, header};
 //!
-//! # let text = ["CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CUNIT1  = 'DEG'", "CUNIT2  = 'DEG'",
-//! #     "RADECSYS= 'FK5'", "DATE-OBS= '31/12/99'", "CRPIX01 = 5.0"];
-//! # let bytes = wcslib_rust::header::cards(text)?.concat();
-//! let options = ParseOptions::relaxed().report_ignored();
-//! let header = WcsHeader::parse_bytes(&bytes, &options)?;
-//! for card in header.rejected() {
-//!     println!("{card}"); // the card and WCSLIB's reason
-//! }
-//! let mut params = header.params(' ')?; // the primary representation
-//! let report = params.fix(&FixOptions::new())?;
-//! println!("{report}"); // one paragraph per fixer that changed something
-//! let wcs = params.into_wcs()?;
-//! # assert_eq!(header.rejected().len(), 1);
-//! # assert!(report.is_changed());
-//! # assert_eq!((wcs.radesys(), wcs.cunit()[0]), ("FK5", "deg"));
+//! let cards = header::cards([
+//!     "CTYPE1  = 'RA---TAN'",
+//!     "CTYPE2  = 'DEC--TAN'",
+//!     "CUNIT1  = 'DEG'",
+//!     "CUNIT2  = 'DEG'",
+//!     "RADECSYS= 'FK5'",
+//!     "CRPIX01 = 64.0",
+//! ])?;
+//! assert!(CelestialWcs::from_header_cards(&cards).is_err());
+//! let (wcs, repairs) = CelestialWcs::from_header_cards_lenient(&cards)?;
+//! println!("{repairs}");
+//! assert_eq!(wcs.radesys(), Some("FK5"));
+//! assert!(repairs.accepted[0].card.starts_with("RADECSYS"));
+//! assert!(repairs.rejected[0].card.starts_with("CRPIX01")); // had no effect
+//! assert!(repairs.fixes.is_changed()); // 'DEG' is now 'deg'
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
+//!
+//! To choose each step, parse with [`WcsHeader`](crate::header::WcsHeader), then
+//! [`WcsParams::fix`] and [`WcsParams::into_wcs`]. There are three levels:
 //!
 //! | [`ParseOptions`](crate::header::ParseOptions) | Accepts |
 //! | --- | --- |
@@ -338,7 +340,7 @@
 //! | A written header | |
 //! | --- | --- |
 //! | Keeps | The transformation: numbers have 17 significant digits and read back unchanged |
-//! | Changes | Units to degrees and SI, `CDi_j` and `CROTAi` to `PCi_j`, distortions other than SIP and TPV to `TPD` |
+//! | Changes | Units of celestial axes to degrees and of spectral axes to SI, `CDi_j` and `CROTAi` to `PCi_j`, distortions other than SIP and TPV to `TPD` |
 //! | Lacks | `NAXIS`, `END` and the arrays of `-TAB` axes |
 //!
 //! # Compare two WCS
@@ -368,7 +370,7 @@
 //!
 //! ```
 //! use wcslib_rust::header::{Location, ParseOptions, WcsHeader};
-//! use wcslib_rust::{CelestialWcs, PixelOrigin, header};
+//! use wcslib_rust::{CelestialWcs, PixelOrigin, Status, header};
 //!
 //! let cards = header::cards([
 //!     "XTENSION= 'BINTABLE'",
@@ -383,8 +385,11 @@
 //! let columns = vec![3, 4]; // X and Y are in these columns
 //! assert_eq!(header.representations()[0].location, Location::PixelList { columns });
 //! let wcs = CelestialWcs::try_from(header.pixel_list_params(' ')?.into_wcs()?)?;
-//! let [ra, _dec] = wcs.pixel_to_world_one([0.0, 0.0], PixelOrigin::OneBased)?;
-//! assert!((ra - 83.63).abs() < 1e-10);
+//!
+//! let (x, y) = ([0.0, 10.0], [0.0, 20.0]); // the values of the columns
+//! let (mut ra, mut dec, mut status) = ([0.0; 2], [0.0; 2], [Status::VALID; 2]);
+//! wcs.pixel_to_world_columns(&x, &y, PixelOrigin::OneBased, &mut ra, &mut dec, &mut status)?;
+//! assert!((ra[0] - 83.63).abs() < 1e-10 && (dec[0] - 22.01).abs() < 1e-10);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -453,7 +458,7 @@
 //! | `Vec<f64>` for [`CelestialWcs`] | `values.as_chunks::<2>().0` |
 //! | `ndarray::Array2<f64>` in standard layout | `array.as_slice()` |
 //! | A result for `ndarray` | `ArrayView2::from_shape((n, naxis), world.values())` |
-//! | Separate columns | `ra.iter().zip(&dec).map(\|(&ra, &dec)\| [ra, dec]).collect::<Vec<_>>()` |
+//! | Separate columns for [`CelestialWcs`] | [`CelestialWcs::world_to_pixel_columns`], [`CelestialWcs::pixel_to_world_columns`] |
 //!
 //! ```
 //! let points = vec![[1.0, 2.0], [3.0, 4.0]];
@@ -466,8 +471,7 @@
 //!
 //! | Trap | What happens |
 //! | --- | --- |
-//! | Units change | WCSLIB converts to degrees and SI, with `CRVAL`, `CDELT` and `CD`. Look at [`cunit`](WcsParams::cunit) after the setup, not at the header |
-//! | First pixel | `CRPIX` always counts from 1. Each transform takes a [`PixelOrigin`] |
+//! | Units change | WCSLIB converts celestial axes to degrees and spectral axes to SI, with `CRVAL`, `CDELT` and `CD`. Other axes keep their unit. Look at [`cunit`](WcsParams::cunit) after the setup |
 //! | `CDELT` with TPV, TNX or ZPX | WCSLIB applies the polynomial before `CDELT`. With `CDELT` other than 1, some other programs differ. A `CD` matrix is unambiguous |
 //! | Speed with distortions | WCSLIB transforms distorted coordinates one row at a time. Expect much more time per row |
 //! | `CD` and `PC` in one header | Not allowed by the standard, but accepted. See [`MatrixForm`](crate::keywords::MatrixForm) |
@@ -478,15 +482,18 @@
 //!
 //! | Astropy | Here |
 //! | --- | --- |
-//! | `WCS(header)` | [`Wcs::from_header_bytes`], which refuses what Astropy repairs. [Repair](#repair-a-non-standard-header) has the lenient form |
+//! | `WCS(header)` | [`Wcs::from_header_bytes_lenient`], which also returns what it repaired. [`Wcs::from_header_bytes`] refuses such headers |
 //! | `WCS(header, key='A')` | [`WcsHeader::wcs`](crate::header::WcsHeader::wcs)`('A')` |
 //! | `WCS(header, fobj=hdulist)` | [`WcsParams::into_wcs_with_tables`] for `-TAB`. Distortions in lookup tables are not supported |
 //! | `WCS(naxis=2)` | [`Wcs::builder`]`(2)` or [`WcsParams::new`]`(2)` |
 //! | `w.all_pix2world(xy, 0)` | [`Wcs::pixel_to_world`]`(xy, PixelOrigin::ZeroBased)`, with the distortions |
 //! | `w.wcs_pix2world(xy, 1)` | The same with `OneBased`. To leave out a SIP distortion, as this function does, remove its cards |
+//! | `w.all_world2pix`, `w.wcs_world2pix` | [`Wcs::world_to_pixel`] |
 //! | `w.pixel_to_world_values(x, y)` | [`Wcs::pixel_to_world_one`]`([x, y], PixelOrigin::ZeroBased)` |
+//! | `w.world_to_pixel_values(ra, dec)` | [`Wcs::world_to_pixel_one`]`([ra, dec], PixelOrigin::ZeroBased)` |
 //! | `w.pixel_to_world(x, y)` | No `SkyCoord`. Combine `[ra, dec]` with [`radesys`](WcsParams::radesys) and [`equinox`](WcsParams::equinox) |
-//! | `w.celestial`, `w.spectral` | [`Wcs::celestial`], [`Wcs::spectral`] |
+//! | `w.celestial` | [`Wcs::celestial`]. Values are always `[longitude, latitude]` |
+//! | `w.spectral` | [`Wcs::spectral`] |
 //! | `w.sub([WCSSUB_CELESTIAL])` | [`Wcs::select_axes`]`(&[AxisSelector::Celestial])` |
 //! | `w.to_header()` | [`Wcs::to_header`] |
 //! | `w.fix()`, `w.wcs.fix()` | [`WcsParams::fix`] before [`into_wcs`](WcsParams::into_wcs) |
@@ -500,12 +507,16 @@
 //! | `w.wcs.axis_types` | [`Wcs::axes`] |
 //! | `w.wcs.dateobs`, `mjdobs`, ... | [`WcsParams::time_keywords`] |
 //! | `w.wcs.obsgeo`, `w.wcs.aux` | [`WcsParams::observer_keywords`], [`WcsParams::aux_keywords`] |
+//! | `w.pixel_scale_matrix` | [`Wcs::to_linear`]`()?.matrix()` |
+//! | `w.wcs.print_contents()` | [`Wcs::describe`] |
+//! | `w.naxis` | [`WcsParams::naxis`] |
+//! | `w.array_shape`, `w.pixel_shape`, `w.calc_footprint()`, slicing | Not included: a WCS here does not know the image size. Transform the corners for a footprint |
 //! | `w.wcs.has_cd()` | [`WcsParams::matrix_form`] |
 //! | `w.wcs.piximg_matrix`, `cel`, `tab` | [`Wcs::to_linear`], [`Wcs::to_celestial`], [`Wcs::to_tables`] |
 //!
 //! # Coming from WCSLIB in C
 //!
-//! The C names of wrapped functions are search terms of this documentation. Try `wcsp2s`.
+//! Search for the C name, such as `wcsp2s`. For a single projection, search for `prjx2s`.
 //!
 //! | C | Here |
 //! | --- | --- |
@@ -531,6 +542,41 @@
 //! | `sphdpa`, `sphpad` | [`distance_and_position_angle`](crate::sphere::distance_and_position_angle), [`offset_by`](crate::sphere::offset_by) |
 //! | `wcsprt`, `wcsperr` | [`Wcs::describe`], `Display` of [`Error`] |
 //! | `UNDEFINED` | `None` |
+//!
+//! # What is wrapped
+//!
+//! 205 of the 283 functions in WCSLIB's C headers are wrapped or used.
+//!
+//! | WCSLIB header | Module | Functions | In Astropy |
+//! | --- | --- | ---: | --- |
+//! | `wcs.h` | the [crate root](crate), [`axis`](mod@crate::axis), [`compare`](mod@crate::compare), [`keywords`](mod@crate::keywords), [`mixed`](mod@crate::mixed) | 15 of 23 | yes, without `wcsccs` |
+//! | `wcshdr.h` | [`header`](mod@crate::header) | 5 of 7 | yes |
+//! | `wcsfix.h` | [`fix`](mod@crate::fix) | 8 of 10 | yes, without `wcspcx` |
+//! | `wcsunits.h` | [`units`](mod@crate::units) | 3 of 6 | only to repair headers |
+//! | `lin.h` | [`linear`](mod@crate::linear) | 9 of 15 | the matrices |
+//! | `dis.h` | [`distortion`](mod@crate::distortion) | 11 of 17 | only in transforms |
+//! | `cel.h` | [`celestial`](mod@crate::celestial) | 6 of 9 | the parameters |
+//! | `prj.h` | [`projection`](mod@crate::projection) | 90 of 94 | yes |
+//! | `sph.h` | [`sphere`](mod@crate::sphere) | 4 of 4 | no |
+//! | `spc.h`, `spx.h` | [`spectral`](mod@crate::spectral) | 37 of 46 | only in transforms |
+//! | `log.h` | [`logarithmic`](mod@crate::logarithmic) | 2 of 2 | only in transforms |
+//! | `tab.h`, `wtbarr.h` | [`tabular`](mod@crate::tabular) | 9 of 12 | the parameters |
+//! | `fitshdr.h` | [`header::fits_records`](crate::header::fits_records) | 1 of 1 | no |
+//! | `wcserr.h`, `wcsprintf.h` | [`error`](mod@crate::error) | used inside | messages |
+//!
+//! Most functions that are left out are deprecated forms of others or belong to the
+//! C structs. Each module lists those of its header. The rest:
+//!
+//! | Left out | Reason |
+//! | --- | --- |
+//! | `wcsini`, `wcsnpv`, `wcsnps` | Use limits for the whole process. `wcsinit` gets them as arguments |
+//! | `wcstrim` | Frees members that other functions read |
+//! | `wcssize`, `auxsize`, `wcsenq`, `wcserr_size` | Report internal state of the C structs |
+//! | `wcsperr`, `wcserr_prt` | Print what [`Error`] shows |
+//! | `fits_read_wcstab` | Needs CFITSIO. [`into_wcs_with_tables`](WcsParams::into_wcs_with_tables) takes the arrays from any reader |
+//! | `wcserr_set`, `wcserr_copy`, `wcsprintf`, `wcsfprintf`, `wcsutil_*` | For internal use by WCSLIB |
+//! | `cosd`, `sind`, `sincosd`, `tand`, `acosd`, `asind`, `atand`, `atan2d` | Trigonometric functions in degrees, used inside WCSLIB |
+//! | PGSBOX, Fortran wrappers, utility programs | Not part of the C library |
 
 #[allow(unused_imports, reason = "for the links")]
 use crate::{CelestialWcs, Coordinates, Error, PixelOrigin, Status, Wcs, WcsParams};

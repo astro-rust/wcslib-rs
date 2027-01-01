@@ -16,10 +16,17 @@ cargo test --locked --workspace
 
 In an existing clone, run `git submodule update --init`.
 
+To use the crate before it is on crates.io, name the repository in your `Cargo.toml`:
+
+```toml
+wcslib_rust = { git = "https://github.com/astro-rust/wcslib_rust" }
+```
+
 | Check | Command |
 | --- | --- |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
+| Links and commit id of the README, after building the documentation | `uv run --locked python scripts/check-readme.py` |
 | Documentation, as on docs.rs | `DOCS_RS=1 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
 | An example | `cargo run --locked --example pixel_to_sky` |
 | Rust declarations against the C prototypes | `uv run --locked python scripts/check-shim.py` |
@@ -49,7 +56,7 @@ WCSLIB 8.10 with fixes               wcslib-src     or an installed library
 | Topic | Decision |
 | --- | --- |
 | C shim | Rust declares no struct of WCSLIB. Small C functions read and write the members. WCSLIB adds members between releases, and a shim that is compiled with the real headers fits each of them, without bindgen |
-| Two states, two types | [`WcsParams`](src/params.rs) has keyword values that can change. `into_wcs` runs `wcsset` and gives a [`Wcs`](src/wcs.rs), which is always set up and read-only. `into_params` goes back |
+| Two states, two types | [`WcsParams`](src/params.rs) has keyword values that can change. `into_wcs` runs `wcsset` and gives a [`Wcs`](src/wcs.rs), which is always set up. Its keywords have no setters; a few operations change it as a whole. `into_params` goes back |
 | Ownership | One C struct on the heap for each Rust value, freed in `Drop`, never moved or shared. `Clone` is WCSLIB's deep copy |
 | Threads | `Send`, not `Sync`. Transforms take `&self`, although WCSLIB writes to scratch members. No Rust reference may point to those |
 | Errors | One `Error` for a failed call, with WCSLIB's function, status and message. One `Status` per row for bad coordinates. No panic for any input, no output to the terminal |
@@ -65,7 +72,7 @@ WCSLIB 8.10 with fixes               wcslib-src     or an installed library
    arguments in Rust, then call it.
 4. Document it: what it does, "Wraps `name`.", units, `# Errors`, an example, and
    `#[doc(alias = "name")]` for the search.
-5. Test it with WCSLIB's own numbers, and add it to the coverage table in the README.
+5. Test it with WCSLIB's own numbers, and add it to the table "What is wrapped" in the guide.
 
 ### Defects in WCSLIB
 
@@ -79,6 +86,8 @@ git -C wcslib-src/wcslib checkout --detach origin/fixes
 cargo test --locked --workspace
 git add wcslib-src/wcslib
 ```
+
+Put the new commit id into `README.md` and `wcslib-src/README.md`.
 
 ### Tests
 
@@ -97,6 +106,7 @@ Choose a tolerance before the first comparison. Do not loosen it to pass.
 
 `src/lib.rs` includes the README. The link targets at the end of the README lead
 to docs.rs, those at the top of `src/lib.rs` to the items. Change both.
+`scripts/check-readme.py` compares them.
 
 ## Measure the speed
 
