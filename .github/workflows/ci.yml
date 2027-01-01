@@ -75,6 +75,7 @@ jobs:
           uv run --locked ruff check
           uv run --locked ruff format --check
           uv run --locked pyrefly check
+      - run: uv run --locked python -m unittest discover -s scripts -p 'test_*.py'
       - run: uv run --locked python scripts/check-readme.py
       - run: uv run --locked python scripts/check-shim.py
       - run: uv run --locked cargo test --locked --test 'astropy*' -- --ignored
