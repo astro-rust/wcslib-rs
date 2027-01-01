@@ -40,7 +40,7 @@
 //!
 //! let velocity = header.wcs('V')?;
 //! let world = velocity.pixel_to_world(&[2.0], PixelOrigin::FitsOneBased)?;
-//! assert_eq!(world.coords, [-422.122]);
+//! assert_eq!(world.values(), [-422.122]);
 //!
 //! // The standard does not allow leading zeros in keywords.
 //! let rejected = &header.rejected()[0];

@@ -15,20 +15,21 @@
 //!
 //! // An energy axis with 1 TeV at the reference pixel
 //! let energy = logarithmic::intermediate_to_world(1.0, &[-1.0, 0.0, 1.0])?;
-//! assert_eq!(energy.status, [0, 0, 0]);
-//! assert_eq!(energy.values[1], 1.0);
-//! assert!((energy.values[2] - 1f64.exp()).abs() < 1e-15);
+//! assert!(energy.all_valid());
+//! assert_eq!(energy.values()[1], 1.0);
+//! assert!((energy.values()[2] - 1f64.exp()).abs() < 1e-15);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
 //! Elements are invalid if the input or the result is not finite, or if WCSLIB
-//! rejects them. Their status is 1 and their value NaN.
+//! rejects them. Their value is NaN.
 
 use std::ffi::c_int;
 
+use crate::coordinates::{Coordinates, Status};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
-use crate::spectral::{AxisValues, invalidate_on_error, transform};
+use crate::spectral::{invalidate_on_error, transform};
 
 /// Convert intermediate world coordinates to coordinates on a logarithmic axis.
 ///
@@ -39,9 +40,10 @@ use crate::spectral::{AxisValues, invalidate_on_error, transform};
 /// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] unless
 /// `crval` is positive, and [`Error::InvalidArgument`] if it is not finite.
 #[doc(alias = "logx2s")]
-pub fn intermediate_to_world(crval: f64, x: &[f64]) -> Result<AxisValues, Error> {
-    let mut output = AxisValues::zeros(x.len());
-    intermediate_to_world_into(crval, x, &mut output.values, &mut output.status)?;
+pub fn intermediate_to_world(crval: f64, x: &[f64]) -> Result<Coordinates, Error> {
+    let mut output = Coordinates::new(x.len(), 1);
+    let (values, status) = output.slices();
+    intermediate_to_world_into(crval, x, values, status)?;
     Ok(output)
 }
 
@@ -50,12 +52,12 @@ pub fn intermediate_to_world(crval: f64, x: &[f64]) -> Result<AxisValues, Error>
 /// # Errors
 ///
 /// As [`intermediate_to_world`], and [`Error::InvalidArgument`] if the slices
-/// differ in length. After an error the output holds NaN and every status is 1.
+/// differ in length. After an error the output holds NaN and every status is invalid.
 pub fn intermediate_to_world_into(
     crval: f64,
     x: &[f64],
     world: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
 ) -> Result<(), Error> {
     run("logx2s", native::wcsr_logx2s, crval, x, world, status)
 }
@@ -68,9 +70,10 @@ pub fn intermediate_to_world_into(
 ///
 /// As [`intermediate_to_world`].
 #[doc(alias = "logs2x")]
-pub fn world_to_intermediate(crval: f64, world: &[f64]) -> Result<AxisValues, Error> {
-    let mut output = AxisValues::zeros(world.len());
-    world_to_intermediate_into(crval, world, &mut output.values, &mut output.status)?;
+pub fn world_to_intermediate(crval: f64, world: &[f64]) -> Result<Coordinates, Error> {
+    let mut output = Coordinates::new(world.len(), 1);
+    let (values, status) = output.slices();
+    world_to_intermediate_into(crval, world, values, status)?;
     Ok(output)
 }
 
@@ -79,12 +82,12 @@ pub fn world_to_intermediate(crval: f64, world: &[f64]) -> Result<AxisValues, Er
 /// # Errors
 ///
 /// As [`world_to_intermediate`], and [`Error::InvalidArgument`] if the slices
-/// differ in length. After an error the output holds NaN and every status is 1.
+/// differ in length. After an error the output holds NaN and every status is invalid.
 pub fn world_to_intermediate_into(
     crval: f64,
     world: &[f64],
     x: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
 ) -> Result<(), Error> {
     run("logs2x", native::wcsr_logs2x, crval, world, x, status)
 }
@@ -95,7 +98,7 @@ fn run(
     crval: f64,
     input: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
 ) -> Result<(), Error> {
     let call = |input: &[f64], output: &mut [f64], stat: &mut [u32]| {
         // SAFETY: the three slices have the same length, which fits a c_int.

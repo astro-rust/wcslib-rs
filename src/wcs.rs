@@ -5,9 +5,7 @@ use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ops::Deref;
 
-use crate::coordinates::{
-    CoordinateSteps, CoordinateStepsMut, Coordinates, PixelOrigin, check_row,
-};
+use crate::coordinates::{CoordinateSteps, CoordinateStepsMut, Coordinates, PixelOrigin, Status};
 use crate::error::Error;
 use crate::ffi::{self, ShimError};
 use crate::params::{WcsParams, slice};
@@ -68,8 +66,8 @@ pub(crate) enum Direction {
 /// assert_eq!(wcs.cunit(), ["deg", "deg", "Hz"]);
 ///
 /// let world = wcs.pixel_to_world(&[0.0, 0.0, 2.0], PixelOrigin::FitsOneBased)?;
-/// assert_eq!(world.status, [0]);
-/// assert!((world.coords[2] - 1.402e9).abs() < 1e-3);
+/// assert!(world.all_valid());
+/// assert!((world.values()[2] - 1.402e9).abs() < 1e-3);
 /// # Ok(())
 /// # }
 /// ```
@@ -366,10 +364,12 @@ impl Wcs {
                 "the coordinate does not have one value per axis",
             ));
         }
-        let (mut output, mut status) = ([0.0; N], [0]);
+        let (mut output, mut status) = ([0.0; N], [Status::VALID]);
         self.transform(&input, origin, direction, &mut output, &mut status, None)?;
-        check_row(&output, status[0])?;
-        Ok(output)
+        match status[0].error() {
+            None => Ok(output),
+            Some(error) => Err(error.into()),
+        }
     }
 
     /// As [`Self::pixel_to_world`], writing into slices of the caller.
@@ -387,7 +387,7 @@ impl Wcs {
         pixels: &[f64],
         origin: PixelOrigin,
         world: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(pixels, origin, Direction::PixelToWorld, world, status, None)
     }
@@ -403,7 +403,7 @@ impl Wcs {
         world: &[f64],
         origin: PixelOrigin,
         pixels: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(world, origin, Direction::WorldToPixel, pixels, status, None)
     }
@@ -472,12 +472,9 @@ impl Wcs {
         origin: PixelOrigin,
         direction: Direction,
     ) -> Result<Coordinates, Error> {
-        let mut output = Coordinates {
-            coords: vec![0.0; input.len()],
-            status: vec![0; input.len() / self.naxis()],
-        };
-        let Coordinates { coords, status } = &mut output;
-        self.transform(input, origin, direction, coords, status, None)?;
+        let mut output = Coordinates::new(input.len(), self.naxis());
+        let (values, status) = output.slices();
+        self.transform(input, origin, direction, values, status, None)?;
         Ok(output)
     }
 
@@ -487,22 +484,8 @@ impl Wcs {
         origin: PixelOrigin,
         direction: Direction,
     ) -> Result<CoordinateSteps, Error> {
-        let rows = input.len() / self.naxis();
-        let mut output = CoordinateSteps {
-            coords: vec![0.0; input.len()],
-            intermediate: vec![0.0; input.len()],
-            phi: vec![0.0; rows],
-            theta: vec![0.0; rows],
-            status: vec![0; rows],
-        };
-        let slices = CoordinateStepsMut {
-            coords: &mut output.coords,
-            intermediate: &mut output.intermediate,
-            phi: &mut output.phi,
-            theta: &mut output.theta,
-            status: &mut output.status,
-        };
-        self.transform_steps(input, origin, direction, slices)?;
+        let mut output = CoordinateSteps::new(input.len(), self.naxis());
+        self.transform_steps(input, origin, direction, output.slices())?;
         Ok(output)
     }
 
@@ -515,14 +498,13 @@ impl Wcs {
     ) -> Result<(), Error> {
         let steps = Steps {
             intermediate: output.intermediate,
-            phi: output.phi,
-            theta: output.theta,
+            native: output.native,
         };
         self.transform(
             input,
             origin,
             direction,
-            output.coords,
+            output.values,
             output.status,
             Some(steps),
         )
@@ -534,7 +516,7 @@ impl Wcs {
         origin: PixelOrigin,
         direction: Direction,
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
         steps: Option<Steps<'_>>,
     ) -> Result<(), Error> {
         let naxis = self.naxis();
@@ -545,9 +527,7 @@ impl Wcs {
             ));
         }
         let steps_match = steps.as_ref().is_none_or(|steps| {
-            steps.intermediate.len() == input.len()
-                && steps.phi.len() == rows
-                && steps.theta.len() == rows
+            steps.intermediate.len() == input.len() && steps.native.len() == rows
         });
         if output.len() != input.len() || status.len() != rows || !steps_match {
             return Err(Error::InvalidArgument(
@@ -580,6 +560,7 @@ impl Wcs {
         let mut intermediate = [0.0; SIZE];
         let mut phi = [0.0; SIZE];
         let mut theta = [0.0; SIZE];
+        let mut row_status = [0; SIZE];
         let mut steps = batch.steps;
         let chunk_rows = SIZE / naxis;
 
@@ -589,18 +570,14 @@ impl Wcs {
             let values = first * naxis..(first + rows) * naxis;
             let output = &mut batch.output[values.clone()];
             let status = &mut batch.status[first..first + rows];
-            let (intermediate, phi, theta) = match &mut steps {
+            let (intermediate, mut native) = match &mut steps {
                 Some(steps) => (
                     &mut steps.intermediate[values],
-                    &mut steps.phi[first..first + rows],
-                    &mut steps.theta[first..first + rows],
+                    Some(&mut steps.native[first..first + rows]),
                 ),
-                None => (
-                    &mut intermediate[..input.len()],
-                    &mut phi[..rows],
-                    &mut theta[..rows],
-                ),
+                None => (&mut intermediate[..input.len()], None),
             };
+            let (phi, theta) = (&mut phi[..rows], &mut theta[..rows]);
             // WCSLIB leaves these alone without celestial axes.
             phi.fill(f64::NAN);
             theta.fill(f64::NAN);
@@ -625,37 +602,38 @@ impl Wcs {
                     &mut intermediate[..count * naxis],
                     &mut phi[..count],
                     &mut theta[..count],
-                    &mut status[..count],
+                    &mut row_status[..count],
                 )?;
             }
 
             // Move the results to their rows, from the last to the first.
             for (row, values) in input.chunks_exact(naxis).enumerate().rev() {
-                let mut invalid = 0;
-                for (axis, value) in values.iter().enumerate() {
-                    if !value.is_finite() {
-                        invalid |= 1 << axis;
-                    }
-                }
-                if invalid == 0 {
+                let target = row * naxis..(row + 1) * naxis;
+                let mut state = Status::of_input(values);
+                if state.is_valid() {
                     count -= 1;
-                    invalid = status[count];
+                    let source = count * naxis..(count + 1) * naxis;
+                    state = Status::from_wcslib(row_status[count]);
+                    if state.is_valid() {
+                        // For example a table element that is not a number.
+                        state = Status::of_output(&output[source.clone()]);
+                    }
                     if count != row {
-                        let source = count * naxis..(count + 1) * naxis;
                         output.copy_within(source.clone(), row * naxis);
                         intermediate.copy_within(source, row * naxis);
-                        phi[row] = phi[count];
-                        theta[row] = theta[count];
+                    }
+                    if let Some(native) = &mut native {
+                        native[row] = [phi[count], theta[count]];
                     }
                 }
-                let target = row * naxis..(row + 1) * naxis;
-                status[row] = invalid;
-                if invalid != 0 {
+                status[row] = state;
+                if !state.is_valid() {
                     // WCSLIB does not define the values of a flagged row.
                     output[target.clone()].fill(f64::NAN);
                     intermediate[target].fill(f64::NAN);
-                    phi[row] = f64::NAN;
-                    theta[row] = f64::NAN;
+                    if let Some(native) = &mut native {
+                        native[row] = [f64::NAN; 2];
+                    }
                 } else if inverse && batch.offset != 0.0 {
                     for value in &mut output[target] {
                         *value -= batch.offset;
@@ -732,8 +710,7 @@ pub(crate) fn check_status(
 
 struct Steps<'a> {
     intermediate: &'a mut [f64],
-    phi: &'a mut [f64],
-    theta: &'a mut [f64],
+    native: &'a mut [[f64; 2]],
 }
 
 struct Batch<'a> {
@@ -741,7 +718,7 @@ struct Batch<'a> {
     offset: f64,
     direction: Direction,
     output: &'a mut [f64],
-    status: &'a mut [u32],
+    status: &'a mut [Status],
     steps: Option<Steps<'a>>,
 }
 

@@ -328,9 +328,9 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// params.set_cdelt(&[-0.025, 0.025])?;
 /// let wcs = params.set()?;
 /// let world = wcs.pixel_to_world(&[0.0, 0.0], PixelOrigin::ZeroBased)?;
-/// assert_eq!(world.status, [0]);
-/// assert!((world.coords[0] - 83.0).abs() < 1e-10);
-/// assert!((world.coords[1] - 22.0).abs() < 1e-10);
+/// assert!(world.all_valid());
+/// assert!((world.values()[0] - 83.0).abs() < 1e-10);
+/// assert!((world.values()[1] - 22.0).abs() < 1e-10);
 /// # Ok(())
 /// # }
 /// ```

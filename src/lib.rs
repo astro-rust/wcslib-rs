@@ -49,7 +49,7 @@ pub use alternate::Alternate;
 pub use axis::{Axis, AxisSelector};
 pub use builder::WcsBuilder;
 pub use celestial_wcs::CelestialWcs;
-pub use coordinates::{Coordinates, PixelOrigin, Points};
+pub use coordinates::{Coordinates, PixelOrigin, Points, Status};
 pub use error::Error;
 pub use params::WcsParams;
 pub use wcs::Wcs;

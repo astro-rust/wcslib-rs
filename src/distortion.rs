@@ -48,8 +48,8 @@
 //!
 //! // The transforms of `Wcs` apply it, in both directions.
 //! let world = wcs.pixel_to_world(&[1.0, 1.0], PixelOrigin::FitsOneBased)?;
-//! let pixel = wcs.world_to_pixel(&world.coords, PixelOrigin::FitsOneBased)?;
-//! assert!((pixel.coords[0] - 1.0).abs() < 1e-9);
+//! let pixel = wcs.world_to_pixel(world.values(), PixelOrigin::FitsOneBased)?;
+//! assert!((pixel.values()[0] - 1.0).abs() < 1e-9);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -71,9 +71,9 @@
 //! );
 //! let distortion = Distortion::new(&params)?;
 //! let distorted = distortion.distort(&[100.0, 50.0])?;
-//! assert_eq!(distorted.coords, [100.1, 50.0]);
-//! let original = distortion.undistort(&distorted.coords)?;
-//! assert!((original.coords[0] - 100.0).abs() < 1e-9);
+//! assert_eq!(distorted.values(), [100.1, 50.0]);
+//! let original = distortion.undistort(distorted.values())?;
+//! assert!((original.values()[0] - 100.0).abs() < 1e-9);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -98,7 +98,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-use crate::coordinates::{Coordinates, PixelOrigin};
+use crate::coordinates::{Coordinates, PixelOrigin, Status};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, FIELD, ShimError};
 use crate::linear;
@@ -746,7 +746,7 @@ impl Distortion {
         &self,
         coords: &[f64],
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(coords, output, status, false)
     }
@@ -761,7 +761,7 @@ impl Distortion {
         &self,
         coords: &[f64],
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(coords, output, status, true)
     }
@@ -770,7 +770,7 @@ impl Distortion {
         &self,
         coords: &[f64],
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
         inverse: bool,
     ) -> Result<(), Error> {
         let name = if inverse { "disx2p" } else { "disp2x" };
@@ -1047,7 +1047,7 @@ mod tests {
                 let actual = again
                     .pixel_to_world(&pixel, PixelOrigin::FitsOneBased)
                     .unwrap();
-                for (actual, expected) in actual.coords.iter().zip(&expected.coords) {
+                for (actual, expected) in actual.values().iter().zip(expected.values()) {
                     assert!((actual - expected).abs() < 1e-12, "{code} {native}");
                 }
             }

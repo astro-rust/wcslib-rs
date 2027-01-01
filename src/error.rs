@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::coordinates::Status;
 use crate::header::RejectedCard;
 
 /// A failure of a whole call.
@@ -231,7 +232,8 @@ impl ErrorKind {
 }
 
 /// Failure of a single input coordinate in an otherwise usable batch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CoordinateError {
     /// At least one input element is NaN or infinite.
     NonFiniteInput,
@@ -240,12 +242,9 @@ pub enum CoordinateError {
     LatitudeOutOfRange,
     /// WCSLIB rejected one or more elements of this coordinate.
     InvalidCoordinate {
-        /// Raw WCSLIB row status. Bit 0 reports FITS axis 1, bit 1 FITS
-        /// axis 2 and so on. In pixel-to-world they flag pixel coordinate
-        /// elements. In world-to-pixel they flag world coordinate elements in
-        /// the original FITS order. A coupled celestial projection flags both
-        /// of its axes.
-        fits_axis_mask: u32,
+        /// The rejected elements of the input row. A celestial projection
+        /// flags both of its axes.
+        status: Status,
     },
     /// WCSLIB returned NaN or infinity without flagging the row.
     NonFiniteOutput,
@@ -256,11 +255,9 @@ impl fmt::Display for CoordinateError {
         match self {
             Self::NonFiniteInput => f.write_str("input coordinate is non-finite"),
             Self::LatitudeOutOfRange => f.write_str("latitude is outside [-90, 90] degrees"),
-            Self::InvalidCoordinate { fits_axis_mask } => {
-                write!(
-                    f,
-                    "coordinate is invalid (FITS axis mask {fits_axis_mask:#b})"
-                )
+            Self::InvalidCoordinate { status } => {
+                let axes: Vec<String> = status.axes().map(|axis| axis.to_string()).collect();
+                write!(f, "coordinate is invalid (elements {})", axes.join(", "))
             }
             Self::NonFiniteOutput => f.write_str("transformed coordinate is non-finite"),
         }

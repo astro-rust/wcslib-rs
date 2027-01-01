@@ -104,8 +104,8 @@ fn wcslib_twcsfix() {
     let world = wcs
         .pixel_to_world(&[1000.0, 1000.0, 1.0], PixelOrigin::FitsOneBased)
         .unwrap();
-    close(&world.coords[..2], &[191.964631, 27.650355], 5e-7);
-    close(&world.coords[2..], &[5_569_271.04], 5e-3);
+    close(&world.values()[..2], &[191.964631, 27.650355], 5e-7);
+    close(&world.values()[2..], &[5_569_271.04], 5e-3);
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn split_cd_keeps_the_transformation() {
         .unwrap()
         .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
         .unwrap();
-    close(&world.coords, &expected.coords, 1e-5);
+    close(world.values(), expected.values(), 1e-5);
 
     let mut permuted = params.clone();
     let options = SplitCdOptions {
@@ -340,7 +340,7 @@ fn split_cd_keeps_the_transformation() {
         .unwrap()
         .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
         .unwrap();
-    for (row, expected) in world.coords.chunks(3).zip(expected.coords.chunks(3)) {
+    for (row, expected) in world.values().chunks(3).zip(expected.values().chunks(3)) {
         close(&row[1..], &expected[..2], 1e-10);
         close(&row[..1], &expected[2..], 1e-5);
     }

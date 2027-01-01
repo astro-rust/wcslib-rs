@@ -116,13 +116,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let origin = PixelOrigin::ZeroBased;
     let pixels = [[0.0, 0.0], [0.0, 10.0], [f64::NAN, 0.0]];
     let world = wcs.pixel_to_world(&pixels, origin)?;
-    let sky = [world[0]?, world[1]?];
+    let sky = &world.values()[..2];
     assert!((sky[0][0] - 83.0).abs() < 1e-10);
     assert!((sky[0][1] - 22.0).abs() < 1e-10);
-    assert_eq!(world[2], Err(CoordinateError::NonFiniteInput));
+    assert_eq!(world.get(2), Some(Err(CoordinateError::NonFiniteInput)));
 
-    let back = wcs.world_to_pixel(&sky, origin)?;
-    for (row, &[x, y]) in back.into_iter().zip(&pixels[..2]) {
+    let back = wcs.world_to_pixel(sky, origin)?;
+    for (row, &[x, y]) in back.rows().zip(&pixels[..2]) {
         let [actual_x, actual_y] = row?;
         assert!((actual_x - x).abs() < 1e-10 && (actual_y - y).abs() < 1e-10);
     }
@@ -150,10 +150,8 @@ when `CTYPE1` is declination and `CTYPE2` is right ascension. `radesys` gives
 the reference system when applicable. Retain the header for metadata such as
 `EQUINOX`.
 
-For pixel-to-world, a WCSLIB row mask refers to the input pixel axes. For
-world-to-pixel, use `celestial_axis_indices()` to interpret the mask for the
-longitude and latitude inputs. Bit 0 corresponds to FITS axis 1 and bit 1 to
-FITS axis 2. A failed celestial projection can flag both elements.
+The `Status` of a row flags the elements of the input row that were rejected.
+A failed celestial projection flags both.
 [WCSLIB pixel-to-world status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L733-L737) ·
 [WCSLIB world-to-pixel status](https://github.com/astro-rust/wcslib-mirror/blob/v8.10/C/wcs.h#L802-L806)
 

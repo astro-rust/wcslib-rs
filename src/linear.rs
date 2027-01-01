@@ -15,10 +15,10 @@
 //! let linear = Linear::new(&[10.0, 20.0], &[0.0, -1.0, 1.0, 0.0], &[0.5, 0.5])?;
 //!
 //! let world = linear.pixel_to_intermediate(&[11.0, 22.0], PixelOrigin::FitsOneBased)?;
-//! assert_eq!(world.coords, [-1.0, 0.5]);
+//! assert_eq!(world.values(), [-1.0, 0.5]);
 //!
-//! let pixel = linear.intermediate_to_pixel(&world.coords, PixelOrigin::FitsOneBased)?;
-//! assert_eq!(pixel.coords, [11.0, 22.0]);
+//! let pixel = linear.intermediate_to_pixel(world.values(), PixelOrigin::FitsOneBased)?;
+//! assert_eq!(pixel.values(), [11.0, 22.0]);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -29,7 +29,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-use crate::coordinates::{Coordinates, PixelOrigin};
+use crate::coordinates::{Coordinates, PixelOrigin, Status};
 use crate::distortion::{
     Distortion, DistortionParams, DistortionStatistics, Domain, Stage, sample,
 };
@@ -39,7 +39,7 @@ use crate::params::slice;
 use crate::wcs::Wcs;
 
 /// Rows in one call into the shim.
-const CHUNK: usize = 1 << 20;
+const CHUNK: usize = 4096;
 
 /// A linear transformation with optional distortions. Wraps a
 /// `struct linprm` after `linset`.
@@ -123,7 +123,7 @@ impl Linear {
     /// let linear = Linear::new(&[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0], &[2.0, 2.0])?
     ///     .with_distortion(Distortion::new(&params)?)?;
     /// let world = linear.pixel_to_intermediate(&[5.0, 10.0], PixelOrigin::FitsOneBased)?;
-    /// assert_eq!(world.coords, [10.0, 20.2]);
+    /// assert_eq!(world.values(), [10.0, 20.2]);
     /// # Ok::<(), wcslib_rust::Error>(())
     /// ```
     ///
@@ -307,7 +307,7 @@ impl Linear {
         pixels: &[f64],
         origin: PixelOrigin,
         world: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(pixels, origin, world, status, false)
     }
@@ -323,7 +323,7 @@ impl Linear {
         world: &[f64],
         origin: PixelOrigin,
         pixels: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(world, origin, pixels, status, true)
     }
@@ -333,7 +333,7 @@ impl Linear {
         input: &[f64],
         origin: PixelOrigin,
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
         inverse: bool,
     ) -> Result<(), Error> {
         let name = if inverse { "linx2p" } else { "linp2x" };
@@ -501,12 +501,12 @@ pub(crate) fn count(count: usize) -> Result<c_int, Error> {
 pub(crate) fn allocate(
     input: &[f64],
     naxis: usize,
-    fill: impl FnOnce(&mut [f64], &mut [u32]) -> Result<(), Error>,
+    fill: impl FnOnce(&mut [f64], &mut [Status]) -> Result<(), Error>,
 ) -> Result<Coordinates, Error> {
-    let mut coords = vec![0.0; input.len()];
-    let mut status = vec![0; input.len() / naxis.max(1)];
-    fill(&mut coords, &mut status)?;
-    Ok(Coordinates { coords, status })
+    let mut output = Coordinates::new(input.len(), naxis);
+    let (values, status) = output.slices();
+    fill(values, status)?;
+    Ok(output)
 }
 
 /// Part of a batch for one call into the shim.
@@ -521,7 +521,7 @@ pub(crate) struct Chunk {
 pub(crate) fn for_chunks(
     input: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
     naxis: usize,
     mut call: impl FnMut(Chunk) -> Result<(), Error>,
 ) -> Result<(), Error> {
@@ -535,6 +535,7 @@ pub(crate) fn for_chunks(
             "an output slice does not match the length of the input",
         ));
     }
+    let mut row_status = vec![0; status.len().min(CHUNK)];
     let coords = input
         .chunks(CHUNK * naxis)
         .zip(output.chunks_mut(CHUNK * naxis));
@@ -543,8 +544,18 @@ pub(crate) fn for_chunks(
             rows: count(status.len())?,
             input: input.as_ptr(),
             output: output.as_mut_ptr(),
-            status: status.as_mut_ptr().cast(),
+            status: row_status.as_mut_ptr(),
         })?;
+        for ((status, row), &bits) in status
+            .iter_mut()
+            .zip(input.chunks_exact(naxis))
+            .zip(&row_status)
+        {
+            *status = Status::of_input(row);
+            if status.is_valid() {
+                *status = Status::from_wcslib(bits.cast_unsigned());
+            }
+        }
     }
     Ok(())
 }

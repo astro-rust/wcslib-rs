@@ -23,6 +23,14 @@ pub fn near(actual: [f64; 2], expected: [f64; 2]) {
     }
 }
 
+/// Mask of the elements that WCSLIB rejected.
+pub fn rejected(row: Result<[f64; 2], CoordinateError>) -> u32 {
+    match row {
+        Err(CoordinateError::InvalidCoordinate { status }) => status.bits(),
+        other => panic!("expected a rejected coordinate, got {other:?}"),
+    }
+}
+
 pub fn check_tan_rotation() -> [f64; 2] {
     let rotation = concat!(
         "PC1_1   =                  0.0\n",
@@ -38,7 +46,11 @@ pub fn check_tan_rotation() -> [f64; 2] {
         ["RA---TAN", "DEC--TAN"]
     );
     assert_eq!(wcs.radesys(), Some("ICRS"));
-    let center = wcs.pixel_to_world(&[[128.5, 128.5]], FITS).unwrap();
+    let center = wcs
+        .pixel_to_world(&[[128.5, 128.5]], FITS)
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
     near(center[0].unwrap(), [83.0, 22.0]);
 
     // Rotation sends an X offset onto projected Y. TAN then maps that
@@ -49,6 +61,8 @@ pub fn check_tan_rotation() -> [f64; 2] {
     let world: Vec<_> = wcs
         .pixel_to_world(&pixels, ZERO)
         .unwrap()
+        .rows()
+        .collect::<Vec<_>>()
         .into_iter()
         .collect::<Result<_, _>>()
         .unwrap();
@@ -56,7 +70,11 @@ pub fn check_tan_rotation() -> [f64; 2] {
         let y = (pixel[0] - 127.5) * 0.025;
         near(*coord, [83.0, 22.0 + y.to_radians().atan().to_degrees()]);
     }
-    let recovered = wcs.world_to_pixel(&world, ZERO).unwrap();
+    let recovered = wcs
+        .world_to_pixel(&world, ZERO)
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
     assert_eq!(world.len(), pixels.len());
     assert_eq!(recovered.len(), pixels.len());
     for (coord, pixel) in recovered.into_iter().zip(pixels) {
@@ -74,10 +92,13 @@ pub fn check_tan_horizon() {
     // At 90° from the tangent point, the line of sight is parallel to the
     // plane. The equivalent longitudes -90° and 270° must both fail.
     let sky = [[90.0, 0.0], [-90.0, 0.0], [270.0, 0.0], [0.0, 0.0]];
-    let rows = wcs.world_to_pixel(&sky, ZERO).unwrap();
+    let rows = wcs
+        .world_to_pixel(&sky, ZERO)
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
     assert_eq!(rows.len(), sky.len());
-    let invalid = Err(CoordinateError::InvalidCoordinate { fits_axis_mask: 3 });
-    assert_eq!(rows[..3], [invalid; 3]);
+    assert_eq!([0, 1, 2].map(|row| rejected(rows[row])), [0b11; 3]);
     near(rows[3].unwrap(), [0.0, 0.0]);
 }
 
@@ -89,32 +110,42 @@ pub fn check_sin_invalid_rows() {
     input[1024] = [12_000.0, 128.5];
     input[1025] = [128.5, 138.5];
     input[2048..].fill([f64::INFINITY, 0.0]);
-    let rows = wcs.pixel_to_world(&input, FITS).unwrap();
+    let rows = wcs
+        .pixel_to_world(&input, FITS)
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
     assert_eq!(rows.len(), input.len());
     near(rows[0].unwrap(), [83.0, 22.0]);
     assert_eq!(rows[1023], Err(CoordinateError::NonFiniteInput));
-    assert_eq!(
-        rows[1024],
-        Err(CoordinateError::InvalidCoordinate { fits_axis_mask: 3 })
-    );
+    assert_eq!(rejected(rows[1024]), 0b11);
     let successor = [83.0, 22.0 + 0.25_f64.to_radians().asin().to_degrees()];
     near(rows[1025].unwrap(), successor);
     assert_eq!(rows[2048..], [Err(CoordinateError::NonFiniteInput); 3]);
 
     let slice = 1008..1136;
-    let medium = wcs.pixel_to_world(&input[slice.clone()], FITS).unwrap();
+    let medium = wcs
+        .pixel_to_world(&input[slice.clone()], FITS)
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
     assert_eq!(medium, rows[slice]);
 
     let world = wcs
         .world_to_pixel(&[[263.0, -22.0], [83.0, 91.0], [83.0, 22.0]], ZERO)
-        .unwrap();
-    assert_eq!(
-        world[0],
-        Err(CoordinateError::InvalidCoordinate { fits_axis_mask: 3 })
-    );
+        .unwrap()
+        .rows()
+        .collect::<Vec<_>>();
+    assert_eq!(rejected(world[0]), 0b11);
     assert_eq!(world[1], Err(CoordinateError::LatitudeOutOfRange));
     near(world[2].unwrap(), [127.5, 127.5]);
-    assert!(wcs.pixel_to_world(&[], ZERO).unwrap().is_empty());
+    assert!(
+        wcs.pixel_to_world(&[], ZERO)
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>()
+            .is_empty()
+    );
 }
 
 pub fn check_alternate() {
@@ -137,6 +168,8 @@ pub fn check_alternate() {
     for (row, sky) in wcs
         .pixel_to_world(&pixels, FITS)
         .unwrap()
+        .rows()
+        .collect::<Vec<_>>()
         .into_iter()
         .zip(expected)
     {
@@ -145,6 +178,8 @@ pub fn check_alternate() {
     for (row, pix) in wcs
         .world_to_pixel(&expected, FITS)
         .unwrap()
+        .rows()
+        .collect::<Vec<_>>()
         .into_iter()
         .zip(pixels)
     {

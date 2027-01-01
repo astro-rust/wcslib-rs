@@ -1,6 +1,8 @@
 //! Spectral variables and axes, with the arithmetic of WCSLIB's test programs
 //! `tspx.c`, `tspc.c`, `tspctrne.c`, `tspcspxe.c` and `tspcaips.c`.
 
+mod common;
+
 use wcslib_rust::Error;
 use wcslib_rust::error::ErrorKind;
 use wcslib_rust::spectral::{
@@ -27,8 +29,8 @@ fn assert_close(actual: f64, expected: f64, relative: f64) {
 
 fn one(from: SpectralVariable, to: SpectralVariable, rest: RestValue, value: f64) -> f64 {
     let result = convert(from, to, rest, &[value]).unwrap();
-    assert_eq!(result.status, [0], "{from} to {to}");
-    result.values[0]
+    assert_eq!(common::bits(result.status()), [0], "{from} to {to}");
+    result.values()[0]
 }
 
 fn library_error<T: std::fmt::Debug>(result: Result<T, Error>) -> wcslib_rust::error::LibraryError {
@@ -44,16 +46,16 @@ fn closure(from: SpectralVariable, to: SpectralVariable, values: &[f64]) -> Vec<
     let tolerance = 1.0e-9;
     let rest = RestValue::Frequency(HI);
     let there = convert(from, to, rest, values).unwrap();
-    let back = convert(to, from, rest, &there.values).unwrap();
+    let back = convert(to, from, rest, there.values()).unwrap();
     assert!(there.all_valid() && back.all_valid(), "{from} to {to}");
-    for (&value, &back) in values.iter().zip(&back.values) {
+    for (&value, &back) in values.iter().zip(back.values()) {
         let scale = if value == 0.0 { 1.0 } else { value };
         assert!(
             ((back - value) / scale).abs() <= tolerance,
             "{from} to {to}: {value:e} {back:e}"
         );
     }
-    there.values
+    there.into_values()
 }
 
 #[test]
@@ -66,7 +68,7 @@ fn converters_close() {
     let rest = RestValue::Frequency(HI);
     let frequency = convert(Velocity, Frequency, rest, &velocity)
         .unwrap()
-        .values;
+        .into_values();
 
     for to in [AngularFrequency, Energy, WaveNumber, RadioVelocity] {
         let values = closure(Frequency, to, &frequency);
@@ -204,10 +206,10 @@ fn check_batch(to: SpectralVariable, rest: RestValue, input: &[f64; 4]) {
     let batch = convert(Frequency, to, rest, input).unwrap();
     // A frequency of zero has an angular frequency.
     let zero = u32::from(to != AngularFrequency);
-    assert_eq!(batch.status, [0, zero, 1, 0], "{to}");
-    assert_eq!(batch.values[0], one(Frequency, to, rest, input[0]));
-    assert_eq!(batch.values[3], one(Frequency, to, rest, input[3]));
-    assert!(batch.values[2].is_nan());
+    assert_eq!(common::bits(batch.status()), [0, zero, 1, 0], "{to}");
+    assert_eq!(batch.values()[0], one(Frequency, to, rest, input[0]));
+    assert_eq!(batch.values()[3], one(Frequency, to, rest, input[3]));
+    assert!(batch.values()[2].is_nan());
 }
 
 #[test]
@@ -218,22 +220,22 @@ fn invalid_elements_of_a_conversion() {
         check_batch(to, rest, &input);
     }
     let faster_than_light = convert(Velocity, Frequency, rest, &[2.0 * C, 0.0]).unwrap();
-    assert_eq!(faster_than_light.status, [1, 0]);
+    assert_eq!(common::bits(faster_than_light.status()), [1, 0]);
 
     check_batch(AirWavelength, rest, &input);
 
     // Infinite input is invalid although 1 / inf is finite.
     let infinite = convert(Frequency, VacuumWavelength, rest, &[f64::INFINITY]).unwrap();
-    assert_eq!(infinite.status, [1]);
+    assert_eq!(common::bits(infinite.status()), [1]);
 
     // An invalid element far into a long batch
     let mut long = vec![HI; 3000];
     long[2500] = 0.0;
     let batch = convert(Frequency, VacuumWavelength, rest, &long).unwrap();
-    assert_eq!(batch.status.iter().sum::<u32>(), 1);
-    assert_eq!(batch.status[2500], 1);
-    assert!(batch.values[2500].is_nan());
-    assert_close(batch.values[2999], C / HI, 1e-15);
+    assert_eq!(common::bits(batch.status()).iter().sum::<u32>(), 1);
+    assert_eq!(batch.status()[2500].bits(), 1);
+    assert!(batch.values()[2500].is_nan());
+    assert_close(batch.values()[2999], C / HI, 1e-15);
 
     for value in [0.0, -HI, f64::NAN, f64::INFINITY] {
         let rest = RestValue::Frequency(value);
@@ -282,11 +284,11 @@ impl Grid {
             .map(|pixel| (f64::from(pixel) - self.crpix) * cdelt)
             .collect();
         let world = axis.intermediate_to_world(&x).unwrap();
-        let back = axis.clone().world_to_intermediate(&world.values).unwrap();
+        let back = axis.clone().world_to_intermediate(world.values()).unwrap();
         assert!(world.all_valid() && back.all_valid(), "{ctype}");
         let residual = x
             .iter()
-            .zip(&back.values)
+            .zip(back.values())
             .map(|(x, back)| ((back - x) / cdelt).abs())
             .fold(0.0, f64::max);
         assert!(residual <= tolerance, "{ctype}: {residual:e} pixels");
@@ -294,8 +296,8 @@ impl Grid {
         // Beyond tspc.c: the axis is linear in the basic variable of its type.
         if grism.is_none() {
             let linear = ctype.linear_in().unwrap();
-            let values = convert(ctype.variable(), linear, rest, &world.values).unwrap();
-            for (pixel, value) in (1..=self.count).zip(values.values) {
+            let values = convert(ctype.variable(), linear, rest, world.values()).unwrap();
+            for (pixel, value) in (1..=self.count).zip(values.values()) {
                 let expected = self.crval + (f64::from(pixel) - self.crpix) * self.cdelt;
                 let error = (value - expected) / self.crval.abs().max(self.cdelt.abs() * 5e3);
                 assert!(error.abs() < 1e-12, "{ctype} pixel {pixel}: {error:e}");
@@ -397,7 +399,7 @@ fn grism_axes_close() {
         let x = [1.0, 719.8, 1700.0].map(|pixel| 2.956e-10 * (pixel - 719.8));
         let world = axis.intermediate_to_world(&x).unwrap();
         if grating_tilt == 0.0 {
-            for (value, expected) in world.values.iter().zip([529.834, 724.520, 1023.926]) {
+            for (value, expected) in world.values().iter().zip([529.834, 724.520, 1023.926]) {
                 assert!((value * 1e9 - expected).abs() < 1e-3);
             }
         }
@@ -410,7 +412,7 @@ fn grism_axes_close() {
         };
         let scale =
             beta(reference).cos() * theta.cos().powi(2) / (ruling - grism.dispersion * sin_alpha);
-        for (&x, &wavelength) in x.iter().zip(&world.values) {
+        for (&x, &wavelength) in x.iter().zip(world.values()) {
             let angle = beta(wavelength) - beta(reference) - theta;
             let expected = scale * (angle.tan() + theta.tan());
             assert!((x - expected).abs() < 1e-18, "{x:e} {expected:e}");
@@ -430,8 +432,8 @@ fn grism_axes_close() {
     let ctype: SpectralType = "AWAV-GRA".parse().unwrap();
     let axis = Spectral::with_grism(ctype, 7245.2e-10, RestValue::None, mars).unwrap();
     let x = axis.world_to_intermediate(&[7245.2e-10, 1.0e-3]).unwrap();
-    assert_eq!(x.status, [0, 1]);
-    assert!(x.values[0].abs() < 1e-20 && x.values[1].is_nan());
+    assert_eq!(common::bits(x.status()), [0, 1]);
+    assert!(x.values()[0].abs() < 1e-20 && x.values()[1].is_nan());
 }
 
 #[test]
@@ -445,14 +447,14 @@ fn invalid_elements_of_an_axis() {
     let world = axis
         .intermediate_to_world(&[0.0, -step, step, f64::NAN])
         .unwrap();
-    assert_eq!(world.status, [0, 1, 0, 1]);
-    assert!(world.values[0].abs() < 1e-15);
-    assert_close(world.values[2], -0.5, 1e-14);
-    assert!(world.values[1].is_nan());
+    assert_eq!(common::bits(world.status()), [0, 1, 0, 1]);
+    assert!(world.values()[0].abs() < 1e-15);
+    assert_close(world.values()[2], -0.5, 1e-14);
+    assert!(world.values()[1].is_nan());
 
     let x = axis.world_to_intermediate(&[-0.5, -1.0, 0.0]).unwrap();
-    assert_eq!(x.status, [0, 1, 0]);
-    assert_close(x.values[0], step, 1e-14);
+    assert_eq!(common::bits(x.status()), [0, 1, 0]);
+    assert_close(x.values()[0], step, 1e-14);
 }
 
 #[test]

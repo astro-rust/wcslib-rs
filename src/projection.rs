@@ -18,13 +18,13 @@
 //!
 //! // The native pole is the tangent point. One degree away from it:
 //! let plane = projection.native_to_plane(&[[90.0, 89.0]])?;
-//! assert_eq!(plane.status, [0]);
-//! assert!((plane.coords[0][0] - 1.0_f64.to_radians().tan().to_degrees()).abs() < 1e-12);
+//! assert!(plane.all_valid());
+//! assert!((plane.values()[0][0] - 1.0_f64.to_radians().tan().to_degrees()).abs() < 1e-12);
 //!
 //! // The other hemisphere has no image in a gnomonic projection.
 //! let plane = projection.native_to_plane(&[[0.0, -10.0]])?;
-//! assert_eq!(plane.status, [1]);
-//! assert!(plane.coords[0][0].is_nan());
+//! assert!(!plane.status()[0].is_valid());
+//! assert!(plane.values()[0][0].is_nan());
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -50,7 +50,7 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::str::FromStr;
 
-use crate::coordinates::Points;
+use crate::coordinates::{Points, Status};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
 use crate::wcs::Wcs;
@@ -589,7 +589,8 @@ impl Projection {
     #[doc(alias = "prjx2s")]
     pub fn plane_to_native(&self, plane: &[[f64; 2]]) -> Result<Points, Error> {
         let mut points = Points::new(plane.len());
-        self.plane_to_native_into(plane, &mut points.coords, &mut points.status)?;
+        let (values, status) = points.slices();
+        self.plane_to_native_into(plane, values, status)?;
         Ok(points)
     }
 
@@ -602,7 +603,7 @@ impl Projection {
         &self,
         plane: &[[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(true, plane, native, status)
     }
@@ -624,7 +625,8 @@ impl Projection {
     #[doc(alias = "prjs2x")]
     pub fn native_to_plane(&self, native: &[[f64; 2]]) -> Result<Points, Error> {
         let mut points = Points::new(native.len());
-        self.native_to_plane_into(native, &mut points.coords, &mut points.status)?;
+        let (values, status) = points.slices();
+        self.native_to_plane_into(native, values, status)?;
         Ok(points)
     }
 
@@ -637,7 +639,7 @@ impl Projection {
         &self,
         native: &[[f64; 2]],
         plane: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(false, native, plane, status)
     }
@@ -647,7 +649,7 @@ impl Projection {
         to_native: bool,
         input: &[[f64; 2]],
         output: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         if output.len() != input.len() || status.len() != input.len() {
             return Err(Error::InvalidArgument(
@@ -682,8 +684,8 @@ impl Projection {
             }
             for (((input, output), status), stat) in input.iter().zip(output).zip(status).zip(stat)
             {
-                *status = u32::from(stat != 0 || !is_finite(input) || !is_finite(output));
-                if *status != 0 {
+                *status = point_status(input, output, stat);
+                if !status.is_valid() {
                     *output = [f64::NAN; 2];
                 }
             }
@@ -750,6 +752,18 @@ impl fmt::Debug for Projection {
 /// Whether both coordinates are finite.
 pub(crate) fn is_finite(point: &[f64; 2]) -> bool {
     point[0].is_finite() && point[1].is_finite()
+}
+
+/// Status of a transformed point. WCSLIB rejects points as a whole.
+pub(crate) fn point_status(input: &[f64; 2], output: &[f64; 2], stat: c_int) -> Status {
+    let status = Status::of_input(input);
+    if !status.is_valid() {
+        status
+    } else if stat != 0 {
+        Status::from_wcslib(0b11)
+    } else {
+        Status::of_output(output)
+    }
 }
 
 /// Copy `input`, with zeros for points that are not finite. The caller marks

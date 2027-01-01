@@ -20,9 +20,9 @@
 //! // Four wavelengths in m at the positions 1 to 4.
 //! let table = Tabular::new(&[TableAxis::new(4)], &[0.21, 2e-6, 5e-7, 1e-9])?;
 //! let world = table.intermediate_to_world(&[1.0, 2.5])?;
-//! assert_eq!(world.status, [0, 0]);
-//! assert_eq!(world.coords[0], 0.21);
-//! assert!((world.coords[1] - 1.25e-6).abs() < 1e-18);
+//! assert!(world.all_valid());
+//! assert_eq!(world.values()[0], 0.21);
+//! assert!((world.values()[1] - 1.25e-6).abs() < 1e-18);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 //!
@@ -60,7 +60,7 @@
 //!     })
 //! })?;
 //! let world = wcs.pixel_to_world(&[2.5], PixelOrigin::FitsOneBased)?;
-//! assert!((world.coords[0] - 6.0e-7).abs() < 1e-18);
+//! assert!((world.values()[0] - 6.0e-7).abs() < 1e-18);
 //! # Ok(())
 //! # }
 //! ```
@@ -69,7 +69,7 @@ use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
-use crate::coordinates::Coordinates;
+use crate::coordinates::{Coordinates, Status};
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, ShimError};
 use crate::params::WcsParams;
@@ -176,7 +176,7 @@ impl Tabular {
     /// ];
     /// let table = Tabular::new(&axes, &coords)?;
     /// let world = table.intermediate_to_world(&[1.5, 77.0, 25.0])?;
-    /// assert_eq!(world.coords, [0.5, 77.0, 7.0]);
+    /// assert_eq!(world.values(), [0.5, 77.0, 7.0]);
     /// # Ok::<(), wcslib_rust::Error>(())
     /// ```
     ///
@@ -384,7 +384,7 @@ impl Tabular {
         &self,
         intermediate: &[f64],
         world: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(intermediate, world, status, false)
     }
@@ -399,17 +399,15 @@ impl Tabular {
         &self,
         world: &[f64],
         intermediate: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(world, intermediate, status, true)
     }
 
     fn allocate(&self, input: &[f64], inverse: bool) -> Result<Coordinates, Error> {
-        let mut output = Coordinates {
-            coords: vec![0.0; input.len()],
-            status: vec![0; input.len() / self.width],
-        };
-        self.transform(input, &mut output.coords, &mut output.status, inverse)?;
+        let mut output = Coordinates::new(input.len(), self.width);
+        let (values, status) = output.slices();
+        self.transform(input, values, status, inverse)?;
         Ok(output)
     }
 
@@ -417,7 +415,7 @@ impl Tabular {
         &self,
         input: &[f64],
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
         inverse: bool,
     ) -> Result<(), Error> {
         let width = self.width;
@@ -451,11 +449,10 @@ impl Tabular {
             let finite = &mut finite[..input.len()];
             finite.copy_from_slice(input);
             for (row, status) in finite.chunks_exact_mut(width).zip(status.iter_mut()) {
-                *status = map
-                    .iter()
-                    .filter(|&&element| !row[element].is_finite())
-                    .fold(0, |mask, &element| mask | 1 << element);
-                if *status != 0 {
+                // Elements of no axis may have any value.
+                let bits = Status::of_input(row).bits() & all;
+                *status = Status::from_input_bits(bits);
+                if !status.is_valid() {
                     row.fill(0.0);
                 }
             }
@@ -492,12 +489,12 @@ impl Tabular {
                 .zip(status.iter_mut())
                 .zip(&row_status)
             {
-                if *status == 0
+                if status.is_valid()
                     && (invalid != 0 || map.iter().any(|&element| !row[element].is_finite()))
                 {
-                    *status = all;
+                    *status = Status::from_wcslib(all);
                 }
-                if *status != 0 {
+                if !status.is_valid() {
                     row.fill(f64::NAN);
                 }
             }

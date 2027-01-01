@@ -19,9 +19,9 @@
 //! assert_eq!(celestial.lonpole(), 180.0);
 //!
 //! let points = celestial.plane_to_sky(&[[0.0, 0.0], [0.0, 1.0]])?;
-//! assert_eq!(points.status, [0, 0]);
-//! assert!((points.coords[0][0] - 83.6).abs() < 1e-12);
-//! assert!((points.coords[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
+//! assert!(points.all_valid());
+//! assert!((points.values()[0][0] - 83.6).abs() < 1e-12);
+//! assert!((points.values()[1][1] - (22.0 + 1.0_f64.to_radians().atan().to_degrees())).abs() < 1e-12);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
 
@@ -30,11 +30,12 @@ use std::ffi::{c_char, c_int};
 use std::fmt;
 use std::ptr::{self, NonNull};
 
+use crate::coordinates::{PointSteps, Status};
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, FIELD, ShimError};
 use crate::projection::{
     BoundsChecks, CHUNK, Projection, ProjectionBuilder, ProjectionCode, check_fiducial_point,
-    finite_points, is_finite,
+    finite_points, point_status,
 };
 use crate::sphere::EulerAngles;
 use crate::wcs::Wcs;
@@ -252,28 +253,6 @@ impl CelestialBuilder {
     }
 }
 
-/// Transformed points with their native coordinates and a status for each.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CelestialPoints {
-    /// Pairs in the order of the input, `[longitude, latitude]` on the sky or
-    /// `[x, y]` in the plane. Invalid points hold NaN.
-    pub coords: Vec<[f64; 2]>,
-    /// Native `[phi, theta]` of the points. Invalid points hold NaN.
-    pub native: Vec<[f64; 2]>,
-    /// 0 for a valid point, 1 for an invalid one.
-    pub status: Vec<u32>,
-}
-
-impl CelestialPoints {
-    fn new(len: usize) -> Self {
-        Self {
-            coords: vec![[0.0; 2]; len],
-            native: vec![[0.0; 2]; len],
-            status: vec![0; len],
-        }
-    }
-}
-
 /// A celestial coordinate transformation that is ready to use.
 ///
 /// Wraps `struct celprm`. See the [module documentation](self) for an
@@ -408,16 +387,12 @@ impl Celestial {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
-    /// points are reported in [`CelestialPoints::status`].
+    /// points are reported in [`PointSteps::status`].
     #[doc(alias = "celx2s")]
-    pub fn plane_to_sky(&self, plane: &[[f64; 2]]) -> Result<CelestialPoints, Error> {
-        let mut points = CelestialPoints::new(plane.len());
-        self.plane_to_sky_into(
-            plane,
-            &mut points.coords,
-            &mut points.native,
-            &mut points.status,
-        )?;
+    pub fn plane_to_sky(&self, plane: &[[f64; 2]]) -> Result<PointSteps, Error> {
+        let mut points = PointSteps::new(plane.len());
+        let (values, native, status) = points.slices();
+        self.plane_to_sky_into(plane, values, native, status)?;
         Ok(points)
     }
 
@@ -431,7 +406,7 @@ impl Celestial {
         plane: &[[f64; 2]],
         sky: &mut [[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(true, plane, sky, native, status)
     }
@@ -445,16 +420,12 @@ impl Celestial {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
-    /// points are reported in [`CelestialPoints::status`].
+    /// points are reported in [`PointSteps::status`].
     #[doc(alias = "cels2x")]
-    pub fn sky_to_plane(&self, sky: &[[f64; 2]]) -> Result<CelestialPoints, Error> {
-        let mut points = CelestialPoints::new(sky.len());
-        self.sky_to_plane_into(
-            sky,
-            &mut points.coords,
-            &mut points.native,
-            &mut points.status,
-        )?;
+    pub fn sky_to_plane(&self, sky: &[[f64; 2]]) -> Result<PointSteps, Error> {
+        let mut points = PointSteps::new(sky.len());
+        let (values, native, status) = points.slices();
+        self.sky_to_plane_into(sky, values, native, status)?;
         Ok(points)
     }
 
@@ -468,7 +439,7 @@ impl Celestial {
         sky: &[[f64; 2]],
         plane: &mut [[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.transform(false, sky, plane, native, status)
     }
@@ -479,7 +450,7 @@ impl Celestial {
         input: &[[f64; 2]],
         output: &mut [[f64; 2]],
         native: &mut [[f64; 2]],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         if [output.len(), native.len(), status.len()] != [input.len(); 3] {
             return Err(Error::InvalidArgument(
@@ -518,13 +489,12 @@ impl Celestial {
                 return Err(library_error(function, failure, error));
             }
             for (i, input) in input.iter().enumerate() {
-                let valid = stat[i] == 0
-                    && is_finite(input)
-                    && is_finite(&output[i])
-                    && (to_sky || input[1].abs() <= 90.0);
-                status[i] = u32::from(!valid);
+                status[i] = point_status(input, &output[i], stat[i]);
+                if !to_sky && status[i].is_valid() && input[1].abs() > 90.0 {
+                    status[i] = Status::latitude_out_of_range();
+                }
                 native[i] = [phi[i], theta[i]];
-                if !valid {
+                if !status[i].is_valid() {
                     output[i] = [f64::NAN; 2];
                     native[i] = [f64::NAN; 2];
                 }
@@ -650,7 +620,7 @@ impl Wcs {
     /// wcs.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC)?;
     /// assert_eq!(wcs.ctype(), ["GLON-TAN", "GLAT-TAN"]);
     /// let world = wcs.pixel_to_world(&[0.0, 0.0], PixelOrigin::FitsOneBased)?;
-    /// assert!(world.coords[1].abs() < 0.001);
+    /// assert!(world.values()[1].abs() < 0.001);
     /// # Ok(())
     /// # }
     /// ```

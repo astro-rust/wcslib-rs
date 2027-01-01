@@ -139,15 +139,12 @@ fn matches_astropy_wcs() {
                     }
                 }
                 compared_rows += count;
-                for (i, (actual, (want, mask))) in actual.into_iter().zip(expected).enumerate() {
+                for (i, (actual, (want, mask))) in actual.rows().zip(expected).enumerate() {
                     if mask != 0 {
-                        assert_eq!(
-                            actual,
-                            Err(CoordinateError::InvalidCoordinate {
-                                fits_axis_mask: mask
-                            }),
-                            "{name} {tag} row {i}"
-                        );
+                        let Err(CoordinateError::InvalidCoordinate { status }) = actual else {
+                            panic!("{name} {tag} row {i}: {actual:?}");
+                        };
+                        assert_eq!(status.bits(), mask, "{name} {tag} row {i}");
                         continue;
                     }
                     let actual =

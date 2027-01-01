@@ -29,8 +29,8 @@ fn assert_near(actual: &[f64], expected: &[f64], tolerance: f64) {
 
 fn world(wcs: &Wcs, pixels: &[f64]) -> Vec<f64> {
     let world = wcs.pixel_to_world(pixels, FITS).unwrap();
-    assert!(world.status.iter().all(|&status| status == 0));
-    world.coords
+    assert!(world.all_valid());
+    world.into_values()
 }
 
 fn kind(error: Error) -> ErrorKind {
@@ -182,7 +182,7 @@ fn celestial_is_the_sky_plane_of_a_cube() {
     );
     let all = world(&cube, &[1.0, 1.0, 3.0, 5.0]);
     let plane = sky.pixel_to_world(&[[3.0, 5.0]], FITS).unwrap();
-    assert_near(&plane[0].unwrap(), &[all[3], all[2]], 1e-12);
+    assert_near(&plane.get(0).unwrap().unwrap(), &[all[3], all[2]], 1e-12);
 
     let (rest, _) = cube.sub(&[AxisSelector::Spectral]).unwrap();
     assert!(matches!(rest.celestial(), Err(Error::UnsupportedHeader(_))));
@@ -252,9 +252,9 @@ fn bounds_checks_reject_the_far_side() {
     let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
     assert_eq!(wcs.bounds_checks(), BoundsChecks::ALL);
     let far = [0.0, -60.0];
-    assert_ne!(wcs.world_to_pixel(&far, FITS).unwrap().status, [0]);
+    assert!(!wcs.world_to_pixel(&far, FITS).unwrap().all_valid());
     wcs.set_bounds_checks(BoundsChecks::NONE);
-    assert_eq!(wcs.world_to_pixel(&far, FITS).unwrap().status, [0]);
+    assert!(wcs.world_to_pixel(&far, FITS).unwrap().all_valid());
 
     // A clone and the other operations keep the choice.
     assert_eq!(wcs.clone().bounds_checks(), BoundsChecks::NONE);
@@ -291,8 +291,8 @@ fn each_bounds_check_rejects_its_own_pixels() {
         for (checks, rejected) in [(BoundsChecks::NONE, false), (checks, true)] {
             wcs.set_bounds_checks(checks);
             assert_eq!(wcs.bounds_checks(), checks);
-            let status = wcs.pixel_to_world(&pixel, FITS).unwrap().status[0];
-            assert_eq!(status != 0, rejected, "{projection} {checks:?}");
+            let valid = wcs.pixel_to_world(&pixel, FITS).unwrap().all_valid();
+            assert_eq!(!valid, rejected, "{projection} {checks:?}");
         }
     }
 }
@@ -599,7 +599,7 @@ mod mixed {
                 for longitude in (-180..=180).step_by(15).map(f64::from) {
                     let world = [C / RESTFRQ, latitude, 0.0, longitude];
                     let exact = wcs.world_to_pixel(&world, FITS).unwrap();
-                    assert_eq!(exact.status, [0]);
+                    assert_eq!(common::bits(exact.status()), [0]);
                     let latitudes = [(latitude - 3.7).max(-90.0), (latitude + 7.2).min(90.0)];
                     let longitudes = [(longitude - 9.3).max(-180.0), (longitude + 4.1).min(180.0)];
                     for pixel_axis in [lng, lat] {
@@ -609,14 +609,14 @@ mod mixed {
                         ] {
                             let found = wcs
                                 .solve_mixed(
-                                    (pixel_axis, exact.coords[pixel_axis]),
+                                    (pixel_axis, exact.values()[pixel_axis]),
                                     known,
                                     &world,
                                     MixedSearch::new(span).step(1.0),
                                     FITS,
                                 )
                                 .unwrap_or_else(|error| panic!("{projection} {world:?}: {error}"));
-                            closes(&wcs, &found, pixel_axis, &exact.coords, &world, TOLERANCE);
+                            closes(&wcs, &found, pixel_axis, exact.values(), &world, TOLERANCE);
                             solved += 1;
                         }
                     }
@@ -642,7 +642,7 @@ mod mixed {
         let near = |a: f64, b: f64| (a - b).abs() <= tolerance;
         let same_world = near(found.world[1], world[1]) && near(found.world[3], world[3]);
         assert!(
-            near(again.coords[pixel_axis], exact[pixel_axis])
+            near(again.values()[pixel_axis], exact[pixel_axis])
                 || (same_world && near(found.pixel[other], exact[other])),
             "{:?} {world:?}: {found:?}",
             wcs.ctype()
@@ -706,7 +706,7 @@ mod mixed {
         let search = MixedSearch::new([20.0, -5.0]);
         let found = wcs
             .solve_mixed(
-                (1, target.coords[1]),
+                (1, target.values()[1]),
                 KnownCelestial::Longitude,
                 &[0.21, f64::NAN, -1990.0, 100.0],
                 search,
@@ -714,16 +714,12 @@ mod mixed {
             )
             .unwrap();
         assert_near(&found.world, &given, 1e-8);
-        assert_near(&found.pixel, &target.coords, 1e-8);
+        assert_near(&found.pixel, target.values(), 1e-8);
         let steps = wcs
             .world_to_pixel_steps(&found.world, PixelOrigin::ZeroBased)
             .unwrap();
-        assert_near(&found.intermediate, &steps.intermediate, 1e-10);
-        assert_near(
-            &[found.phi, found.theta],
-            &[steps.phi[0], steps.theta[0]],
-            1e-10,
-        );
+        assert_near(&found.intermediate, steps.intermediate(), 1e-10);
+        assert_near(&[found.phi, found.theta], &steps.native()[0], 1e-10);
     }
 
     #[test]
@@ -731,7 +727,7 @@ mod mixed {
         // Around the pole the first pixel coordinate is 30 sin(longitude).
         let header = "CTYPE1  = 'RA---ARC'\nCTYPE2  = 'DEC--ARC'\nCRVAL2  = 90.0\nLONPOLE = 0.0\n";
         let wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
-        let sign = wcs.world_to_pixel(&[90.0, 60.0], FITS).unwrap().coords[0] / 30.0;
+        let sign = wcs.world_to_pixel(&[90.0, 60.0], FITS).unwrap().values()[0] / 30.0;
         assert_near(&[sign.abs()], &[1.0], 1e-9);
         let solve = |search| {
             wcs.solve_mixed(

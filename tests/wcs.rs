@@ -5,7 +5,7 @@ mod common;
 use common::cards;
 use wcslib_rust::error::{ErrorKind, LibraryError};
 use wcslib_rust::keywords::{MatrixForm, PsCard, PvCard};
-use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Wcs, WcsParams};
+use wcslib_rust::{CelestialWcs, Error, PixelOrigin, Status, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 const ZERO: PixelOrigin = PixelOrigin::ZeroBased;
@@ -70,7 +70,7 @@ fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
         // Channel k is at 1420 MHz + (k - 2) * 0.5 MHz, Stokes plane s is s + 1.
         let mut pixels = Vec::new();
         let mut expected = Vec::new();
-        for (i, (pixel, world)) in (0_u8..=255).cycle().zip(sky_pixels.iter().zip(&sky)) {
+        for (i, (pixel, world)) in (0_u8..=255).cycle().zip(sky_pixels.iter().zip(sky.rows())) {
             let channel = f64::from(i);
             let plane = f64::from(i % 4);
             let [lon, lat] = world.unwrap();
@@ -78,14 +78,14 @@ fn cube_and_stokes_axes_agree_with_the_image_and_linear_axes() {
             expected.extend(&[lon, lat, 1.42e9 + (channel - 2.0) * 5e5, plane + 1.0][..naxis]);
         }
         let world = wcs.pixel_to_world(&pixels, ZERO).unwrap();
-        assert!(world.status.iter().all(|&status| status == 0));
-        for (row, expected) in world.coords.chunks(naxis).zip(expected.chunks(naxis)) {
+        assert!(world.all_valid());
+        for (row, expected) in world.values().chunks(naxis).zip(expected.chunks(naxis)) {
             assert_near(&row[..2], &expected[..2], 1e-12);
             assert_near(&row[2..], &expected[2..], 1e-6);
         }
-        let back = wcs.world_to_pixel(&world.coords, ZERO).unwrap();
-        assert!(back.status.iter().all(|&status| status == 0));
-        assert_near(&back.coords, &pixels, 1e-9);
+        let back = wcs.world_to_pixel(world.values(), ZERO).unwrap();
+        assert!(back.all_valid());
+        assert_near(back.values(), &pixels, 1e-9);
     }
 }
 
@@ -105,12 +105,12 @@ fn invalid_rows_hold_nan_and_keep_their_place() {
         pixels[row * 3 + 2] = f64::NAN;
     }
     let steps = wcs.pixel_to_world_steps(&pixels, FITS).unwrap();
-    for (row, &status) in steps.status.iter().enumerate() {
-        let coords = &steps.coords[row * 3..][..3];
+    for (row, &status) in steps.status().iter().enumerate() {
+        let coords = &steps.values()[row * 3..][..3];
         let values = [
-            steps.phi[row],
-            steps.theta[row],
-            steps.intermediate[row * 3],
+            steps.native()[row][0],
+            steps.native()[row][1],
+            steps.intermediate()[row * 3],
         ];
         let expected = if outside.contains(&row) {
             0b011
@@ -119,7 +119,7 @@ fn invalid_rows_hold_nan_and_keep_their_place() {
         } else {
             0
         };
-        assert_eq!(status, expected, "row {row}");
+        assert_eq!(status.bits(), expected, "row {row}");
         if expected == 0 {
             assert_near(coords, &[83.0, 22.0, 1.42e9], 1e-6);
             assert_near(&values[1..], &[90.0, 0.0], 1e-10);
@@ -130,17 +130,20 @@ fn invalid_rows_hold_nan_and_keep_their_place() {
 
     // The inverse goes through the same native coordinates.
     let forward = wcs.pixel_to_world_steps(&[140.0, 50.0, 3.0], FITS).unwrap();
-    let inverse = wcs.world_to_pixel_steps(&forward.coords, FITS).unwrap();
-    assert_near(&inverse.coords, &[140.0, 50.0, 3.0], 1e-9);
-    assert_near(&inverse.intermediate, &forward.intermediate, 1e-6);
-    assert_near(&inverse.phi, &forward.phi, 1e-9);
-    assert_near(&inverse.theta, &forward.theta, 1e-9);
-    assert!(forward.theta[0] < 89.9);
+    let inverse = wcs.world_to_pixel_steps(forward.values(), FITS).unwrap();
+    assert_near(inverse.values(), &[140.0, 50.0, 3.0], 1e-9);
+    assert_near(inverse.intermediate(), forward.intermediate(), 1e-6);
+    assert_near(
+        inverse.native().as_flattened(),
+        forward.native().as_flattened(),
+        1e-9,
+    );
+    assert!(forward.native()[0][1] < 89.9);
 
-    let (mut world, mut status) = ([0.0; 6], [9; 2]);
+    let (mut world, mut status) = ([0.0; 6], [Status::VALID; 2]);
     wcs.pixel_to_world_into(&pixels[..6], FITS, &mut world, &mut status)
         .unwrap();
-    assert_eq!(status, [0b011, 0b100]);
+    assert_eq!(common::bits(&status), [0b011, 0b100]);
     assert!(world.iter().all(|value| value.is_nan()));
     assert!(matches!(
         wcs.pixel_to_world_into(&pixels[..6], FITS, &mut world, &mut status[..1]),
@@ -150,7 +153,7 @@ fn invalid_rows_hold_nan_and_keep_their_place() {
         wcs.pixel_to_world(&pixels[..4], FITS),
         Err(Error::InvalidArgument(_))
     ));
-    assert!(wcs.pixel_to_world(&[], FITS).unwrap().coords.is_empty());
+    assert!(wcs.pixel_to_world(&[], FITS).unwrap().is_empty());
 }
 
 #[test]
@@ -185,15 +188,15 @@ fn parameters_and_header_describe_the_same_wcs() {
         // A copy repeats the setup and must not change the result.
         for wcs in [wcs.clone(), wcs] {
             let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
-            assert_eq!(world.status, [0; 3]);
-            assert_near(&world.coords, &expected.coords, 1e-12);
+            assert_eq!(common::bits(world.status()), [0; 3]);
+            assert_near(world.values(), expected.values(), 1e-12);
         }
     }
 
     for mut moved in [header.to_params().unwrap(), header.into_params()] {
         moved.set_crval(&[10.0, 22.0]).unwrap();
         let world = moved.set().unwrap().pixel_to_world(&pixels, FITS).unwrap();
-        for (row, original) in world.coords.chunks(2).zip(expected.coords.chunks(2)) {
+        for (row, original) in world.values().chunks(2).zip(expected.values().chunks(2)) {
             assert_near(row, &[original[0] - 73.0, original[1]], 1e-12);
         }
     }
@@ -282,7 +285,7 @@ fn defaults_are_those_of_a_header_without_the_keywords() {
         }
         let wcs = params.set().unwrap();
         let result = wcs.pixel_to_world(&[10.0, 20.0], FITS).unwrap();
-        assert_near(&result.coords, &world, 1e-12);
+        assert_near(result.values(), &world, 1e-12);
         assert_near(&[wcs.latpole()], &[latpole.unwrap_or(90.0)], 1e-12);
     }
 }
@@ -306,7 +309,7 @@ fn aips_velocity_codes_survive_a_copy() {
         for wcs in [wcs.clone(), wcs] {
             // 1 GHz * exp(10 * 0.1 GHz / 1 GHz)
             let world = wcs.pixel_to_world(&[10.0], FITS).unwrap();
-            assert_near(&world.coords, &[1e9 * 1_f64.exp()], 1e-3);
+            assert_near(world.values(), &[1e9 * 1_f64.exp()], 1e-3);
         }
     };
     check(spectral("FREQ-LOG", 0).unwrap());
@@ -351,10 +354,10 @@ fn rows_agree_with_single_points_in_every_projection() {
             let row = wcs.pixel_to_world(&pixels, FITS).unwrap();
             for (index, pixel) in pixels.chunks(2).enumerate() {
                 let point = wcs.pixel_to_world(pixel, FITS).unwrap();
-                assert_eq!(row.status[index], point.status[0], "{code} {pixel:?}");
-                if point.status[0] == 0 {
+                assert_eq!(row.status()[index], point.status()[0], "{code} {pixel:?}");
+                if point.all_valid() {
                     valid += 1;
-                    assert_near(&row.coords[index * 2..][..2], &point.coords, 1e-9);
+                    assert_near(&row.values()[index * 2..][..2], point.values(), 1e-9);
                 }
             }
         }
@@ -471,12 +474,16 @@ fn twcs_closure() {
             row[lat] = f64::from(latitude);
         }
         let pixel1 = wcs.world_to_pixel(&world1, FITS).unwrap();
-        let world2 = wcs.pixel_to_world(&pixel1.coords, FITS).unwrap();
-        let pixel2 = wcs.world_to_pixel(&world2.coords, FITS).unwrap();
-        for status in [&pixel1.status, &world2.status, &pixel2.status] {
-            assert!(status.iter().all(|&status| status == 0), "{latitude}");
+        let world2 = wcs.pixel_to_world(pixel1.values(), FITS).unwrap();
+        let pixel2 = wcs.world_to_pixel(world2.values(), FITS).unwrap();
+        for result in [&pixel1, &world2, &pixel2] {
+            assert!(result.all_valid(), "{latitude}");
         }
-        for (a, b) in pixel1.coords.chunks(NAXIS).zip(pixel2.coords.chunks(NAXIS)) {
+        for (a, b) in pixel1
+            .values()
+            .chunks(NAXIS)
+            .zip(pixel2.values().chunks(NAXIS))
+        {
             let residual = a
                 .iter()
                 .zip(b)

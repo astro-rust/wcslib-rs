@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect();
         let world: Vec<_> = wcs
             .pixel_to_world(&pixels, origin)?
-            .into_iter()
+            .rows()
             .collect::<Result<_, _>>()?;
         let back = wcs.world_to_pixel(&world, origin)?;
         let forward = measure(repeats, || {
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         let rows = (size * repeats) as f64;
         let [lon, lat] = world[size - 1];
-        let [x, y] = back[size - 1]?;
+        let [x, y] = back.values()[size - 1];
         println!(
             "{size} {repeats} {:.1} {:.1} {lon:.9} {lat:.9} {x:.9} {y:.9}",
             forward.as_secs_f64() * 1e9 / rows,

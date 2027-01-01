@@ -143,7 +143,7 @@ fn written_keywords_survive_the_setup_and_do_not_change_the_transform() {
     let expected = plain
         .pixel_to_world(&pixels, PixelOrigin::ZeroBased)
         .unwrap();
-    assert_eq!(expected.status, [0]);
+    assert_eq!(common::bits(expected.status()), [0]);
 
     // A group without values is the default. WCSLIB fills in the reference
     // time.

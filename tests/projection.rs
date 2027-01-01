@@ -1,8 +1,10 @@
 //! Map projections against WCSLIB's `tprj1.c` and against their formulas.
 
+mod common;
+
+use wcslib_rust::Error;
 use wcslib_rust::error::ErrorKind;
 use wcslib_rust::projection::{BoundsChecks, Projection, ProjectionBuilder, ProjectionCode};
-use wcslib_rust::{Error, Points};
 
 const DEGREE: f64 = 180.0 / std::f64::consts::PI;
 
@@ -81,13 +83,12 @@ fn closure_of_all_projections() {
         let projection = builder(case).build().unwrap();
 
         let native = grid(north, south);
-        let Points {
-            coords: plane,
-            status,
-        } = projection.native_to_plane(&native).unwrap();
-        assert!(status.iter().all(|&status| status == 0), "{code}");
-        let Points { coords: back, .. } = projection.plane_to_native(&plane).unwrap();
-        for (native, back) in native.iter().zip(&back) {
+        let points = projection.native_to_plane(&native).unwrap();
+        let plane = points.values();
+        assert!(points.all_valid(), "{code}");
+        let back = projection.plane_to_native(plane).unwrap();
+        let back = back.values();
+        for (native, back) in native.iter().zip(back) {
             let latitude = (native[1] - back[1]).abs();
             assert!(latitude <= tolerance, "{code} {native:?} {back:?}");
             if native[1].abs() != 90.0 {
@@ -107,16 +108,15 @@ fn closure_of_all_projections() {
             .iter()
             .flat_map(|&y| axis.iter().map(move |&x| [x, y]))
             .collect();
-        let Points {
-            coords: native,
-            status: inverse,
-        } = projection.plane_to_native(&plane).unwrap();
-        let Points {
-            coords: back,
-            status: forward,
-        } = projection.native_to_plane(&native).unwrap();
-        for (i, (plane, back)) in plane.iter().zip(&back).enumerate() {
-            assert_eq!((inverse[i], forward[i]), (0, 0), "{code} {plane:?}");
+        let points = projection.plane_to_native(&plane).unwrap();
+        let (native, inverse) = (points.values(), points.status());
+        let points = projection.native_to_plane(native).unwrap();
+        let (back, forward) = (points.values(), points.status());
+        for (i, (plane, back)) in plane.iter().zip(back).enumerate() {
+            assert!(
+                inverse[i].is_valid() && forward[i].is_valid(),
+                "{code} {plane:?}"
+            );
             let distance = (plane[0] - back[0]).hypot(plane[1] - back[1]);
             assert!(distance <= tolerance, "{code} {plane:?} {back:?}");
         }
@@ -163,8 +163,9 @@ fn plane_coordinates_follow_the_formulas() {
     ];
     for (code, formula) in formulas {
         let projection = Projection::new(code).unwrap();
-        let Points { coords: plane, .. } = projection.native_to_plane(&native).unwrap();
-        for (&native, plane) in native.iter().zip(&plane) {
+        let plane = projection.native_to_plane(&native).unwrap();
+        let plane = plane.values();
+        for (&native, plane) in native.iter().zip(plane) {
             let expected = formula(native);
             let distance = (plane[0] - expected[0]).hypot(plane[1] - expected[1]);
             assert!(distance < 1e-9, "{code} {native:?} {plane:?} {expected:?}");
@@ -223,19 +224,21 @@ fn radius_and_fiducial_point() {
     let native = grid(80, 50);
     for case in &CASES {
         let code = case.0;
-        let Points { coords: plane, .. } = builder(case)
+        let plane = builder(case)
             .build()
             .unwrap()
             .native_to_plane(&native)
             .unwrap();
+        let plane = plane.values();
         for (variant, scale) in [
             (builder(case).r0(100.0), 100.0 / DEGREE),
             (builder(case).fiducial_point([30.0, 60.0]), 1.0),
         ] {
             let projection = variant.build().unwrap();
             let [x0, y0] = projection.offset();
-            let Points { coords: moved, .. } = projection.native_to_plane(&native).unwrap();
-            for (plane, moved) in plane.iter().zip(&moved) {
+            let moved = projection.native_to_plane(&native).unwrap();
+            let moved = moved.values();
+            for (plane, moved) in plane.iter().zip(moved) {
                 let dx = moved[0] + x0 - plane[0] * scale;
                 let dy = moved[1] + y0 - plane[1] * scale;
                 assert!(dx.hypot(dy) < 1e-9, "{code} {plane:?} {moved:?}");
@@ -247,39 +250,46 @@ fn radius_and_fiducial_point() {
         .fiducial_point([30.0, 60.0])
         .build()
         .unwrap();
-    let Points { coords: origin, .. } = tan.native_to_plane(&[[30.0, 60.0]]).unwrap();
+    let origin = tan.native_to_plane(&[[30.0, 60.0]]).unwrap();
+    let origin = origin.values();
     assert!(origin[0][0].hypot(origin[0][1]) < 1e-12, "{origin:?}");
 }
 
 #[test]
 fn invalid_points_and_bounds() {
     let tan = Projection::new(ProjectionCode::Tan).unwrap();
-    let points = [[0.0, 60.0], [0.0, -60.0], [f64::NAN, 60.0], [10.0, 60.0]];
-    let Points {
-        coords: plane,
-        status,
-    } = tan.native_to_plane(&points).unwrap();
-    assert_eq!(status, [0, 1, 1, 0]);
+    let input = [[0.0, 60.0], [0.0, -60.0], [f64::NAN, 60.0], [10.0, 60.0]];
+    let points = tan.native_to_plane(&input).unwrap();
+    let (plane, status) = (points.values(), points.status());
+    assert_eq!(common::invalid(status), [0, 1, 1, 0]);
     assert!(plane[1].iter().chain(&plane[2]).all(|value| value.is_nan()));
     assert!(plane[3].iter().all(|value| value.is_finite()));
 
     // A copy has its own checks.
     let mut open = tan.clone();
     open.set_bounds(BoundsChecks::NONE);
-    assert_eq!(open.native_to_plane(&points).unwrap().status, [0, 0, 1, 0]);
-    assert_eq!(tan.native_to_plane(&points).unwrap().status, [0, 1, 1, 0]);
+    assert_eq!(
+        common::invalid(open.native_to_plane(&input).unwrap().status()),
+        [0, 0, 1, 0]
+    );
+    assert_eq!(
+        common::invalid(tan.native_to_plane(&input).unwrap().status()),
+        [0, 1, 1, 0]
+    );
 
     let mut car = Projection::new(ProjectionCode::Car).unwrap();
-    assert_eq!(car.plane_to_native(&[[200.0, 0.0]]).unwrap().status, [1]);
+    assert_eq!(
+        common::invalid(car.plane_to_native(&[[200.0, 0.0]]).unwrap().status()),
+        [1]
+    );
     car.set_bounds(BoundsChecks {
         native_range: false,
         ..BoundsChecks::ALL
     });
-    let Points {
-        coords: native,
-        status,
-    } = car.plane_to_native(&[[200.0, 0.0]]).unwrap();
-    assert_eq!((native[0], status[0]), ([200.0, 0.0], 0));
+    let points = car.plane_to_native(&[[200.0, 0.0]]).unwrap();
+    let (native, status) = (points.values(), points.status());
+    assert!(status[0].is_valid());
+    assert_eq!(native[0], [200.0, 0.0]);
 }
 
 #[test]

@@ -27,7 +27,10 @@ fn one_pixel_to_the_sky_and_back() -> Result<(), Error> {
 
     assert_near(&[ra, dec, x, y], &[83.0, 22.0, 127.5, 127.5], 1e-10);
     // A row of a batch works with the error of this crate too.
-    let [ra, _] = wcs.pixel_to_world(&[[127.5, 127.5]], ZERO)?[0]?;
+    let [ra, _] = wcs
+        .pixel_to_world(&[[127.5, 127.5]], ZERO)?
+        .get(0)
+        .unwrap()?;
     assert_near(&[ra], &[83.0], 1e-10);
     Ok(())
 }
@@ -118,14 +121,14 @@ fn distorted_images_agree_with_the_general_wcs() {
                 .collect();
             let world = wcs.pixel_to_world(pixels.as_flattened(), FITS).unwrap();
             let rows = sky.pixel_to_world(&pixels, FITS).unwrap();
-            let sky_rows: Vec<[f64; 2]> = rows.into_iter().map(Result::unwrap).collect();
+            let sky_rows: Vec<[f64; 2]> = rows.rows().map(Result::unwrap).collect();
             for (general, row) in world.rows().zip(&sky_rows) {
                 assert_eq!(&axes.map(|axis| general.unwrap()[axis]), row, "{name}");
             }
 
-            let back = wcs.world_to_pixel(&world.coords, FITS).unwrap();
+            let back = wcs.world_to_pixel(world.values(), FITS).unwrap();
             let rows = sky.world_to_pixel(&sky_rows, FITS).unwrap();
-            for ((general, row), pixel) in back.rows().zip(rows).zip(&pixels) {
+            for ((general, row), pixel) in back.rows().zip(rows.rows()).zip(&pixels) {
                 assert_eq!(general.unwrap(), row.unwrap(), "{name}");
                 assert_near(general.unwrap(), pixel, 1e-6);
             }
@@ -145,13 +148,15 @@ fn one_invalid_point_is_an_error() {
         .crval([22.0, 83.0])
         .build()
         .unwrap();
-    let invalid = |fits_axis_mask| {
-        Err(Error::Coordinate(CoordinateError::InvalidCoordinate {
-            fits_axis_mask,
-        }))
-    };
-    assert_eq!(wcs.pixel_to_world_one([90.0, 0.0], FITS), invalid(3));
-    assert_eq!(wcs.pixel_to_world_one([0.0, f64::NAN], FITS), invalid(2));
+    assert!(matches!(
+        wcs.pixel_to_world_one([90.0, 0.0], FITS),
+        Err(Error::Coordinate(CoordinateError::InvalidCoordinate { status }))
+            if status.axes().eq([0, 1])
+    ));
+    assert_eq!(
+        wcs.pixel_to_world_one([0.0, f64::NAN], FITS),
+        Err(Error::Coordinate(CoordinateError::NonFiniteInput))
+    );
     for result in [
         wcs.pixel_to_world_one([0.0; 3], FITS).err(),
         wcs.world_to_pixel_one([0.0; 1], FITS).err(),
@@ -163,14 +168,14 @@ fn one_invalid_point_is_an_error() {
     // The same errors as in the rows of a batch.
     let sky = CelestialWcs::try_from(wcs).unwrap();
     for world in [[83.0, 91.0], [f64::NAN, 0.0], [263.0, -22.0], [83.0, 22.0]] {
-        let row = sky.world_to_pixel(&[world], ZERO).unwrap()[0];
+        let row = sky.world_to_pixel(&[world], ZERO).unwrap().get(0).unwrap();
         assert_eq!(
             sky.world_to_pixel_one(world, ZERO),
             row.map_err(Error::from)
         );
     }
     for pixel in [[f64::NAN, 0.0], [0.0, f64::INFINITY], [90.0, 0.0]] {
-        let row = sky.pixel_to_world(&[pixel], ZERO).unwrap()[0];
+        let row = sky.pixel_to_world(&[pixel], ZERO).unwrap().get(0).unwrap();
         assert_eq!(
             sky.pixel_to_world_one(pixel, ZERO),
             row.map_err(Error::from)
@@ -210,7 +215,9 @@ fn celestial_wcs_takes_one_sky_position_per_pixel() {
     assert_eq!(
         linear
             .pixel_to_world(&[[2.0, 400.0], [90.0, 0.0], [100.0, 30.0]], FITS)
-            .unwrap(),
+            .unwrap()
+            .rows()
+            .collect::<Vec<_>>(),
         [Ok([400.0, 2.0]), Ok([0.0, 90.0]), beyond]
     );
     assert_eq!(

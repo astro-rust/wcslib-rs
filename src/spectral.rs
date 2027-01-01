@@ -23,7 +23,7 @@
 //!     RestValue::None,
 //!     &[line],
 //! )?;
-//! assert!((wavelength.values[0] - 0.21106).abs() < 1e-5);
+//! assert!((wavelength.values()[0] - 0.21106).abs() < 1e-5);
 //!
 //! // Optical velocities of a spectrum with channels of equal frequency width
 //! let axis = Spectral::new(
@@ -32,7 +32,7 @@
 //!     RestValue::Frequency(line),
 //! )?;
 //! let velocity = axis.intermediate_to_world(&[0.0, 5.0e3])?;
-//! assert!((velocity.values[0] - 1.0e6).abs() < 1e-6);
+//! assert!((velocity.values()[0] - 1.0e6).abs() < 1e-6);
 //! # Ok(())
 //! # }
 //! ```
@@ -45,9 +45,8 @@
 //!
 //! # Invalid elements
 //!
-//! Functions on slices return one status per element. It is 0 for a valid
-//! element. Otherwise the status is 1 and the value is NaN. An element is
-//! invalid if
+//! Functions on slices return [`Coordinates`] with one element per row. The
+//! value of an invalid element is NaN. An element is invalid if
 //!
 //! - the input is not finite,
 //! - WCSLIB rejects it, such as a frequency of zero converted to a wavelength,
@@ -57,10 +56,10 @@
 //! There is no check for physical meaning, as in WCSLIB. Negative frequencies
 //! and wavelengths are converted like positive ones. So are values that imply
 //! them: radio velocities above c, and redshifts below −1. The results have
-//! status 0 but no physical meaning.
+//! a valid status but no physical meaning.
 //!
 //! If a function that writes into slices returns an error, all values in them
-//! are NaN and every status is 1.
+//! are NaN and every status is invalid.
 //!
 //! # Wavelengths in air
 //!
@@ -89,6 +88,7 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 use std::str::FromStr;
 
+use crate::coordinates::{Coordinates, Status};
 use crate::error::{Error, ErrorKind, LibraryError};
 use crate::ffi::{self, ShimError};
 use crate::wcs::Wcs;
@@ -275,51 +275,28 @@ impl RestValue {
     }
 }
 
-/// Converted values with one status per element.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct AxisValues {
-    /// The values, NaN for invalid elements.
-    pub values: Vec<f64>,
-    /// 0 for a valid element, 1 for an invalid one.
-    pub status: Vec<u32>,
-}
-
-impl AxisValues {
-    pub(crate) fn zeros(len: usize) -> Self {
-        Self {
-            values: vec![0.0; len],
-            status: vec![0; len],
-        }
-    }
-
-    /// Whether every element is valid.
-    #[must_use]
-    pub fn all_valid(&self) -> bool {
-        self.status.iter().all(|&status| status == 0)
-    }
-}
-
 /// Run `call` and mark all elements as invalid if it fails.
 pub(crate) fn invalidate_on_error(
     output: &mut [f64],
-    status: &mut [u32],
-    call: impl FnOnce(&mut [f64], &mut [u32]) -> Result<(), Error>,
+    status: &mut [Status],
+    call: impl FnOnce(&mut [f64], &mut [Status]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let result = call(output, status);
     if result.is_err() {
         output.fill(f64::NAN);
-        status.fill(1);
+        status.fill(Status::from_wcslib(1));
     }
     result
 }
 
 /// Run `call` on chunks of at most [`CHUNK`] elements, and once for an empty
 /// input. Elements without a finite input or result are marked as invalid.
-/// `call` never sees an input that is not finite.
+/// `call` never sees an input that is not finite. Its last argument is WCSLIB's
+/// status of each element.
 pub(crate) fn transform(
     input: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
     mut call: impl FnMut(&[f64], &mut [f64], &mut [u32]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if output.len() != input.len() || status.len() != input.len() {
@@ -328,37 +305,44 @@ pub(crate) fn transform(
         ));
     }
     if input.is_empty() {
-        return call(input, output, status);
+        return call(input, output, &mut []);
     }
     let chunks = input
         .chunks(CHUNK)
         .zip(output.chunks_mut(CHUNK))
         .zip(status.chunks_mut(CHUNK));
     for ((input, output), status) in chunks {
+        let mut stat = [0; CHUNK];
+        let stat = &mut stat[..input.len()];
         if input.iter().all(|value| value.is_finite()) {
-            call(input, output, status)?;
-        } else {
+            call(input, output, stat)?;
+        } else if let Some(&finite) = input.iter().find(|value| value.is_finite()) {
             // Put a finite element of the chunk in place of the others.
-            if let Some(&finite) = input.iter().find(|value| value.is_finite()) {
-                let mut buffer = [finite; CHUNK];
-                for (target, &value) in buffer.iter_mut().zip(input) {
-                    if value.is_finite() {
-                        *target = value;
-                    }
+            let mut buffer = [finite; CHUNK];
+            for (target, &value) in buffer.iter_mut().zip(input) {
+                if value.is_finite() {
+                    *target = value;
                 }
-                call(&buffer[..input.len()], output, status)?;
             }
-            for (status, value) in status.iter_mut().zip(input) {
-                if !value.is_finite() {
-                    *status = 1;
-                }
+            call(&buffer[..input.len()], output, stat)?;
+        }
+        for (((input, output), status), &stat) in input.iter().zip(output).zip(status).zip(&*stat) {
+            *status = Status::of_input(&[*input]);
+            if status.is_valid() {
+                *status = Status::from_wcslib(u32::from(stat != 0));
+            }
+            if status.is_valid() {
+                *status = Status::of_output(&[*output]);
+            }
+            if !status.is_valid() {
+                *output = f64::NAN;
             }
         }
-        invalidate(output, status);
     }
     Ok(())
 }
 
+/// Mark results that are not finite, and remove values that are marked.
 fn invalidate(values: &mut [f64], status: &mut [u32]) {
     for (value, status) in values.iter_mut().zip(status) {
         if *status != 0 || !value.is_finite() {
@@ -429,7 +413,7 @@ fn direct(from: SpectralVariable, to: SpectralVariable) -> Option<usize> {
 ///     RestValue::Wavelength(656.46e-9),
 ///     &[700.0e-9],
 /// )?;
-/// assert!((redshift.values[0] - 0.06632).abs() < 1e-5);
+/// assert!((redshift.values()[0] - 0.06632).abs() < 1e-5);
 /// # Ok::<(), wcslib_rust::Error>(())
 /// ```
 ///
@@ -468,16 +452,10 @@ pub fn convert(
     to: SpectralVariable,
     rest: RestValue,
     values: &[f64],
-) -> Result<AxisValues, Error> {
-    let mut output = AxisValues::zeros(values.len());
-    convert_into(
-        from,
-        to,
-        rest,
-        values,
-        &mut output.values,
-        &mut output.status,
-    )?;
+) -> Result<Coordinates, Error> {
+    let mut output = Coordinates::new(values.len(), 1);
+    let (converted, status) = output.slices();
+    convert_into(from, to, rest, values, converted, status)?;
     Ok(output)
 }
 
@@ -486,14 +464,14 @@ pub fn convert(
 /// # Errors
 ///
 /// As [`convert`], and [`Error::InvalidArgument`] if the slices differ in
-/// length. After an error the output holds NaN and every status is 1.
+/// length. After an error the output holds NaN and every status is invalid.
 pub fn convert_into(
     from: SpectralVariable,
     to: SpectralVariable,
     rest: RestValue,
     values: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
 ) -> Result<(), Error> {
     invalidate_on_error(output, status, |output, status| {
         convert_chain(from, to, rest, values, output, status)
@@ -506,7 +484,7 @@ fn convert_chain(
     rest: RestValue,
     values: &[f64],
     output: &mut [f64],
-    status: &mut [u32],
+    status: &mut [Status],
 ) -> Result<(), Error> {
     ffi::init()?;
     let (restfrq, restwav) = match rest.keywords()? {
@@ -1320,9 +1298,9 @@ impl Default for GrismParameters {
 /// let axis = Spectral::with_grism("AWAV-GRA".parse()?, 7245.2e-10, RestValue::None, grism)?;
 /// let x = 2.956e-10 * (1.0 - 719.8); // pixel 1
 /// let wavelength = axis.intermediate_to_world(&[x])?;
-/// assert_eq!(wavelength.status, [0]);
+/// assert!(wavelength.all_valid());
 /// // A linear axis would give 512.0 nm.
-/// assert!((wavelength.values[0] - 529.834e-9).abs() < 1e-12);
+/// assert!((wavelength.values()[0] - 529.834e-9).abs() < 1e-12);
 /// # Ok::<(), wcslib_rust::Error>(())
 /// ```
 #[doc(alias = "spcprm")]
@@ -1472,9 +1450,10 @@ impl Spectral {
     /// Returns [`Error::Library`] if WCSLIB rejects the whole call. Invalid
     /// elements are reported in the status.
     #[doc(alias = "spcx2s")]
-    pub fn intermediate_to_world(&self, x: &[f64]) -> Result<AxisValues, Error> {
-        let mut output = AxisValues::zeros(x.len());
-        self.intermediate_to_world_into(x, &mut output.values, &mut output.status)?;
+    pub fn intermediate_to_world(&self, x: &[f64]) -> Result<Coordinates, Error> {
+        let mut output = Coordinates::new(x.len(), 1);
+        let (values, status) = output.slices();
+        self.intermediate_to_world_into(x, values, status)?;
         Ok(output)
     }
 
@@ -1485,12 +1464,12 @@ impl Spectral {
     ///
     /// As [`Spectral::intermediate_to_world`], and
     /// [`Error::InvalidArgument`] if the slices differ in length. After an
-    /// error the output holds NaN and every status is 1.
+    /// error the output holds NaN and every status is invalid.
     pub fn intermediate_to_world_into(
         &self,
         x: &[f64],
         world: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.run("spcx2s", native::wcsr_spcx2s, x, world, status)
     }
@@ -1503,9 +1482,10 @@ impl Spectral {
     ///
     /// As [`Spectral::intermediate_to_world`].
     #[doc(alias = "spcs2x")]
-    pub fn world_to_intermediate(&self, world: &[f64]) -> Result<AxisValues, Error> {
-        let mut output = AxisValues::zeros(world.len());
-        self.world_to_intermediate_into(world, &mut output.values, &mut output.status)?;
+    pub fn world_to_intermediate(&self, world: &[f64]) -> Result<Coordinates, Error> {
+        let mut output = Coordinates::new(world.len(), 1);
+        let (values, status) = output.slices();
+        self.world_to_intermediate_into(world, values, status)?;
         Ok(output)
     }
 
@@ -1519,7 +1499,7 @@ impl Spectral {
         &self,
         world: &[f64],
         x: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         self.run("spcs2x", native::wcsr_spcs2x, world, x, status)
     }
@@ -1530,7 +1510,7 @@ impl Spectral {
         call: native::Transform,
         input: &[f64],
         output: &mut [f64],
-        status: &mut [u32],
+        status: &mut [Status],
     ) -> Result<(), Error> {
         let axis = self.native.as_ptr();
         let call = |input: &[f64], output: &mut [f64], stat: &mut [u32]| {
@@ -1619,7 +1599,7 @@ impl Wcs {
     ///
     /// Pixels keep their physical meaning: an axis that is linear in
     /// frequency stays so, and WCSLIB chooses the algorithm code of the new
-    /// [`ctype`](WcsParams::ctype) to match, such as `VOPT-F2W`. The unit
+    /// [`ctype`](crate::WcsParams::ctype) to match, such as `VOPT-F2W`. The unit
     /// becomes the SI unit of the new variable. `SPECSYS`, `RESTFRQ` and
     /// `RESTWAV` stay the same.
     ///
@@ -1638,7 +1618,7 @@ impl Wcs {
     /// wcs.translate_spectral(SpectralVariable::VacuumWavelength)?;
     /// assert_eq!(wcs.ctype(), ["WAVE-F2W"]);
     /// let wave = wcs.pixel_to_world(&[0.0], PixelOrigin::FitsOneBased)?;
-    /// assert!((wave.coords[0] - 299_792_458.0 / 1.42e9).abs() < 1e-12);
+    /// assert!((wave.values()[0] - 299_792_458.0 / 1.42e9).abs() < 1e-12);
     /// # Ok(())
     /// # }
     /// ```

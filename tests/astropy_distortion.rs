@@ -72,18 +72,15 @@ fn sip_matches_astropy() {
         let inverse = wcs
             .world_to_pixel(&world, PixelOrigin::FitsOneBased)
             .unwrap();
-        assert!(
-            ours.status.iter().chain(&inverse.status).all(|&s| s == 0),
-            "{name}"
-        );
+        assert!(ours.all_valid() && inverse.all_valid(), "{name}");
         let largest = |a: &[f64], b: &[f64]| {
             a.iter()
                 .zip(b)
                 .map(|(a, b)| (a - b).abs())
                 .fold(0.0, f64::max)
         };
-        let sky = largest(&ours.coords, &world);
-        let pixel = largest(&inverse.coords, &back);
+        let sky = largest(ours.values(), &world);
+        let pixel = largest(inverse.values(), &back);
         println!("{name}: {rows} pixels, sky {sky:.1e} deg, pixel {pixel:.1e}");
         if sky > SKY_TOLERANCE_DEG || pixel > PIXEL_TOLERANCE {
             failures.push(name);

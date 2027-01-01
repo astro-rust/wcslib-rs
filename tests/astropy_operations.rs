@@ -131,14 +131,14 @@ fn operations_match_astropy() {
                 }
                 let (pixels, world) = expected.split_at(expected.len() / 2);
                 let actual = sub.pixel_to_world(pixels, FITS).unwrap();
-                assert_near(&actual.coords, world, RELATIVE_TOLERANCE, operation);
+                assert_near(actual.values(), world, RELATIVE_TOLERANCE, operation);
                 if words[1] == "celestial" {
                     let sky = wcs.celestial().unwrap();
                     let (pixels, _) = pixels.as_chunks::<2>();
                     for (row, world) in sky
                         .pixel_to_world(pixels, FITS)
                         .unwrap()
-                        .iter()
+                        .rows()
                         .zip(world.chunks(2))
                     {
                         assert_near(&row.unwrap(), world, RELATIVE_TOLERANCE, operation);
@@ -162,7 +162,7 @@ fn operations_match_astropy() {
                     .flat_map(|i| [1.0, f64::from(1 + 20 * i), 3.0, 1.0])
                     .collect();
                 let actual = wcs.pixel_to_world(&pixels, FITS).unwrap();
-                assert_near(&actual.coords, &expected, RELATIVE_TOLERANCE, operation);
+                assert_near(actual.values(), &expected, RELATIVE_TOLERANCE, operation);
             }
             "bounds" => {
                 wcs.set_bounds_checks(match words[1] {
@@ -171,7 +171,7 @@ fn operations_match_astropy() {
                 });
                 let sky = [10.0, 80.0, 10.0, 0.0, 10.0, -50.0];
                 let actual = wcs.world_to_pixel(&sky, FITS).unwrap();
-                assert_near(&actual.coords, &expected, RELATIVE_TOLERANCE, operation);
+                assert_near(actual.values(), &expected, RELATIVE_TOLERANCE, operation);
             }
             other => panic!("unknown operation {other}"),
         }

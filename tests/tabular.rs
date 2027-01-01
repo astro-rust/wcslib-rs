@@ -13,12 +13,12 @@ const TOLERANCE: f64 = 1e-8;
 
 fn assert_closes(table: &Tabular, x: &[f64]) -> Vec<f64> {
     let world = table.intermediate_to_world(x).unwrap();
-    let back = table.world_to_intermediate(&world.coords).unwrap();
-    assert!(world.status.iter().chain(&back.status).all(|&s| s == 0));
-    for (x, back) in x.iter().zip(&back.coords) {
+    let back = table.world_to_intermediate(world.values()).unwrap();
+    assert!(world.all_valid() && back.all_valid());
+    for (x, back) in x.iter().zip(back.values()) {
         assert!((x - back).abs() <= TOLERANCE, "{x} became {back}");
     }
-    world.coords
+    world.into_values()
 }
 
 // First part of ttab1.c.
@@ -39,12 +39,12 @@ fn one_axis_without_index_closes() {
     }
 
     let world = table.intermediate_to_world(&[0.0, 11.0, 1.0]).unwrap();
-    assert_eq!(world.status, [1, 1, 0]);
-    assert!(world.coords[0].is_nan() && world.coords[1].is_nan());
+    assert_eq!(common::bits(world.status()), [1, 1, 0]);
+    assert!(world.values()[0].is_nan() && world.values()[1].is_nan());
     let x = table
         .world_to_intermediate(&[0.0, 200.0, f64::NAN])
         .unwrap();
-    assert_eq!(x.status, [1, 1, 1]);
+    assert_eq!(common::bits(x.status()), [1, 1, 1]);
 }
 
 // Second part of ttab1.c: the table of WCS Paper III, section 6.2.3.
@@ -73,7 +73,7 @@ fn one_axis_with_index() {
     ];
     let x = pixels.map(|pixel| pixel - 0.5);
     let world = table.intermediate_to_world(&x).unwrap();
-    for (x, world) in x.iter().zip(&world.coords) {
+    for (x, world) in x.iter().zip(world.values()) {
         let bin = 2 * *x as usize;
         let expected = TIME_COORDS[bin] + x.fract() * (TIME_COORDS[bin + 1] - TIME_COORDS[bin]);
         assert!((world - expected).abs() < 1e-9);
@@ -90,7 +90,7 @@ fn indexed_tables_extrapolate_and_handle_constant_intervals() {
     let bins = [TableAxis::with_index([1.0, 2.0, 2.0, 3.0])];
     let table = Tabular::new(&bins, &[5.0, 6.0, 7.0, 7.0]).unwrap();
     let x = table.world_to_intermediate(&[7.0]).unwrap();
-    assert_eq!((x.coords, x.status), (vec![2.0], vec![0]));
+    assert_eq!(x.get(0), Some(Ok(&[2.0][..])));
 }
 
 // Third part of ttab1.c.
@@ -119,12 +119,12 @@ fn two_axes_with_index_close() {
 
     let outside = [-5.0, 1.0, 0.0, 0.0, 31.0, 1.0, 0.0, 17.0];
     let world = table.intermediate_to_world(&outside).unwrap();
-    assert_eq!(world.status, [3; 4]);
+    assert_eq!(common::bits(world.status()), [3; 4]);
     let outside = [-1.0, 0.0, 0.0, -2.0, 4.0, 0.0, 0.0, 1.0];
     let x = table.world_to_intermediate(&outside).unwrap();
-    assert_eq!(x.status, [3; 4]);
+    assert_eq!(common::bits(x.status()), [3; 4]);
     let x = table.world_to_intermediate(&[f64::NAN, 0.0]).unwrap();
-    assert_eq!(x.status, [1]);
+    assert_eq!(common::bits(x.status()), [1]);
 }
 
 // More rows than one call into WCSLIB takes.
@@ -135,11 +135,11 @@ fn large_batches_keep_their_order() {
     x[4500] = 9.0;
     x[4600] = f64::NAN;
     let world = table.intermediate_to_world(&x).unwrap();
-    for (row, (x, world_x)) in x.iter().zip(&world.coords).enumerate() {
+    for (row, (x, world_x)) in x.iter().zip(world.values()).enumerate() {
         if row == 4500 || row == 4600 {
-            assert!(world.status[row] == 1 && world_x.is_nan());
+            assert!(world.status()[row].bits() == 1 && world_x.is_nan());
         } else {
-            assert_eq!(world.status[row], 0);
+            assert!(world.status()[row].is_valid());
             assert!((world_x - 10.0 * x).abs() < 1e-12);
         }
     }
@@ -167,7 +167,7 @@ fn tables_copy_and_compare() {
 
     // Moves in x at element 1 change world element 0 along the first axis.
     let world = copy.intermediate_to_world(&[1.0, 0.5]).unwrap();
-    assert_eq!((world.coords, world.status), (vec![0.0, 0.5], vec![0]));
+    assert_eq!(world.get(0), Some(Ok(&[0.0, 0.5][..])));
 }
 
 #[test]
@@ -333,10 +333,11 @@ mod header {
             let world = wcs
                 .pixel_to_world(pixel, PixelOrigin::FitsOneBased)
                 .unwrap();
-            assert_eq!(world.status, [0]);
+            assert_eq!(common::bits(world.status()), [0]);
             // Half a unit of the last printed digit.
             let tolerance = [5e-4, 5e-4, 5e-6 * expected[2], 5e-6];
-            for ((value, expected), tolerance) in world.coords.iter().zip(expected).zip(tolerance) {
+            for ((value, expected), tolerance) in world.values().iter().zip(expected).zip(tolerance)
+            {
                 assert!(
                     (value - expected).abs() <= 1.001 * tolerance,
                     "{line}: {value}"
@@ -352,13 +353,13 @@ mod header {
             .pixel_to_world(&pixel, PixelOrigin::FitsOneBased)
             .unwrap();
         let back = wcs
-            .world_to_pixel(&world.coords, PixelOrigin::FitsOneBased)
+            .world_to_pixel(world.values(), PixelOrigin::FitsOneBased)
             .unwrap();
-        assert_eq!(back.status, [0]);
+        assert_eq!(common::bits(back.status()), [0]);
         let again = wcs
-            .pixel_to_world(&back.coords, PixelOrigin::FitsOneBased)
+            .pixel_to_world(back.values(), PixelOrigin::FitsOneBased)
             .unwrap();
-        for (first, second) in world.coords.iter().zip(&again.coords) {
+        for (first, second) in world.values().iter().zip(again.values()) {
             assert!((first - second).abs() < 1e-8);
         }
 
@@ -439,17 +440,17 @@ PS1_1A  = 'WAVELENGTH'";
         let world = wcs
             .pixel_to_world(&pixel, PixelOrigin::FitsOneBased)
             .unwrap();
-        assert_eq!(world.coords, [42.5, -5.0, 3.0e9]);
+        assert_eq!(world.values(), [42.5, -5.0, 3.0e9]);
         let back = wcs
-            .world_to_pixel(&world.coords, PixelOrigin::FitsOneBased)
+            .world_to_pixel(world.values(), PixelOrigin::FitsOneBased)
             .unwrap();
-        for (pixel, back) in pixel.iter().zip(back.coords) {
+        for (pixel, back) in pixel.iter().zip(back.values()) {
             assert!((pixel - back).abs() < 1e-8);
         }
         let outside = wcs
             .pixel_to_world(&[3.0, 5.5, 25.0, 1.0, 5.5, 45.0], PixelOrigin::FitsOneBased)
             .unwrap();
-        assert_eq!(outside.status, [0b011, 0b100]);
+        assert_eq!(common::bits(outside.status()), [0b011, 0b100]);
 
         let alternate = WcsHeader::parse(&cards(TWO_TABLES), &ParseOptions::default())
             .unwrap()
@@ -475,7 +476,7 @@ PS1_1A  = 'WAVELENGTH'";
             let world = wcs
                 .pixel_to_world(&[1.0], PixelOrigin::FitsOneBased)
                 .unwrap();
-            (world.coords[0], wcs)
+            (world.values()[0], wcs)
         };
         let (value, wcs) = world(wave_table());
         assert_eq!(value, 10.0);
@@ -563,7 +564,7 @@ PS1_1A  = 'WAVELENGTH'";
         let world = wcs
             .pixel_to_world(&[1.5], PixelOrigin::FitsOneBased)
             .unwrap();
-        assert_eq!(world.coords, [2.0]);
+        assert_eq!(world.values(), [2.0]);
     }
 
     /// Deterministic random numbers below `limit`.
@@ -659,7 +660,7 @@ PS1_1A  = 'WAVELENGTH'";
             for value in [-1.0, 0.3, 0.9, 1.5, 2.0, 4.4, 1e300, f64::NAN] {
                 let pixel = vec![value; naxis];
                 if let Ok(world) = wcs.pixel_to_world(&pixel, PixelOrigin::FitsOneBased) {
-                    let _ = wcs.world_to_pixel(&world.coords, PixelOrigin::FitsOneBased);
+                    let _ = wcs.world_to_pixel(world.values(), PixelOrigin::FitsOneBased);
                 }
                 let _ = wcs.world_to_pixel(&pixel, PixelOrigin::FitsOneBased);
             }

@@ -134,7 +134,7 @@ fn assert_same_transform(wcs: &Wcs, copy: &Wcs) {
     let world = wcs
         .pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
         .unwrap();
-    assert_eq!(world.status, [0; 3]);
+    assert_eq!(common::bits(world.status()), [0; 3]);
     assert_eq!(
         copy.pixel_to_world(&pixels, PixelOrigin::FitsOneBased)
             .unwrap(),

@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{:>8} {:>8} {:>13} {:>13}",
         "x [px]", "y [px]", "RA [deg]", "Dec [deg]"
     );
-    for ([x, y], row) in pixels.into_iter().zip(sky) {
+    for ([x, y], row) in pixels.into_iter().zip(sky.rows()) {
         match row {
             Ok([ra, dec]) => println!("{x:8.1} {y:8.1} {ra:13.6} {dec:13.6}"),
             Err(error) => println!("{x:8.1} {y:8.1} {error}"),

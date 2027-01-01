@@ -1,5 +1,7 @@
 //! The linear transformation alone. Ported from WCSLIB's `C/test/tlin.c`.
 
+mod common;
+
 use wcslib_rust::distortion::Domain;
 use wcslib_rust::error::{ErrorKind, LibraryError};
 use wcslib_rust::linear::Linear;
@@ -32,8 +34,8 @@ fn five_axes_match_the_matrix_and_close() {
         19.0, 57.0, 2.0, 15.0, 42.0,
     ];
     let world = linear.pixel_to_intermediate(&pixels, FITS).unwrap();
-    assert_eq!(world.status, [0, 0]);
-    for (pixel, world) in pixels.chunks(5).zip(world.coords.chunks(5)) {
+    assert_eq!(common::bits(world.status()), [0, 0]);
+    for (pixel, world) in pixels.chunks(5).zip(world.values().chunks(5)) {
         let offset: Vec<f64> = pixel
             .iter()
             .zip(linear.crpix())
@@ -49,8 +51,8 @@ fn five_axes_match_the_matrix_and_close() {
             assert!((world - linear.cdelt()[axis] * sum).abs() < 1e-12);
         }
     }
-    let closure = linear.intermediate_to_pixel(&world.coords, FITS).unwrap();
-    for (pixel, closed) in pixels.iter().zip(&closure.coords) {
+    let closure = linear.intermediate_to_pixel(world.values(), FITS).unwrap();
+    for (pixel, closed) in pixels.iter().zip(closure.values()) {
         assert!((pixel - closed).abs() <= CLOSURE, "{pixel} {closed}");
     }
 
@@ -63,8 +65,8 @@ fn five_axes_match_the_matrix_and_close() {
         .join()
         .unwrap()
         .unwrap();
-    for row in again.coords.chunks(10) {
-        for (actual, expected) in row.iter().zip(&world.coords) {
+    for row in again.values().chunks(10) {
+        for (actual, expected) in row.iter().zip(world.values()) {
             assert!((actual - expected).abs() < 1e-12);
         }
     }
@@ -76,9 +78,9 @@ fn non_finite_rows_are_flagged_alone() {
     let world = linear
         .pixel_to_intermediate(&[2.0, 2.0, f64::NAN, 2.0, 2.0, f64::INFINITY], FITS)
         .unwrap();
-    assert_eq!(world.status, [0, 1, 2]);
-    assert_eq!(world.coords[..2], [2.0, 3.0]);
-    assert!(world.coords[2..].iter().all(|value| value.is_nan()));
+    assert_eq!(common::bits(world.status()), [0, 1, 2]);
+    assert_eq!(world.values()[..2], [2.0, 3.0]);
+    assert!(world.values()[2..].iter().all(|value| value.is_nan()));
 
     let statistics = linear
         .distortion_statistics(&[Domain::new(1.0, 9.0); 2], FITS)

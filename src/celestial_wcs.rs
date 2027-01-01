@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use crate::coordinates::PixelOrigin;
-use crate::error::{CoordinateError, Error};
+use crate::coordinates::{PixelOrigin, Points, Status};
+use crate::error::Error;
 use crate::header::parser::header_constructors;
 use crate::params::WcsParams;
 use crate::wcs::{Direction, Wcs};
@@ -12,14 +12,11 @@ const SMALL_BATCH: usize = 16;
 const MEDIUM_BATCH: usize = 128;
 const CHUNK: usize = 1024;
 
-/// A transformed pair, or the failure of that row.
-pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
-
 /// The WCS of a two-dimensional image of the sky.
 ///
 /// A [`Wcs`] with two axes, one celestial longitude and one latitude. World
 /// coordinates are `[longitude, latitude]` in degrees, whatever the order of
-/// the FITS axes, and every row has its own `Result`.
+/// the FITS axes, and every row has its own status.
 ///
 /// Distortions that WCSLIB reads from the header, such as SIP, TPV, TNX, ZPX
 /// and DSS, are part of the transformation.
@@ -27,7 +24,7 @@ pub type CoordinateResult = Result<[f64; 2], CoordinateError>;
 /// Axes without a projection, such as `RA` and `DEC` or `GLON` and `GLAT`,
 /// are accepted too. WCSLIB treats them as linear: the longitude is not wrapped
 /// to 360 degrees, and a pixel beyond a pole is a
-/// [`CoordinateError::LatitudeOutOfRange`].
+/// [`CoordinateError::LatitudeOutOfRange`](crate::error::CoordinateError::LatitudeOutOfRange).
 ///
 /// Older SCAMP files describe a TPV distortion with `PVi_m` cards but call the
 /// projection `TAN`. They are an [`Error::Library`] of `wcsset`, because TAN
@@ -85,9 +82,7 @@ impl CelestialWcs {
     /// Zero-based FITS axis indices for `[longitude, latitude]`, in that order.
     ///
     /// If `CTYPE1` is `DEC--TAN` and `CTYPE2` is `RA---TAN`, this returns
-    /// `[1, 0]`. For a raw world-to-pixel axis mask, test
-    /// `mask & (1 << index) != 0` using the index for the desired sky axis.
-    /// Pixel-to-world masks already use the input pixel order.
+    /// `[1, 0]`.
     pub fn celestial_axis_indices(&self) -> [usize; 2] {
         [self.longitude_axis, 1 - self.longitude_axis]
     }
@@ -118,15 +113,17 @@ impl CelestialWcs {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB fails the whole batch. Invalid
-    /// input or output coordinates are reported in the corresponding
-    /// [`CoordinateResult`].
+    /// input or output coordinates are reported in [`Points::status`].
     #[doc(alias = "wcsp2s")]
     pub fn pixel_to_world(
         &self,
         pixels: &[[f64; 2]],
         origin: PixelOrigin,
-    ) -> Result<Vec<CoordinateResult>, Error> {
-        self.transform(pixels, origin, false)
+    ) -> Result<Points, Error> {
+        let mut output = Points::new(pixels.len());
+        let (world, status) = output.slices();
+        self.transform(pixels, origin, false, world, status)?;
+        Ok(output)
     }
 
     /// Transform `[longitude_deg, latitude_deg]` to `[axis_1, axis_2]` pixels.
@@ -137,15 +134,46 @@ impl CelestialWcs {
     /// # Errors
     ///
     /// Returns [`Error::Library`] if WCSLIB fails the whole batch. Invalid
-    /// sky coordinates or transformed pixels are reported in the corresponding
-    /// [`CoordinateResult`].
+    /// sky coordinates or transformed pixels are reported in [`Points::status`].
     #[doc(alias = "wcss2p")]
-    pub fn world_to_pixel(
+    pub fn world_to_pixel(&self, world: &[[f64; 2]], origin: PixelOrigin) -> Result<Points, Error> {
+        let mut output = Points::new(world.len());
+        let (pixels, status) = output.slices();
+        self.transform(world, origin, true, pixels, status)?;
+        Ok(output)
+    }
+
+    /// As [`Self::pixel_to_world`], writing into slices of the caller.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::pixel_to_world`], and [`Error::InvalidArgument`] unless
+    /// all slices have the same length.
+    #[doc(alias = "wcsp2s")]
+    pub fn pixel_to_world_into(
+        &self,
+        pixels: &[[f64; 2]],
+        origin: PixelOrigin,
+        world: &mut [[f64; 2]],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        self.transform(pixels, origin, false, world, status)
+    }
+
+    /// As [`Self::world_to_pixel`], writing into slices of the caller.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::pixel_to_world_into`].
+    #[doc(alias = "wcss2p")]
+    pub fn world_to_pixel_into(
         &self,
         world: &[[f64; 2]],
         origin: PixelOrigin,
-    ) -> Result<Vec<CoordinateResult>, Error> {
-        self.transform(world, origin, true)
+        pixels: &mut [[f64; 2]],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        self.transform(world, origin, true, pixels, status)
     }
 
     /// Transform one pixel to `[longitude_deg, latitude_deg]`. Wraps `wcsp2s`.
@@ -163,11 +191,7 @@ impl CelestialWcs {
         pixel: [f64; 2],
         origin: PixelOrigin,
     ) -> Result<[f64; 2], Error> {
-        check_input(pixel, false)?;
-        let world = self.wcs.pixel_to_world_one(pixel, origin)?;
-        let world = self.celestial_axis_indices().map(|axis| world[axis]);
-        check_latitude(world)?;
-        Ok(world)
+        self.transform_one(pixel, origin, false)
     }
 
     /// Transform one `[longitude_deg, latitude_deg]` to a pixel. Wraps `wcss2p`.
@@ -185,10 +209,21 @@ impl CelestialWcs {
         world: [f64; 2],
         origin: PixelOrigin,
     ) -> Result<[f64; 2], Error> {
-        check_input(world, true)?;
-        // Swapping two axes is its own inverse.
-        let world = self.celestial_axis_indices().map(|axis| world[axis]);
-        self.wcs.world_to_pixel_one(world, origin)
+        self.transform_one(world, origin, true)
+    }
+
+    fn transform_one(
+        &self,
+        row: [f64; 2],
+        origin: PixelOrigin,
+        inverse: bool,
+    ) -> Result<[f64; 2], Error> {
+        let (mut value, mut status) = ([[0.0; 2]], [Status::VALID]);
+        self.transform(&[row], origin, inverse, &mut value, &mut status)?;
+        match status[0].error() {
+            None => Ok(value[0]),
+            Some(error) => Err(error.into()),
+        }
     }
 
     fn transform(
@@ -196,16 +231,22 @@ impl CelestialWcs {
         coords: &[[f64; 2]],
         origin: PixelOrigin,
         inverse: bool,
-    ) -> Result<Vec<CoordinateResult>, Error> {
-        if coords.is_empty() {
-            Ok(Vec::new())
-        } else if coords.len() <= SMALL_BATCH {
-            self.transform_with_capacity::<SMALL_BATCH>(coords, origin, inverse)
-        } else if coords.len() <= MEDIUM_BATCH {
-            self.transform_with_capacity::<MEDIUM_BATCH>(coords, origin, inverse)
-        } else {
-            self.transform_with_capacity::<CHUNK>(coords, origin, inverse)
+        values: &mut [[f64; 2]],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
+        if [values.len(), status.len()] != [coords.len(); 2] {
+            return Err(Error::InvalidArgument(
+                "an output slice does not match the length of the input",
+            ));
         }
+        let run = if coords.len() <= SMALL_BATCH {
+            Self::transform_with_capacity::<SMALL_BATCH>
+        } else if coords.len() <= MEDIUM_BATCH {
+            Self::transform_with_capacity::<MEDIUM_BATCH>
+        } else {
+            Self::transform_with_capacity::<CHUNK>
+        };
+        run(self, coords, origin, inverse, values, status)
     }
 
     // Keep the large stack frame separate from calls using the small buffer.
@@ -215,7 +256,9 @@ impl CelestialWcs {
         coords: &[[f64; 2]],
         origin: PixelOrigin,
         inverse: bool,
-    ) -> Result<Vec<CoordinateResult>, Error> {
+        values: &mut [[f64; 2]],
+        status: &mut [Status],
+    ) -> Result<(), Error> {
         let offset = origin.offset();
         let direction = if inverse {
             Direction::WorldToPixel
@@ -223,20 +266,22 @@ impl CelestialWcs {
             Direction::PixelToWorld
         };
         let swap = self.longitude_axis == 1;
-        let mut results = Vec::with_capacity(coords.len());
         let mut input = [[0.0; 2]; CAPACITY];
         let mut output = [[0.0_f64; 2]; CAPACITY];
         let mut image = [[0.0_f64; 2]; CAPACITY];
         let mut phi = [0.0; CAPACITY];
         let mut theta = [0.0; CAPACITY];
         let mut row_status = [0_u32; CAPACITY];
-        let mut skipped = [None; CAPACITY];
 
-        for chunk in coords.chunks(CAPACITY) {
+        for ((chunk, values), status) in coords
+            .chunks(CAPACITY)
+            .zip(values.chunks_mut(CAPACITY))
+            .zip(status.chunks_mut(CAPACITY))
+        {
             let mut count = 0;
-            for (&[a, b], skip) in chunk.iter().zip(&mut skipped) {
-                *skip = check_input([a, b], inverse).err();
-                if skip.is_none() {
+            for (&[a, b], status) in chunk.iter().zip(&mut *status) {
+                *status = check_input([a, b], inverse);
+                if status.is_valid() {
                     input[count] = match (inverse, swap) {
                         (true, true) => [b, a],
                         (true, false) => [a, b],
@@ -257,47 +302,50 @@ impl CelestialWcs {
                 )?;
             }
             let mut transformed = output[..count].iter().zip(&row_status);
-            for skip in &skipped[..chunk.len()] {
-                if let Some(error) = skip {
-                    results.push(Err(*error));
-                    continue;
+            for (value, status) in values.iter_mut().zip(status) {
+                if status.is_valid()
+                    && let Some((&[a, b], &bits)) = transformed.next()
+                {
+                    *status = Status::from_wcslib(bits);
+                    if inverse && swap {
+                        *status = status.swapped();
+                    }
+                    if status.is_valid() {
+                        *status = Status::of_output(&[a, b]);
+                    }
+                    *value = match (inverse, swap) {
+                        (true, _) => [a - offset, b - offset],
+                        (false, true) => [b, a],
+                        (false, false) => [a, b],
+                    };
+                    if !inverse && status.is_valid() {
+                        *status = check_latitude(*value);
+                    }
                 }
-                let (&[a, b], &status) = transformed.next().expect("one output per valid input");
-                let result = if status != 0 {
-                    Err(CoordinateError::InvalidCoordinate {
-                        fits_axis_mask: status,
-                    })
-                } else if !a.is_finite() || !b.is_finite() {
-                    Err(CoordinateError::NonFiniteOutput)
-                } else if inverse {
-                    Ok([a - offset, b - offset])
-                } else {
-                    let world = if swap { [b, a] } else { [a, b] };
-                    check_latitude(world).map(|()| world)
-                };
-                results.push(result);
+                if !status.is_valid() {
+                    *value = [f64::NAN; 2];
+                }
             }
         }
-        Ok(results)
+        Ok(())
     }
 }
 
 /// Check a pixel, or a `[longitude, latitude]` for the inverse.
-fn check_input([a, b]: [f64; 2], inverse: bool) -> Result<(), CoordinateError> {
-    if !a.is_finite() || !b.is_finite() {
-        Err(CoordinateError::NonFiniteInput)
-    } else if inverse {
-        check_latitude([a, b])
+fn check_input(row: [f64; 2], inverse: bool) -> Status {
+    let status = Status::of_input(&row);
+    if inverse && status.is_valid() {
+        check_latitude(row)
     } else {
-        Ok(())
+        status
     }
 }
 
-fn check_latitude([_, latitude]: [f64; 2]) -> Result<(), CoordinateError> {
+fn check_latitude([_, latitude]: [f64; 2]) -> Status {
     if (-90.0..=90.0).contains(&latitude) {
-        Ok(())
+        Status::VALID
     } else {
-        Err(CoordinateError::LatitudeOutOfRange)
+        Status::latitude_out_of_range()
     }
 }
 
