@@ -1,6 +1,6 @@
 """Compare the speed of the wrapper with direct calls of WCSLIB.
 
-Usage: python3 scripts/benchmark.py [rounds | --check]
+Usage: uv run python scripts/benchmark.py [rounds | --check]
 
 Builds examples/throughput.rs and benchmarks/direct.c against the same compiled
 WCSLIB and runs them in turn. The table has the shortest time of all rounds,

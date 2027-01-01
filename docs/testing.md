@@ -35,7 +35,7 @@ WCSLIB is a fact, not a goal. This command prints the table by file, and with `-
 a report by line ([what it needs](../CONTRIBUTING.md#tests-and-speed)):
 
 ```sh
-CC=clang python3 scripts/coverage.py
+CC=clang uv run python scripts/coverage.py
 ```
 
 ## WCSLIB itself

@@ -1,6 +1,6 @@
 """Measure what the tests run: the Rust code, the C shim and WCSLIB.
 
-Usage: CC=<clang> python3 scripts/coverage.py [options of cargo llvm-cov]
+Usage: CC=clang uv run python scripts/coverage.py [cargo llvm-cov options]
 
 Needs cargo-llvm-cov, the rustup component llvm-tools, and a Clang with the LLVM
 version of rustc, because the Rust and the C code write into one profile. With `--html`, for example, the
