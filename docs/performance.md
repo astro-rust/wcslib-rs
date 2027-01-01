@@ -37,31 +37,31 @@ each cell in five such measurements. The spread is between the smallest and the 
 
 1 January 2027, commit `9609080`, one thread, with the release profile of Cargo and Rust 1.101.0.
 
-Apple M5 Pro, macOS 27.3.1, Apple Clang 21.0.0. Another program used one of the 18 cores:
+Apple M5 Pro, macOS 27.3.1, Apple Clang 21.0.0. No other program was busy:
 
 | Image | Work | Rows | C | One point | Slices | New result |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| tan | header | 1 | 13037 ns |  |  | 15128 ns (1.16) |
-| cube | header | 1 | 26062 ns |  |  | 30872 ns (1.18) |
-| tan | forward | 1 | 52 ns | 57 ns (1.09) | 63 ns (1.21) | 84 ns (1.60) |
-| tan | inverse | 1 | 58 ns | 61 ns (1.04) | 65 ns (1.11) | 90 ns (1.53) |
-| tan | forward | 10 | 33 ns |  | 36 ns (1.11) | 39 ns (1.20) |
-| tan | inverse | 10 | 37 ns |  | 39 ns (1.08) | 42 ns (1.16) |
-| tan | forward | 1000 | 31 ns |  | 34 ns (1.09) | 34 ns (1.10) |
-| tan | inverse | 1000 | 34 ns |  | 36 ns (1.07) | 37 ns (1.08) |
-| tan | forward | 100000 | 32 ns |  | 34 ns (1.06) | 35 ns (1.07) |
-| tan | inverse | 100000 | 36 ns |  | 38 ns (1.06) | 38 ns (1.06) |
-| cube | forward | 1 | 111 ns | 105 ns (0.95) | 109 ns (0.98) | 135 ns (1.22) |
-| cube | inverse | 1 | 391 ns | 306 ns (0.78) | 311 ns (0.79) | 338 ns (0.87) |
-| cube | forward | 10 | 74 ns |  | 79 ns (1.07) | 85 ns (1.15) |
-| cube | inverse | 10 | 332 ns |  | 274 ns (0.82) | 304 ns (0.94) |
-| cube | forward | 1000 | 70 ns |  | 74 ns (1.04) | 74 ns (1.04) |
-| cube | inverse | 1000 | 340 ns |  | 279 ns (0.82) | 275 ns (0.81) |
-| cube | forward | 100000 | 71 ns |  | 74 ns (1.05) | 74 ns (1.05) |
-| cube | inverse | 100000 | 321 ns |  | 250 ns (0.78) | 250 ns (0.78) |
+| tan | header | 1 | 12378 ns |  |  | 14488 ns (1.16) |
+| cube | header | 1 | 24812 ns |  |  | 29602 ns (1.18) |
+| tan | forward | 1 | 52 ns | 56 ns (1.09) | 62 ns (1.20) | 83 ns (1.60) |
+| tan | inverse | 1 | 57 ns | 60 ns (1.05) | 64 ns (1.11) | 88 ns (1.53) |
+| tan | forward | 10 | 32 ns |  | 36 ns (1.10) | 39 ns (1.19) |
+| tan | inverse | 10 | 36 ns |  | 39 ns (1.08) | 42 ns (1.15) |
+| tan | forward | 1000 | 31 ns |  | 33 ns (1.08) | 34 ns (1.10) |
+| tan | inverse | 1000 | 34 ns |  | 36 ns (1.05) | 36 ns (1.07) |
+| tan | forward | 100000 | 32 ns |  | 34 ns (1.06) | 34 ns (1.07) |
+| tan | inverse | 100000 | 35 ns |  | 37 ns (1.06) | 38 ns (1.06) |
+| cube | forward | 1 | 108 ns | 105 ns (0.98) | 109 ns (1.01) | 136 ns (1.27) |
+| cube | inverse | 1 | 348 ns | 302 ns (0.86) | 306 ns (0.86) | 330 ns (0.93) |
+| cube | forward | 10 | 73 ns |  | 78 ns (1.06) | 85 ns (1.16) |
+| cube | inverse | 10 | 316 ns |  | 268 ns (0.83) | 302 ns (0.95) |
+| cube | forward | 1000 | 68 ns |  | 72 ns (1.05) | 72 ns (1.05) |
+| cube | inverse | 1000 | 325 ns |  | 266 ns (0.80) | 266 ns (0.79) |
+| cube | forward | 100000 | 70 ns |  | 71 ns (1.04) | 72 ns (1.04) |
+| cube | inverse | 100000 | 298 ns |  | 242 ns (0.79) | 243 ns (0.79) |
 
-Spread: for the inverse of the cube up to 27% in the times and 0.31 in the ratios, for all other
-rows up to 8% and 0.14.
+Spread: for the inverse of the cube up to 32% in the times and 0.42 in the ratios, for all other
+rows up to 10% and 0.08.
 
 Intel Core i5-14600K, Linux 7.3.11, GCC 16.2.1. No other program was busy:
 
@@ -96,11 +96,11 @@ its allocations.
 
 ## What the numbers do not say
 
-- The Mac does not show whether the wrapper or C is faster for the inverse of the cube. The
-  ratio for slices and 100000 rows was between 0.68 and 0.99, and the time of C between 288 and
-  366 ns. The wrapper calls the same functions of WCSLIB and does more work, and it is slower
-  on Linux, so the ratios below 1 are no advantage of it. Their cause is not known. The ratios
-  below 1 for one point of the cube forward are within the spread: no difference.
+- The Mac does not show whether the wrapper or C is faster for the inverse of the cube, although
+  nothing else was running. The ratio for slices and 100000 rows was 0.74 to 0.86 in four
+  measurements and 1.14 in the fifth, and the time of C between 244 and 321 ns. The cause is not
+  known. On Linux the wrapper is slower in all five. The ratio below 1 for one point of the cube
+  forward is within the spread: no difference.
 - All coordinates are valid. Rows that WCSLIB rejects are not measured.
 - Other projections, lookup tables and other distortions have other times in WCSLIB. The cost of
   the wrapper is per row and call, so its share is smaller where WCSLIB has more work.
