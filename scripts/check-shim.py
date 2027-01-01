@@ -33,6 +33,8 @@ def signature(result: str, arguments: str) -> list[Type]:
 
 
 def agree(rust: Type, c: Type) -> bool:
+    # Rust uses opaque pointers for WCSLIB structs. For those, check only
+    # that both sides are pointers.
     untyped = "other" in (rust[1], c[1]) and min(rust[0], c[0]) > 0
     return untyped or rust == c
 

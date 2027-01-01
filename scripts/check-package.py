@@ -1,4 +1,8 @@
-"""Test the actual Cargo archives offline and build a consumer against them."""
+"""Test the Cargo archives offline and build a consumer against them.
+
+Run at the root of a clean checkout after `cargo test --locked --workspace`
+has fetched the dependencies.
+"""
 
 import json
 import os
