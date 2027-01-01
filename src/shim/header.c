@@ -205,6 +205,16 @@ struct wcsr_record {
     char comment[88];
 };
 
+_Static_assert(sizeof(struct wcsr_record) ==
+                   3 * sizeof(int) + 12 + sizeof(long long) + 2 * sizeof(double) +
+                       80 + 88,
+               "struct wcsr_record must match NativeRecord in Rust");
+_Static_assert(sizeof(((struct fitskey *)0)->keyword) <= 12 &&
+                   sizeof(((struct fitskey *)0)->comment) <= 88 &&
+                   sizeof(((struct fitskey *)0)->keyvalue.s) <= 80 &&
+                   sizeof(((struct fitskey *)0)->keyvalue.c) == 2 * sizeof(double),
+               "struct wcsr_record must hold the members of struct fitskey");
+
 int wcsr_records_kind(int status)
 {
     switch (status) {

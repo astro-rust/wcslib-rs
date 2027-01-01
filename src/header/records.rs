@@ -173,6 +173,11 @@ struct NativeRecord {
     comment: [c_char; 88],
 }
 
+const _: () = assert!(
+    size_of::<NativeRecord>()
+        == size_of::<[c_int; 3]>() + 12 + size_of::<c_longlong>() + size_of::<[f64; 2]>() + 80 + 88
+);
+
 impl NativeRecord {
     fn new() -> Self {
         Self {

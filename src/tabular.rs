@@ -67,12 +67,13 @@
 use std::error::Error as StdError;
 use std::ffi::{c_int, c_void};
 use std::fmt;
+use std::marker::PhantomData;
 use std::ptr::{self, NonNull};
 
 use crate::coordinates::{Coordinates, Status};
 use crate::error::{Error, Unsupported};
 use crate::ffi::{self, WCSHDR, status_codes};
-use crate::params::WcsParams;
+use crate::params::{WcsParams, slice};
 use crate::wcs::Wcs;
 
 status_codes!(CODES, wcsr_tab_kind, wcsr_tab_text);
@@ -278,6 +279,11 @@ impl Tabular {
         self.native.as_ptr()
     }
 
+    fn table_ref(&self) -> TableRef<'_> {
+        // SAFETY: self owns a struct that is set up.
+        unsafe { TableRef::new(self.as_ptr()) }
+    }
+
     /// Number of values per coordinate row: the largest element that an axis
     /// uses, plus one.
     #[must_use]
@@ -288,41 +294,25 @@ impl Tabular {
     /// The axes of the table.
     #[must_use]
     pub fn axes(&self) -> Vec<TableAxis> {
-        // SAFETY: self owns a struct that is set up, so the three vectors
-        // have one element per axis and each index vector is null or has the
-        // length of its axis.
-        unsafe {
-            let axes = native::wcsr_tab_axes(self.as_ptr()) as usize;
-            let lengths = std::slice::from_raw_parts(native::wcsr_tab_lengths(self.as_ptr()), axes);
-            let map = std::slice::from_raw_parts(native::wcsr_tab_map(self.as_ptr()), axes);
-            let crval = std::slice::from_raw_parts(native::wcsr_tab_crval(self.as_ptr()), axes);
-            (0..axes)
-                .map(|axis| {
-                    let length = lengths[axis] as usize;
-                    let index = native::wcsr_tab_index(self.as_ptr(), axis as c_int);
-                    TableAxis {
-                        length,
-                        index: (!index.is_null())
-                            .then(|| std::slice::from_raw_parts(index, length).to_vec()),
-                        element: Some(map[axis] as usize),
-                        reference: crval[axis],
-                    }
-                })
-                .collect()
-        }
+        let table = self.table_ref();
+        table
+            .map()
+            .zip(table.lengths())
+            .zip(table.crval())
+            .enumerate()
+            .map(|(axis, ((element, &length), &reference))| TableAxis {
+                length: length as usize,
+                index: table.index(axis).map(<[f64]>::to_vec),
+                element: Some(element),
+                reference,
+            })
+            .collect()
     }
 
     /// The coordinate array in the order of [`Tabular::new`].
     #[must_use]
     pub fn coordinates(&self) -> &[f64] {
-        // SAFETY: self owns a struct that is set up. The array has the
-        // number of values that new() checked, unchanged while borrowed.
-        unsafe {
-            let axes = native::wcsr_tab_axes(self.as_ptr()) as usize;
-            let lengths = std::slice::from_raw_parts(native::wcsr_tab_lengths(self.as_ptr()), axes);
-            let count = lengths.iter().fold(axes, |n, &length| n * length as usize);
-            std::slice::from_raw_parts(native::wcsr_tab_coord(self.as_ptr()), count)
-        }
+        self.table_ref().coordinates().unwrap_or_default()
     }
 
     /// Transform intermediate world to world coordinates. Wraps `tabx2s`.
@@ -413,13 +403,8 @@ impl Tabular {
         if output.len() != input.len() || status.len() != input.len() / width {
             return Err(Error::OUTPUT_LENGTH);
         }
-        // SAFETY: self owns a struct that is set up, with one element per axis
-        // that nothing changes while self is borrowed.
-        let map = unsafe {
-            let axes = native::wcsr_tab_axes(self.as_ptr()) as usize;
-            std::slice::from_raw_parts(native::wcsr_tab_map(self.as_ptr()), axes)
-        };
-        let all = map.iter().fold(0, |mask, &element| mask | 1 << element);
+        let table = self.table_ref();
+        let all = table.map().fold(0, |mask, element| mask | 1 << element);
         let rows = SCRATCH / width;
         let mut finite = [0.0; SCRATCH];
         let mut row_status = [0; SCRATCH];
@@ -441,8 +426,8 @@ impl Tabular {
             // for a solution that it does not store.
             output.copy_from_slice(input);
             for row in output.chunks_exact_mut(width) {
-                for &element in map {
-                    row[element as usize] = f64::NAN;
+                for element in table.map() {
+                    row[element] = f64::NAN;
                 }
             }
             let function = if inverse { "tabs2x" } else { "tabx2s" };
@@ -711,7 +696,7 @@ impl WcsParams {
         // A copied struct has no wtb, so use the parameters of the axes.
         let mut requests = Vec::new();
         for table in 0..self.table_count() {
-            let view = self.table_view(table);
+            let view = self.table_ref(table);
             let request = |axis: usize, table_axis: usize, kind, dimensions, column| TableRequest {
                 extname: self.table_text(axis, 0),
                 extver: self.table_number(axis, 1),
@@ -725,11 +710,10 @@ impl WcsParams {
                 table,
             };
             // Pairs of WCS axis, counted from 1, and zero-based table axis.
-            let mut axes: Vec<(usize, usize)> =
-                view.map.iter().map(|&axis| axis + 1).zip(0..).collect();
+            let mut axes: Vec<(usize, usize)> = view.map().map(|axis| axis + 1).zip(0..).collect();
             axes.sort_unstable();
             if let Some(&(axis, table_axis)) = axes.first()
-                && !view.has_coordinates
+                && view.coordinates().is_none()
             {
                 let dimensions = axes.len() + 1;
                 let column = self.table_text(axis, 1);
@@ -743,7 +727,7 @@ impl WcsParams {
             }
             for (axis, table_axis) in axes {
                 let column = self.table_text(axis, 2);
-                if !column.is_empty() && !view.has_index[table_axis] {
+                if !column.is_empty() && view.index(table_axis).is_none() {
                     requests.push(request(axis, table_axis, TableArray::Index, 1, column));
                 }
             }
@@ -768,10 +752,10 @@ impl WcsParams {
         if !self.table_requests().contains(request) {
             return Err(Error::invalid("request", "is not one of this WCS"));
         }
-        let view = self.table_view(request.table);
+        let table = self.table_ref(request.table);
         match request.kind {
             TableArray::Coordinates => {
-                let axes = view.map.len();
+                let axes = table.lengths().len();
                 let lengths = match &shape[..] {
                     [_] if axes == 1 => shape,
                     [first, lengths @ ..] if *first == axes && lengths.len() == axes => lengths,
@@ -798,14 +782,15 @@ impl WcsParams {
                 })
             }
             TableArray::Index => {
-                if !view.has_coordinates {
+                if table.coordinates().is_none() {
                     return Err(Error::invalid(
                         "request",
                         "needs the coordinate array of this table first",
                     ));
                 }
                 let axis = request.table_axis;
-                if shape[..] != [view.lengths[axis]] || values.len() != view.lengths[axis] {
+                let length = table.lengths()[axis] as usize;
+                if shape[..] != [length] || values.len() != length {
                     return Err(Error::invalid(
                         "data",
                         "has a length that does not match the coordinate array",
@@ -890,7 +875,7 @@ impl WcsParams {
     /// Whether a `-TAB` axis belongs to no lookup table.
     fn has_axis_without_table(&self) -> bool {
         let mapped: Vec<usize> = (0..self.table_count())
-            .flat_map(|table| self.table_view(table).map)
+            .flat_map(|table| self.table_ref(table).map())
             .collect();
         self.ctype()
             .iter()
@@ -942,7 +927,7 @@ impl WcsParams {
     /// Zero-based WCS axes of each lookup table.
     pub(crate) fn table_axes(&self) -> Vec<Vec<usize>> {
         (0..self.table_count())
-            .map(|table| self.table_view(table).map)
+            .map(|table| self.table_ref(table).map().collect())
             .collect()
     }
 
@@ -972,7 +957,7 @@ impl WcsParams {
             return set(self);
         }
         let axes: Vec<usize> = (0..self.table_count())
-            .flat_map(|table| self.table_view(table).map)
+            .flat_map(|table| self.table_ref(table).map())
             .map(|axis| axis + 1)
             .collect();
         let names = |params: &Self| -> Vec<_> {
@@ -994,48 +979,90 @@ impl WcsParams {
         Ok(())
     }
 
-    fn table_view(&self, table: usize) -> TableView {
+    fn table_ref(&self, table: usize) -> TableRef<'_> {
         assert!(table < self.table_count(), "number of a lookup table");
-        // SAFETY: the table exists. WCSLIB allocated its map and lengths with
-        // one element per axis, and the map holds axes of the WCS.
-        unsafe {
-            let table = native::wcsr_wcs_table(self.as_ptr(), table as c_int);
-            let axes = native::wcsr_tab_axes(table) as usize;
-            let to_usize = |values: *const c_int| {
-                std::slice::from_raw_parts(values, axes)
-                    .iter()
-                    .map(|&value| value as usize)
-                    .collect()
-            };
-            TableView {
-                map: to_usize(native::wcsr_tab_map(table)),
-                lengths: to_usize(native::wcsr_tab_lengths(table)),
-                has_coordinates: !native::wcsr_tab_coord(table).is_null(),
-                has_index: (0..axes)
-                    .map(|axis| !native::wcsr_tab_index(table, axis as c_int).is_null())
-                    .collect(),
-            }
-        }
+        // SAFETY: the table exists. WCSLIB allocated its map and lengths, and
+        // supply_table its arrays. The map holds axes of the WCS.
+        unsafe { TableRef::new(native::wcsr_wcs_table(self.as_ptr(), table as c_int)) }
     }
 }
 
-struct TableView {
-    map: Vec<usize>,
-    lengths: Vec<usize>,
-    has_coordinates: bool,
-    has_index: Vec<bool>,
+/// A borrowed `struct tabprm`: that of a [`Tabular`], or one of a [`WcsParams`],
+/// whose arrays can be missing.
+#[derive(Clone, Copy)]
+struct TableRef<'a> {
+    native: *const c_void,
+    owner: PhantomData<&'a ()>,
+}
+
+impl<'a> TableRef<'a> {
+    /// # Safety
+    ///
+    /// `native` must point to an initialized `struct tabprm`, which lives and
+    /// keeps its values for `'a`. Its map has no negative number. Its arrays are
+    /// null or have the size that the lengths of its axes give.
+    unsafe fn new(native: *const c_void) -> Self {
+        Self {
+            native,
+            owner: PhantomData,
+        }
+    }
+
+    /// Number of elements of each table axis, zero before the array is there.
+    fn lengths(self) -> &'a [c_int] {
+        // SAFETY: the vector has one element per axis, see new.
+        unsafe {
+            let axes = native::wcsr_tab_axes(self.native) as usize;
+            slice(native::wcsr_tab_lengths(self.native), axes)
+        }
+    }
+
+    /// The row element, or axis of the WCS, of each table axis.
+    fn map(self) -> impl ExactSizeIterator<Item = usize> + use<'a> {
+        // SAFETY: the vector has one element per axis, see new.
+        let map = unsafe { slice(native::wcsr_tab_map(self.native), self.lengths().len()) };
+        map.iter().map(|&element| element as usize)
+    }
+
+    /// The reference value of each table axis.
+    fn crval(self) -> &'a [f64] {
+        // SAFETY: the vector has one element per axis, see new.
+        unsafe { slice(native::wcsr_tab_crval(self.native), self.lengths().len()) }
+    }
+
+    /// The index vector of a table axis.
+    fn index(self, axis: usize) -> Option<&'a [f64]> {
+        let length = self.lengths()[axis] as usize;
+        // SAFETY: the axis exists, and its vector is null or has its length,
+        // see new.
+        unsafe {
+            let index = native::wcsr_tab_index(self.native, axis as c_int);
+            (!index.is_null()).then(|| std::slice::from_raw_parts(index, length))
+        }
+    }
+
+    /// The coordinate array.
+    fn coordinates(self) -> Option<&'a [f64]> {
+        let lengths = self.lengths();
+        let count = lengths
+            .iter()
+            .fold(lengths.len(), |count, &length| count * length as usize);
+        // SAFETY: the array is null or has this number of values, see new.
+        unsafe {
+            let coordinates = native::wcsr_tab_coord(self.native);
+            (!coordinates.is_null()).then(|| std::slice::from_raw_parts(coordinates, count))
+        }
+    }
 }
 
 /// Check that every `-TAB` axis has a complete table. For [`WcsParams::into_wcs`]
 /// and the other functions that set up the struct.
 pub(crate) fn check_tables(params: &WcsParams) -> Result<(), Error> {
-    let tables: Vec<TableView> = (0..params.table_count())
-        .map(|table| params.table_view(table))
-        .collect();
-    if tables.len() > MAX_TABLES {
+    let tables = params.table_count();
+    if tables > MAX_TABLES {
         return Err(Error::Unsupported(Unsupported::TooManyTables));
     }
-    if tables.iter().any(|table| table.map.len() > MAX_TABLE_AXES) {
+    if (0..tables).any(|table| params.table_ref(table).lengths().len() > MAX_TABLE_AXES) {
         return Err(Error::Unsupported(Unsupported::TooManyTableAxes));
     }
     let requests = params.table_requests();
@@ -1058,19 +1085,10 @@ impl Wcs {
     pub fn to_tables(&self) -> Result<Vec<Tabular>, Error> {
         (0..self.table_count())
             .map(|table| {
-                let width = self
-                    .table_view(table)
-                    .map
-                    .iter()
-                    .max()
-                    .map_or(0, |axis| axis + 1);
-                // SAFETY: the table exists, and wcsset has set it up.
-                unsafe {
-                    Tabular::copy_from_ptr(
-                        native::wcsr_wcs_table(self.as_ptr(), table as c_int),
-                        width,
-                    )
-                }
+                let table = self.table_ref(table);
+                let width = table.map().max().map_or(0, |axis| axis + 1);
+                // SAFETY: wcsset has set up the table.
+                unsafe { Tabular::copy_from_ptr(table.native, width) }
             })
             .collect()
     }
