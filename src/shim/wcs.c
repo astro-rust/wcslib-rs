@@ -52,10 +52,6 @@ const char *wcsr_wcs_text(int status)
     return status >= 0 && status <= WCSERR_UNSET ? wcs_errmsg[status] : NULL;
 }
 
-// Status of a library with the fixes for an invalid number of axes. Other
-// versions of wcshdr.h do not define its name, WCSHDRERR_BAD_NAXIS.
-enum { BAD_NAXIS = 6 };
-
 int wcsr_wcshdr_kind(int status)
 {
     switch (status) {
@@ -64,7 +60,7 @@ int wcsr_wcshdr_kind(int status)
     case WCSHDRERR_MEMORY:
         return WCSR_KIND_MEMORY;
     case WCSHDRERR_BAD_COLUMN:
-    case BAD_NAXIS:
+    case WCSHDRERR_BAD_NAXIS:
         return WCSR_KIND_INVALID_PARAMETER;
     case WCSHDRERR_PARSER:
         return WCSR_KIND_PARSER;
@@ -77,10 +73,7 @@ int wcsr_wcshdr_kind(int status)
 
 const char *wcsr_wcshdr_text(int status)
 {
-    if (status == BAD_NAXIS) {
-        return "Invalid number of coordinate axes";
-    }
-    return status >= 0 && status <= WCSHDRERR_BAD_TABULAR_PARAMS
+    return status >= 0 && status <= WCSHDRERR_BAD_NAXIS
                ? wcshdr_errmsg[status]
                : NULL;
 }

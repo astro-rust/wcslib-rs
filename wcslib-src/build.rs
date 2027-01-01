@@ -20,14 +20,6 @@ fn main() {
         return;
     }
 
-    assert!(
-        fixes,
-        "wcslib_rust needs a WCSLIB with the fixes listed in wcslib/FIXES.md of wcslib-src. \
-         The version number does not tell whether a system library has them. \
-         Set WCSLIB_SYSTEM_HAS_FIXES=1 if it was built from such a source tree, \
-         or enable the default feature `bundled`."
-    );
-
     let includes = if bundled {
         build_bundled()
     } else {
