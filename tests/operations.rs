@@ -474,7 +474,7 @@ fn a_translated_velocity_ignores_velref() {
     params.set_ctype(&["FREQ-V2F"]).unwrap();
     params.set_crval(&[1.3e9]).unwrap();
     params.set_restfrq(Some(RESTFRQ)).unwrap();
-    params.set_velref(258).unwrap();
+    params.set_velref(Some(258)).unwrap();
     let mut wcs = params.into_wcs().unwrap();
     wcs.translate_spectral(SpectralVariable::Velocity).unwrap();
     assert_eq!((wcs.ctype()[0], wcs.specsys()), ("VELO", "BARYCENT"));

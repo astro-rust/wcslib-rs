@@ -561,30 +561,32 @@ impl WcsParams {
         Ok(())
     }
 
-    /// AIPS velocity code `VELREF`. Zero if it is not given.
+    /// AIPS velocity code `VELREF`.
+    ///
+    /// `None` if the value is not given, for which WCSLIB has zero.
     #[doc(alias = "VELREF")]
-    pub fn velref(&self) -> i32 {
+    pub fn velref(&self) -> Option<i32> {
         // SAFETY: self owns an initialized struct.
-        unsafe { native::wcsr_get_velref(self.as_ptr()) }
+        Some(unsafe { native::wcsr_get_velref(self.as_ptr()) }).filter(|&value| value != 0)
     }
 
-    /// Set the value of [`Self::velref`].
+    /// Set or remove the value of [`Self::velref`].
     ///
-    /// The code is a reference frame from 0 to 7, plus 256 for a radio
-    /// velocity. See `spcaips` in `spc.h`.
+    /// The code is a reference frame from 1 to 7, plus 256 for a radio
+    /// velocity. 256 alone is a radio velocity without a frame. See `spcaips` in `spc.h`.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for any other value.
-    pub fn set_velref(&mut self, value: i32) -> Result<(), Error> {
-        if !crate::header::parser::is_velref(value) {
+    pub fn set_velref(&mut self, value: Option<i32>) -> Result<(), Error> {
+        if value.is_some_and(|value| value == 0 || !crate::header::parser::is_velref(value)) {
             return Err(Error::invalid(
                 "velref",
                 "is not a code of the AIPS convention",
             ));
         }
         // SAFETY: self owns an initialized struct.
-        unsafe { native::wcsr_set_velref(self.as_mut_ptr(), value) };
+        unsafe { native::wcsr_set_velref(self.as_mut_ptr(), value.unwrap_or(0)) };
         Ok(())
     }
 

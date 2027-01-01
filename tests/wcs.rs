@@ -342,14 +342,16 @@ fn setters_refuse_values_that_wcslib_does_not_check() {
     assert_eq!(params.pv(), [pv(0, 1), pv(2, 99)]);
     assert_eq!(params.ps(), [ps(1, 0), ps(2, 99)]);
 
-    for velref in [-7, -1, 8, 9, 255, 264, 300, 1024, i32::MIN, i32::MAX] {
+    for velref in [-7, -1, 0, 8, 9, 255, 264, 300, 1024, i32::MIN, i32::MAX] {
         assert!(matches!(
-            params.set_velref(velref),
+            params.set_velref(Some(velref)),
             Err(Error::InvalidArgument { .. })
         ));
     }
-    params.set_velref(257).unwrap();
-    assert_eq!(params.velref(), 257);
+    for value in [Some(257), None] {
+        params.set_velref(value).unwrap();
+        assert_eq!(params.velref(), value);
+    }
 
     for value in [Some(12.5), None] {
         params.set_lonpole(value).unwrap();
@@ -396,7 +398,7 @@ fn aips_velocity_codes_survive_a_copy() {
         params.set_velref(velref).unwrap();
         params.into_wcs()
     };
-    let velocity = spectral("VELO-LSR", 258).unwrap();
+    let velocity = spectral("VELO-LSR", Some(258)).unwrap();
     assert_eq!(velocity.ctype(), ["VRAD"]);
     assert_eq!(velocity.cunit(), ["m/s"]);
     assert_eq!(velocity.specsys(), "BARYCENT");
@@ -408,8 +410,8 @@ fn aips_velocity_codes_survive_a_copy() {
             assert_near(world.values(), &[1e9 * 1_f64.exp()], 1e-3);
         }
     };
-    check(spectral("FREQ-LOG", 0).unwrap());
-    check(spectral("FREQ-LOG", 1).unwrap());
+    check(spectral("FREQ-LOG", None).unwrap());
+    check(spectral("FREQ-LOG", Some(1)).unwrap());
 }
 
 /// A row with constant y must equal the same pixels one by one.

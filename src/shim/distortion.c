@@ -226,3 +226,22 @@ const struct linprm *wcsr_wcs_lin(const struct wcsprm *wcs)
 {
     return &wcs->lin;
 }
+
+// Give wcs, which is not set up, a copy of source as its prior distortion.
+int wcsr_wcs_set_prior(struct wcsprm *wcs, const struct disprm *source,
+                       struct wcsr_error *error)
+{
+    struct disprm *dis = calloc(1, sizeof(*dis));
+    if (dis == NULL) {
+        return WCSERR_MEMORY;
+    }
+    dis->flag = -1;
+    wcs->flag = 0;
+    // lindist() owns dis from here on, also if it fails.
+    if (lindist(1, &wcs->lin, dis, source->ndpmax) != 0
+        || discpy(1, source, dis) != 0) {
+        wcsr_copy_error(wcs->lin.err != NULL ? wcs->lin.err : dis->err, error);
+        return WCSERR_MEMORY;
+    }
+    return 0;
+}

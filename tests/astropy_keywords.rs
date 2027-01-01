@@ -161,7 +161,7 @@ fn keyword_values(params: &WcsParams) -> Values {
     add("latpole", params.latpole().text());
     add("restfrq", params.restfrq().unwrap_or(0.0).text());
     add("restwav", params.restwav().unwrap_or(0.0).text());
-    add("velref", params.velref().text());
+    add("velref", params.velref().unwrap_or(0).text());
     add("name", params.wcsname().text());
     add("radesys", params.radesys().text());
     add("equinox", params.equinox().text());

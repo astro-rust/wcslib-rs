@@ -63,7 +63,7 @@ SPECSYS = 'BARYCENT'";
 #[test]
 fn wcslib_twcsfix() {
     let mut params = parse(TWCSFIX);
-    params.set_velref(2).unwrap();
+    params.set_velref(Some(2)).unwrap();
     assert!(params.clone().into_wcs().is_err());
     let report = params
         .fix(&FixOptions::new().ambiguous_units(AmbiguousUnits::AS_TIME))
