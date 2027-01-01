@@ -3,12 +3,14 @@
 mod common;
 
 use common::{cards, keyrec_cards, wcslib_test_file};
+#[cfg(wcslib_fixes)]
+use wcslib_rust::header_parse::{Alternate, Columns, KeywordTypes, Location};
 use wcslib_rust::header_parse::{
-    Alternate, FitsValue, Location, ParseFlags, ParseOptions, RecordDefect, WcsHeader, fits_records,
+    FitsValue, ParseFlags, ParseOptions, RecordDefect, WcsHeader, fits_records,
 };
 #[cfg(wcslib_fixes)]
-use wcslib_rust::header_parse::{Columns, KeywordTypes};
-use wcslib_rust::header_write::{WriteFlags, WriteOptions};
+use wcslib_rust::header_write::WriteFlags;
+use wcslib_rust::header_write::WriteOptions;
 use wcslib_rust::{Error, PixelOrigin, Wcs, WcsParams};
 
 const IMAGE: &str = "NAXIS   = 2\n\
@@ -154,13 +156,13 @@ fn assert_same_transform(wcs: &Wcs, copy: &Wcs) {
 #[test]
 fn image_header_of_wcslib() {
     // The program accepts all extensions. PROJPn needs the fixes.
-    let flags = if cfg!(wcslib_fixes) {
-        ParseFlags::ALL
-    } else {
-        ParseFlags::ALL.without(ParseFlags::PROJP)
-    };
-    let options = ParseOptions::relaxed().flags(flags);
-    let header = WcsHeader::parse(&without_comments("pih.keyrec"), &options).unwrap();
+    let mut cards = without_comments("pih.keyrec");
+    let mut flags = ParseFlags::ALL;
+    if cfg!(not(wcslib_fixes)) {
+        cards.retain(|card| !card.starts_with(b"PROJP"));
+        flags = flags.without(ParseFlags::PROJP);
+    }
+    let header = WcsHeader::parse(&cards, &ParseOptions::relaxed().flags(flags)).unwrap();
     let expected = output("tpih1.out");
 
     let keys: String = header.alternates().map(char::from).collect();
