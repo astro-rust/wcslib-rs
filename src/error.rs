@@ -4,8 +4,9 @@ use std::fmt;
 
 /// A failure of a whole call.
 ///
-/// Failures of single coordinates are reported per row instead, see
-/// [`CoordinateError`].
+/// Transforms of many coordinates report the failure of a single one in its
+/// row instead, see [`CoordinateError`]. It converts to [`Error::Coordinate`],
+/// so that `?` works on a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -40,6 +41,8 @@ pub enum Error {
     Allocation,
     /// An argument cannot be passed to WCSLIB, with the reason.
     InvalidArgument(&'static str),
+    /// A single coordinate cannot be transformed.
+    Coordinate(CoordinateError),
     /// A WCSLIB function failed.
     Library(LibraryError),
 }
@@ -70,6 +73,7 @@ impl fmt::Display for Error {
             ),
             Self::Allocation => f.write_str("could not allocate WCS handle"),
             Self::InvalidArgument(reason) => write!(f, "invalid argument: {reason}"),
+            Self::Coordinate(error) => error.fmt(f),
             Self::Library(error) => error.fmt(f),
         }
     }
@@ -80,6 +84,12 @@ impl std::error::Error for Error {}
 impl From<LibraryError> for Error {
     fn from(error: LibraryError) -> Self {
         Self::Library(error)
+    }
+}
+
+impl From<CoordinateError> for Error {
+    fn from(error: CoordinateError) -> Self {
+        Self::Coordinate(error)
     }
 }
 

@@ -3,7 +3,6 @@
 mod common;
 
 use std::f64::consts::{LN_10, PI};
-use std::fs;
 
 use wcslib_rust::units::{self, AmbiguousUnits, Dimension, UnitFunction};
 use wcslib_rust::{Error, ErrorKind};
@@ -25,8 +24,8 @@ fn near(actual: f64, expected: f64) {
 /// word, with the numbers and texts in the expected output file.
 #[test]
 fn report_matches_tunits_out() {
-    let input = fs::read_to_string(common::wcslib_test_file("units_test")).unwrap();
-    let expected = fs::read_to_string(common::wcslib_test_file("tunits.out")).unwrap();
+    let input = common::wcslib_test_text("units_test");
+    let expected = common::wcslib_test_text("tunits.out");
 
     let mut report = String::new();
     let mut lines = input.lines();
