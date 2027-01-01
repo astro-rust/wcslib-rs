@@ -2,6 +2,11 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- Pixel derivatives now reject an invalid center. Sky derivatives also reject
+  latitudes beyond a pole on linear axes.
+
 ## 0.1.0 (2027-01-01)
 
 The first version of the crate `wcslib`: an experimental wrapper of the C library
