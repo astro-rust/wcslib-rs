@@ -49,7 +49,7 @@ use crate::axis::{AxisAlgorithm, AxisKind};
 use crate::celestial_wcs::CelestialWcs;
 use crate::coordinates::{Coordinates, PixelOrigin, Points, Status};
 use crate::distortion::{Distortion, DistortionParams, Record, RecordValue};
-use crate::error::{Error, Unsupported};
+use crate::error::{CoordinateError, Error, Unsupported};
 use crate::ffi::ShimError;
 use crate::linear::Linear;
 use crate::wcs::{Wcs, check_status};
@@ -160,6 +160,18 @@ fn derivative(whole: f64, half: f64) -> f64 {
     (4.0 * half / HALF_STEP - whole / (2.0 * HALF_STEP)) / 3.0
 }
 
+/// Most points that [`CelestialWcs::footprint_outline`] takes per side.
+const MAX_POINTS_PER_SIDE: usize = 1_000_000;
+
+/// An error if a calculation with valid coordinates overflows.
+fn check_finite<'a>(values: impl IntoIterator<Item = &'a f64>) -> Result<(), Error> {
+    if values.into_iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(CoordinateError::NonFiniteOutput.into())
+    }
+}
+
 /// Points at all [`OFFSETS`] on each axis, `OFFSETS.len()` rows per axis.
 fn stencil(pixel: &[f64]) -> Vec<f64> {
     let mut points = Vec::with_capacity(OFFSETS.len() * pixel.len() * pixel.len());
@@ -209,7 +221,7 @@ impl Wcs {
     ///
     /// Returns [`Error::InvalidArgument`] unless the pixel has one value per
     /// axis, [`Error::Coordinate`] if the pixel or a point next to it is
-    /// invalid and [`Error::Library`] if WCSLIB fails otherwise.
+    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB fails otherwise.
     #[doc(alias = "local_partial_pixel_derivatives")]
     pub fn pixel_derivatives(&self, pixel: &[f64], origin: PixelOrigin) -> Result<Vec<f64>, Error> {
         let naxis = self.naxis();
@@ -238,6 +250,7 @@ impl Wcs {
                 matrix.push(derivative(whole, half));
             }
         }
+        check_finite(&matrix)?;
         Ok(matrix)
     }
 
@@ -249,6 +262,9 @@ impl Wcs {
     ///
     /// The result describes the same positions, with all distortions and
     /// lookup tables. The matrix has the form `PCi_j` after a step.
+    ///
+    /// A start is not limited to the image, because a WCS does not know the size
+    /// of its image here. Astropy limits it to `NAXISn` if the header has it.
     ///
     /// ```
     /// use wcslib_rust::image::PixelSlice;
@@ -402,9 +418,8 @@ impl Wcs {
     /// Check that the celestial axes, if there are any, are of one system.
     fn check_same_sky(&self, other: &Self) -> Result<(), Error> {
         let differs = |reason| Err(Error::invalid("other", reason));
-        if self.longitude_name() != other.longitude_name()
-            || self.latitude_name() != other.latitude_name()
-        {
+        // The name of the latitude belongs to that of the longitude.
+        if self.longitude_name() != other.longitude_name() {
             return differs("has another celestial system (CTYPE)");
         }
         // Other systems, such as GLON, need no more keywords.
@@ -412,7 +427,8 @@ impl Wcs {
             if self.radesys() != other.radesys() {
                 return differs("has another reference system (RADESYS)");
             }
-            if self.radesys() != "ICRS" && self.equinox() != other.equinox() {
+            // WCSLIB removes the equinox of ICRS.
+            if self.equinox() != other.equinox() {
                 return differs("has another equinox (EQUINOX)");
             }
         }
@@ -564,6 +580,8 @@ impl CelestialWcs {
     /// of a pixel, is then the unit matrix. `tolerance` is the largest
     /// difference of an element. Astropy uses 1e-5 by default, and returns the
     /// opposite answer.
+    ///
+    /// TPV, TNX, ZPX and DSS are distortions here, but not in Astropy.
     #[doc(alias = "is_proj_plane_distorted")]
     #[must_use]
     pub fn has_square_pixels(&self, tolerance: f64) -> bool {
@@ -602,7 +620,7 @@ impl CelestialWcs {
     /// # Errors
     ///
     /// Returns [`Error::Coordinate`] if the pixel or a point next to it is
-    /// invalid, and [`Error::Library`] if WCSLIB fails otherwise.
+    /// invalid or the result is not finite, and [`Error::Library`] if WCSLIB fails otherwise.
     #[doc(alias = "local_partial_pixel_derivatives")]
     pub fn pixel_derivatives(
         &self,
@@ -656,7 +674,9 @@ impl CelestialWcs {
     /// As for [`Self::pixel_derivatives`].
     pub fn pixel_scales_at(&self, pixel: [f64; 2], origin: PixelOrigin) -> Result<[f64; 2], Error> {
         let steps = self.direction_derivatives(pixel, origin)?;
-        Ok(steps.map(|[x, y, z]| x.hypot(y).hypot(z).to_degrees()))
+        let scales = steps.map(|[x, y, z]| x.hypot(y).hypot(z).to_degrees());
+        check_finite(&scales)?;
+        Ok(scales)
     }
 
     /// The area of one pixel on the sky in square degrees. Otherwise as
@@ -668,15 +688,22 @@ impl CelestialWcs {
     pub fn pixel_area_at(&self, pixel: [f64; 2], origin: PixelOrigin) -> Result<f64, Error> {
         let [[a, b, c], [d, e, f]] = self.direction_derivatives(pixel, origin)?;
         let area = (b * f - c * e).hypot(c * d - a * f).hypot(a * e - b * d);
-        Ok(area.to_degrees().to_degrees())
+        let area = area.to_degrees().to_degrees();
+        check_finite([&area])?;
+        Ok(area)
     }
 
     /// The corners on the sky of an image with `shape` pixels, `[NAXIS1, NAXIS2]`.
     ///
     /// The order is the first pixel, the end of the second axis, the last pixel
     /// and the end of the first axis. This is clockwise in an image with its
-    /// first pixel at the lower left, and the order of Astropy. A corner
-    /// outside the projection is an invalid row.
+    /// first pixel at the lower left, and the order of Astropy.
+    ///
+    /// Each row is `[longitude, latitude]`. Astropy has the order of the FITS
+    /// axes instead, which differs if the latitude is the first one.
+    ///
+    /// A corner outside the projection is an invalid row with NaN. This is so
+    /// for all corners of most images of the whole sky.
     ///
     /// ```
     /// use wcslib_rust::image::ImageCorners;
@@ -716,8 +743,8 @@ impl CelestialWcs {
     ///
     /// # Errors
     ///
-    /// As for [`Self::footprint`], and [`Error::InvalidArgument`] without
-    /// points.
+    /// As for [`Self::footprint`], and [`Error::InvalidArgument`] unless
+    /// `points_per_side` is 1 to 1 000 000. One point gives the corners.
     pub fn footprint_outline(
         &self,
         shape: [usize; 2],
@@ -727,8 +754,8 @@ impl CelestialWcs {
         if shape.contains(&0) {
             return Err(Error::invalid("shape", "needs at least one pixel per axis"));
         }
-        if points_per_side == 0 {
-            return Err(Error::invalid("points_per_side", "must be positive"));
+        if !(1..=MAX_POINTS_PER_SIDE).contains(&points_per_side) {
+            return Err(Error::invalid("points_per_side", "must be 1 to 1000000"));
         }
         let margin = match corners {
             ImageCorners::PixelCenters => 0.0,
