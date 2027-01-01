@@ -123,7 +123,11 @@ macro_rules! axis_doubles {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, values: *const f64) -> std::ffi::c_int;
             }
-            crate::params::check_count(values.len(), self.naxis())?;
+            crate::params::check_values(
+                values.len(),
+                self.naxis(),
+                concat!("`", stringify!($get), "` needs one value per axis"),
+            )?;
             // SAFETY: values has the naxis elements that the shim copies.
             crate::params::check_stored(unsafe { $c_set(self.as_mut_ptr(), values.as_ptr()) })
         }
@@ -198,7 +202,11 @@ macro_rules! axis_texts {
             unsafe extern "C" {
                 fn $c_set(wcs: *mut std::ffi::c_void, fields: *const std::ffi::c_char) -> std::ffi::c_int;
             }
-            crate::params::check_count(values.len(), self.naxis())?;
+            crate::params::check_values(
+                values.len(),
+                self.naxis(),
+                concat!("`", stringify!($get), "` needs one value per axis"),
+            )?;
             let fields = values
                 .iter()
                 .map(|value| crate::ffi::field_from_str::<{ crate::ffi::FIELD }>(value.as_ref()))
@@ -227,12 +235,23 @@ pub(crate) unsafe fn slice<'a, T>(data: *const T, len: usize) -> &'a [T] {
 }
 
 pub(crate) fn check_count(actual: usize, expected: usize) -> Result<(), Error> {
+    check_values(
+        actual,
+        expected,
+        "the number of values does not match the number of axes",
+    )
+}
+
+/// As [`check_count`], with a message that names the keyword.
+pub(crate) fn check_values(
+    actual: usize,
+    expected: usize,
+    message: &'static str,
+) -> Result<(), Error> {
     if actual == expected {
         Ok(())
     } else {
-        Err(Error::InvalidArgument(
-            "the number of values does not match the number of axes",
-        ))
+        Err(Error::InvalidArgument(message))
     }
 }
 
@@ -250,9 +269,10 @@ pub(crate) fn check_stored(status: c_int) -> Result<(), Error> {
 /// The form in which the linear transformation is given.
 ///
 /// See `altlin` in `wcs.h`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum MatrixForm {
     /// `PCi_j` and `CDELTi`, the default.
+    #[default]
     Pc,
     /// `CDi_j`. `CDELTi` is ignored.
     Cd,
@@ -288,6 +308,7 @@ pub struct PsCard {
 ///
 /// Parse a header or start from [`WcsParams::new`], change the values, then
 /// call [`WcsParams::set`] to get a [`Wcs`] that transforms coordinates.
+/// [`Wcs::builder`] is shorter for a new WCS with the common keywords.
 ///
 /// ```
 /// use wcslib_rust::{PixelOrigin, WcsParams};
@@ -682,7 +703,11 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// values.
     pub fn set_pc(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        check_count(matrix.len(), self.naxis().pow(2))?;
+        check_values(
+            matrix.len(),
+            self.naxis().pow(2),
+            "`pc` needs naxis * naxis values",
+        )?;
         // SAFETY: matrix has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_pc(self.as_mut_ptr(), matrix.as_ptr()) })?;
         // SAFETY: self owns an initialized struct.
@@ -705,7 +730,11 @@ impl WcsParams {
     /// Returns [`Error::InvalidArgument`] unless there are `naxis * naxis`
     /// values.
     pub fn set_cd(&mut self, matrix: &[f64]) -> Result<(), Error> {
-        check_count(matrix.len(), self.naxis().pow(2))?;
+        check_values(
+            matrix.len(),
+            self.naxis().pow(2),
+            "`cd` needs naxis * naxis values",
+        )?;
         // SAFETY: matrix has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_cd(self.as_mut_ptr(), matrix.as_ptr()) })?;
         // SAFETY: self owns an initialized struct.
@@ -730,7 +759,11 @@ impl WcsParams {
     ///
     /// Returns [`Error::InvalidArgument`] unless there is one value per axis.
     pub fn set_crota(&mut self, angles: &[f64]) -> Result<(), Error> {
-        check_count(angles.len(), self.naxis())?;
+        check_values(
+            angles.len(),
+            self.naxis(),
+            "`crota` needs one value per axis",
+        )?;
         // SAFETY: angles has the values that the shim copies.
         check_stored(unsafe { native::wcsr_set_crota(self.as_mut_ptr(), angles.as_ptr()) })?;
         // SAFETY: self owns an initialized struct.
