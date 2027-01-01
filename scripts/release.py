@@ -61,11 +61,18 @@ def download(url: str) -> bytes | None:
         raise
 
 
-def published(name: str) -> set[str]:
-    """Versions in the index of crates.io."""
+def published(name: str) -> dict[str, bool]:
+    """Map each version in the crates.io index to its yanked flag."""
     index = download(f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}")
-    lines = (index or b"").splitlines()
-    return {json.loads(line)["vers"] for line in lines}
+    entries = map(json.loads, (index or b"").splitlines())
+    return {entry["vers"]: entry["yanked"] for entry in entries}
+
+
+def rust_version(name: str) -> str | None:
+    """Ask Cargo to resolve the minimum Rust version inherited from the workspace."""
+    command = ["cargo", "metadata", "--locked", "--format-version=1", "--no-deps"]
+    metadata = json.loads(subprocess.check_output(command, cwd=ROOT))
+    return next(p["rust_version"] for p in metadata["packages"] if p["name"] == name)
 
 
 def differs_from_published(name: str, version: str) -> list[str]:
@@ -73,17 +80,31 @@ def differs_from_published(name: str, version: str) -> list[str]:
     archive = download(f"https://static.crates.io/crates/{name}/{name}-{version}.crate")
     if archive is None:
         raise SystemExit(f"cannot download {name} {version}")
+    listing = subprocess.check_output(
+        ["cargo", "package", "--locked", "--list", "-p", name], cwd=ROOT, text=True
+    )
+    added = set(listing.splitlines()) - GENERATED
     different = []
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
         for member in files:
             path = member.name.partition("/")[2]
             source = files.extractfile(member)
-            if source is None or path in GENERATED:
+            if source is None:
                 continue
-            local = folder(name) / path.replace("Cargo.toml.orig", "Cargo.toml")
-            if not local.is_file() or local.read_bytes() != source.read():
+            if path == "Cargo.toml":
+                package = tomllib.load(source)["package"]
+                if package.get("rust-version") != rust_version(name):
+                    different.append(path)
+            if path in GENERATED:
+                continue
+            if path not in added:
                 different.append(path)
-    return different
+                continue
+            added.remove(path)
+            local = folder(name) / ("Cargo.toml" if path == "Cargo.toml.orig" else path)
+            if local.read_bytes() != source.read():
+                different.append(path)
+    return sorted([*different, *added])
 
 
 def check(ref: str | None) -> None:
@@ -110,6 +131,8 @@ def check(ref: str | None) -> None:
             )
         if package["version"] not in versions:
             pending.append(name)
+        elif versions[package["version"]]:
+            problems.append(f"{name} {package['version']} is yanked")
         elif files := differs_from_published(name, package["version"]):
             problems.append(
                 f"{name} {package['version']} is published with other files: {files}"

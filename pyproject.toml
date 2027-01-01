@@ -18,5 +18,5 @@ extend-select = ["I"]
 
 [tool.pyrefly]
 preset = "basic"
-search-path = ["validation"]
+search-path = ["validation", "scripts"]
 project-excludes = ["wcslib-src/wcslib/**", "target/**"]
