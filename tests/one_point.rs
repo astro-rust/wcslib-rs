@@ -185,3 +185,22 @@ fn many_axes() {
     let wcs = Wcs::builder(9).build().unwrap();
     assert_eq!(wcs.pixel_to_world_one([5.0; 9], ORIGINS[1]), Ok([5.0; 9]));
 }
+
+/// The smallest scratch arrays of a batch hold 16 rows.
+#[test]
+fn a_rejected_point_in_a_small_batch() {
+    let sky = CelestialWcs::from_header_cards(&cards(SKY)).unwrap();
+    for rows in [15, 16, 17] {
+        for rejected in [0, 7, rows - 1] {
+            let mut world = vec![[83.0, 22.0]; rows];
+            world[rejected] = [263.0, -22.0];
+            let pixels = sky.world_to_pixel(&world, ORIGINS[1]).unwrap();
+            for (row, status) in pixels.status().iter().enumerate() {
+                let expected = if row == rejected { 0b11 } else { 0 };
+                assert_eq!(common::bits(&[*status]), [expected], "{row} of {rows}");
+                let is_nan = pixels.values()[row].map(f64::is_nan);
+                assert_eq!(is_nan, [row == rejected; 2], "{row} of {rows}");
+            }
+        }
+    }
+}
