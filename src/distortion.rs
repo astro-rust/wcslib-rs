@@ -14,7 +14,7 @@
 //!
 //! WCSLIB does not evaluate the lookup tables of Paper IV
 //! (`CPDISja = 'Lookup'`, `D2IMDISj`). A header that has them is refused with
-//! [`Error::UnsupportedHeader`](crate::Error::UnsupportedHeader).
+//! [`Error::UnsupportedHeader`].
 //!
 //! # Distortions in a header
 //!
@@ -55,8 +55,9 @@
 //!
 //! # A distortion on its own
 //!
-//! Describe it with [`DistortionParams`]. [`Distortion`] evaluates it, and
-//! `Linear::with_distortion` combines it with a linear transformation.
+//! Describe it with [`DistortionParams`]. `Distortion` evaluates it, and
+//! `Linear::with_distortion` combines it with a linear transformation. Both
+//! depend on the fixes in the WCSLIB bundled with this crate.
 //!
 #![cfg_attr(wcslib_fixes, doc = "```")]
 #![cfg_attr(not(wcslib_fixes), doc = "```ignore")]

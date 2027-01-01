@@ -82,22 +82,30 @@ fn non_finite_rows_are_flagged_alone() {
         .distortion_statistics(&[Domain::new(1.0, 9.0); 2], FITS)
         .unwrap();
     assert!(linear.is_affine());
+    assert!(linear.describe().unwrap().contains("cdelt"));
     assert_eq!((statistics.samples, statistics.total.max), (0, 0.0));
 }
 
 #[test]
 fn invalid_parameters_are_errors() {
-    let singular = Linear::new(&[0.0, 0.0], &[1.0, 2.0, 2.0, 4.0], &[1.0, 1.0]);
-    assert!(
-        matches!(
-            singular,
-            Err(Error::Library(LibraryError {
-                kind: ErrorKind::SingularMatrix,
-                ..
-            }))
-        ),
-        "{singular:?}"
-    );
+    let mut singular = vec![[1.0, 2.0, 0.0, 0.0]];
+    // Dependent rows need a fix in WCSLIB.
+    if cfg!(wcslib_fixes) {
+        singular.push([1.0, 2.0, 2.0, 4.0]);
+    }
+    for matrix in singular {
+        let result = Linear::new(&[0.0, 0.0], &matrix, &[1.0, 1.0]);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Library(LibraryError {
+                    kind: ErrorKind::SingularMatrix,
+                    ..
+                }))
+            ),
+            "{result:?}"
+        );
+    }
     assert!(matches!(
         Linear::new(&[0.0, 0.0], &[1.0, 0.0], &[1.0, 1.0]),
         Err(Error::InvalidArgument(_))

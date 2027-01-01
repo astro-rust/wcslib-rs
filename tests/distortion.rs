@@ -250,6 +250,8 @@ fn statistics_agree_with_wcslibs_reference_output() {
     assert_eq!(distortion.params(), params);
     let alone = distortion.clone().statistics(&domain).unwrap();
     assert_eq!(alone, statistics);
+    assert!(distortion.describe().unwrap().contains("SIP.FWD.1_1"));
+    wcs.clone().write_distortion_as_tpd().unwrap();
     // A_DMAX and a coefficient of the header.
     let axis = params.axes[0].as_ref().unwrap();
     assert_eq!(axis.max_correction, 1.394);
@@ -324,6 +326,34 @@ fn sequent_polynomials_come_before_the_scale() {
     assert!((steps.intermediate[0] - expected).abs() < 1e-12);
 }
 
+/// Axis `i` of TPV multiplies `PVi_1` with its own coordinate, in any order of
+/// the axes. The expected values follow from the formulas of TPV and TAN.
+#[test]
+fn tpv_follows_the_celestial_axes() {
+    let header = "\
+NAXIS   = 3
+CTYPE1  = 'FREQ'
+CTYPE2  = 'DEC--TPV'
+CTYPE3  = 'RA---TPV'
+CDELT2  = 0.1
+CDELT3  = 0.1
+CRVAL2  = 22.0
+CRVAL3  = 83.0
+PV3_2   = 0.01
+";
+    let cube = Wcs::from_fits_cards(&cards(header)).unwrap();
+    // Copies keep a distortion that only some axes have.
+    for wcs in [cube.clone(), cube.to_params().unwrap().set().unwrap()] {
+        let world = wcs.pixel_to_world(&[5.0, 10.0, 20.0], FITS).unwrap();
+        let [frequency, latitude, longitude] = world.coords[..] else {
+            panic!("expected three axes");
+        };
+        assert_eq!(frequency, 5.0);
+        assert!((latitude - 22.984_952_222_194_47).abs() < 1e-12);
+        assert!((longitude - 85.182_194_451_916_91).abs() < 1e-12);
+    }
+}
+
 #[test]
 fn unusable_distortions_are_errors() {
     // WCSLIB does not evaluate lookup tables.
@@ -333,6 +363,10 @@ fn unusable_distortions_are_errors() {
             "{card}"
         );
     }
+
+    // TNX needs its polynomial.
+    let error = tangent("TNX", "").unwrap_err();
+    assert!(matches!(error, Error::Library(_)), "{error}");
 
     // Records that do not describe a function.
     let base = || AxisDistortion::new(DistortionKind::Tpd).with("NAXES", 2);

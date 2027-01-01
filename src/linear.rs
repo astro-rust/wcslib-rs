@@ -64,7 +64,8 @@ impl Linear {
     ///
     /// Returns [`Error::InvalidArgument`] if the lengths do not match or a
     /// value is not finite, and [`Error::Library`] for a singular matrix or
-    /// more axes than WCSLIB supports.
+    /// more axes than WCSLIB supports. An unmodified WCSLIB 8.10 recognizes a
+    /// singular matrix only by a row of zeros.
     #[doc(alias = "lininit")]
     #[doc(alias = "linset")]
     pub fn new(crpix: &[f64], pc: &[f64], cdelt: &[f64]) -> Result<Self, Error> {
