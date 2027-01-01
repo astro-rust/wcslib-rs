@@ -19,16 +19,22 @@ needs `8.10.1`, which looks like a release of WCSLIB.
 
 1. The repository, the WCSLIB mirror and <https://astro-rust.org/wcs/> are public.
    Otherwise links in the README fail for readers.
-2. The crates.io account has a verified e-mail address and a token that may publish
-   new crates.
-3. The submodule is at a commit of the `fixes` branch that stays reachable.
+2. The crates.io account has a verified e-mail address and a token with the
+   scope `publish-new`. To add an owner with Cargo later, it also needs `change-owners`.
+3. The WCSLIB commit of the submodule stays reachable. A tag on the mirror does this,
+   and its name settles the last decision above:
+   `git -C wcslib-src/wcslib tag <name> && git -C wcslib-src/wcslib push origin <name>`.
 4. The latest stable Rust is the `rust-version` of the workspace.
 5. In a pull request to `main`: remove `publish = false` from both manifests, and
    replace "unreleased" in `CHANGELOG.md` by the date.
 
 ## Check
 
-On `main`, at the commit of the release:
+At the commit of the release, with its submodule:
+
+```sh
+git switch main && git pull && git submodule update --init
+```
 
 1. CI passes, and the opt-in
    [system library check](CONTRIBUTING.md#build-and-test) too.
@@ -66,8 +72,10 @@ git push origin v0.1.0
 
 1. Look at both pages on crates.io and at the links on docs.rs.
 2. Add a second owner if wanted: `cargo owner --add <login> wcslib_rust`, and the
-   same for `wcslib-src`.
-3. Remove the paragraph on the use before crates.io from `CONTRIBUTING.md`.
+   same for `wcslib-src`. Or use the settings of the crates on crates.io.
+3. Remove the paragraph on the use before crates.io from `CONTRIBUTING.md`, and
+   start a new "Unreleased" section in `CHANGELOG.md`.
+4. Remove the token from the computer with `cargo logout`.
 
 Later releases can use
 [trusted publishing](https://crates.io/docs/trusted-publishing) from a separate

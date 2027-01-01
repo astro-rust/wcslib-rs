@@ -138,9 +138,16 @@ cargo build
 
 The program must find the shared library when it runs, for example through
 `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On macOS, start the
-built program itself, because `cargo run` may not pass this variable on. An rpath works
-after `install_name_tool -id @rpath/libwcs.8.dylib` on the library. Do not build the
-library with `WCSTRIG_MACRO`, which loses exact values at multiples of 90°.
+built program itself, because `cargo run` may not pass this variable on. Or set an rpath,
+which needs no variable:
+
+```sh
+install_name_tool -id @rpath/libwcs.8.dylib "$HOME/wcslib/lib/libwcs.8.dylib"
+RUSTFLAGS="-C link-arg=-Wl,-rpath,$HOME/wcslib/lib" cargo run
+```
+
+Do not build the library with `WCSTRIG_MACRO`, which loses exact values at multiples
+of 90°.
 
 ### Browser
 
