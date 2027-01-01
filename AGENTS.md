@@ -51,8 +51,8 @@ compiler, and [uv](https://docs.astral.sh/uv/) for the Python checks.
 | Coverage of Rust, the C shim and WCSLIB, see [testing](docs/testing.md#coverage) | `CC=clang python3 scripts/coverage.py` |
 | Speed against direct calls of C, see [performance](docs/performance.md) | `python3 scripts/benchmark.py` |
 
-CI runs all of them except the second implementation, coverage and speed. Before a pull request, run the tests, format,
-lint and documentation, and the checks of what you changed.
+CI runs all of them except coverage and speed. Before a pull request, run the tests,
+format, lint and documentation, and the checks of what you changed.
 
 ## Rules
 

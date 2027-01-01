@@ -7,6 +7,7 @@
 | WCSLIB's test programs, ported | Their expected output | `tests/*.rs` | Linux, macOS, Windows |
 | Combinations of features | Values from the definitions in the WCS papers | `tests/combinations.rs` | Linux, macOS, Windows |
 | Examples in the documentation | Assertions | `src/`, `README.md`, `docs/usage.md` | Linux, macOS, Windows |
+| [Validation](validation.md) | A Python program written from the WCS papers, without code of WCSLIB | `validation/` | Linux |
 | Astropy | `astropy.wcs`. It also calls WCSLIB, so this tests the wrapper, not the mathematics | [`tests/astropy*`](../tests/astropy/README.md) | Linux |
 | Sanitizers | Nothing: they stop at memory errors, leaks and undefined behavior in the C code | `scripts/test-sanitizers.sh` | Linux |
 | System library | The same tests with an installed WCSLIB that has the fixes | `.github/workflows/ci.yml` | Linux |

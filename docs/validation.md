@@ -8,7 +8,7 @@ What the numbers of this crate were compared with, and how to repeat it.
 | [Astropy](#astropy) | only its SIP code | `uv run --locked cargo test --locked --test 'astropy*' -- --ignored` | 10 tests pass |
 | [The crate's tests, some from WCSLIB's test programs](#wcslibs-test-programs) | no | `cargo test --locked --workspace` | 332 tests pass |
 
-Results of 1 January 2027 at commit `d3fe447` with WCSLIB `264d898bf`, on macOS
+Results of 1 January 2027 with WCSLIB `9e2b5a672`, on macOS
 (ARM) and Linux (x86-64). The differences below are the larger of the two.
 
 ## The papers

@@ -78,6 +78,7 @@ jobs:
       - run: uv run --locked python scripts/check-readme.py
       - run: uv run --locked python scripts/check-shim.py
       - run: uv run --locked cargo test --locked --test 'astropy*' -- --ignored
+      - run: uv run --locked python validation/compare.py
       - run: uv run --locked python scripts/check-package.py
 
   system:
