@@ -53,11 +53,18 @@ fn sip_matches_astropy() {
         let sip = wcs.prior_distortion().expect("SIP");
         assert_eq!(sip.axes[0].as_ref().unwrap().kind, DistortionKind::Sip);
 
+        let rows: usize = rows.parse().unwrap();
+        assert_eq!(rows, 9 * 9, "{name}: expected a 9 by 9 grid");
         let values: Vec<Vec<f64>> = lines
             .by_ref()
-            .take(rows.parse().unwrap())
+            .take(rows)
             .map(|line| line.split(' ').map(|v| v.parse().unwrap()).collect())
             .collect();
+        assert_eq!(values.len(), rows, "{name}: missing reference rows");
+        for row in &values {
+            assert_eq!(row.len(), 6, "{name}: expected three pairs");
+            assert!(row.iter().all(|v| v.is_finite()), "{name}: {row:?}");
+        }
         let column = |first: usize| -> Vec<f64> {
             values
                 .iter()
@@ -70,6 +77,8 @@ fn sip_matches_astropy() {
         let inverse = wcs.world_to_pixel(&world, PixelOrigin::OneBased).unwrap();
         assert!(ours.all_valid() && inverse.all_valid(), "{name}");
         let largest = |a: &[f64], b: &[f64]| {
+            assert_eq!(a.len(), b.len(), "{name}");
+            assert!(a.iter().all(|v| v.is_finite()), "{name}: nonfinite result");
             a.iter()
                 .zip(b)
                 .map(|(a, b)| (a - b).abs())
