@@ -588,3 +588,42 @@ fn twcs_closure() {
         }
     }
 }
+
+/// Two latitudes of the native pole are equally near to `LATPOLE`. WCSLIB
+/// then takes the minus sign in equation (8) of WCS Paper II. With the
+/// default `LONPOLE` of 180 this is the northern one, so north is up. The
+/// coordinates follow from distances along the central meridian and, for
+/// `CAR` and `SFL`, from a right-angled triangle on the sphere.
+#[test]
+#[ignore = "needs the next update of the bundled WCSLIB"]
+fn equally_near_poles_have_a_fixed_choice() {
+    for (projection, crval2, latpole, extra) in [
+        ("CAR", -66.6_f64, 0.0, ""),
+        ("SFL", -66.6, 0.0, ""),
+        ("COD", -78.7, -45.0, "PV2_1   = 45.0\nPV2_2   = 25.0\n"),
+    ] {
+        let header = format!(
+            "CTYPE1  = 'RA---{projection}'\nCTYPE2  = 'DEC--{projection}'\nCRVAL2  = {crval2:.1}\n\
+             CDELT1  = -1.0\nCDELT2  = 1.0\nLATPOLE = {latpole:.1}\n{extra}"
+        );
+        let wcs = Wcs::from_header_cards(&cards(&header)).unwrap();
+        assert_near(&[wcs.latpole()], &[latpole + 90.0 + crval2], 1e-9);
+        let world = wcs.pixel_to_world(&[0.0, 10.0, 0.0, -10.0], FITS).unwrap();
+        assert_near(
+            world.values(),
+            &[0.0, crval2 + 10.0, 0.0, crval2 - 10.0],
+            1e-9,
+        );
+
+        if projection != "COD" {
+            let (sin_x, cos_x) = 10.0_f64.to_radians().sin_cos();
+            let (sin_lat, cos_lat) = crval2.to_radians().sin_cos();
+            let east = [
+                sin_x.atan2(cos_lat * cos_x).to_degrees(),
+                (sin_lat * cos_x).asin().to_degrees(),
+            ];
+            let world = wcs.pixel_to_world(&[-10.0, 0.0], FITS).unwrap();
+            assert_near(world.values(), &east, 1e-9);
+        }
+    }
+}
