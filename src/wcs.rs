@@ -615,18 +615,8 @@ impl Wcs {
             phi.fill(f64::NAN);
             theta.fill(f64::NAN);
 
-            // Pack the finite rows at the front.
-            let mut count = 0;
-            for row in input.chunks_exact(naxis) {
-                if row.iter().all(|value| value.is_finite()) {
-                    let target = &mut finite[count * naxis..(count + 1) * naxis];
-                    let shift = if inverse { 0.0 } else { batch.offset };
-                    for (target, value) in target.iter_mut().zip(row) {
-                        *target = value + shift;
-                    }
-                    count += 1;
-                }
-            }
+            let shift = if inverse { 0.0 } else { batch.offset };
+            let mut count = pack_finite_rows(input, naxis, shift, &mut finite);
             if count > 0 {
                 self.call(
                     batch.direction,
@@ -729,6 +719,22 @@ impl Wcs {
         let function = if inverse { "wcss2p" } else { "wcsp2s" };
         WCS.error(function, status, &error).into()
     }
+}
+
+/// Copy the finite rows of `input`, with `shift` added, to the front of
+/// `target`, and count them.
+fn pack_finite_rows(input: &[f64], naxis: usize, shift: f64, target: &mut [f64]) -> usize {
+    let mut count = 0;
+    for row in input.chunks_exact(naxis) {
+        if row.iter().all(|value| value.is_finite()) {
+            let target = &mut target[count * naxis..(count + 1) * naxis];
+            for (target, value) in target.iter_mut().zip(row) {
+                *target = value + shift;
+            }
+            count += 1;
+        }
+    }
+    count
 }
 
 struct Steps<'a> {
