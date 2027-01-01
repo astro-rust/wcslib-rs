@@ -757,7 +757,6 @@ fn wat_strings_give_the_same_or_are_refused() {
 }
 
 #[test]
-#[ignore = "needs the WATi_m type check of 2027-01-01 in the bundled WCSLIB"]
 fn wat_strings_of_an_unknown_polynomial_are_refused() {
     for kind in [0, 4, 11, 33] {
         let header = with_wat("TNX.keyrec", |string| {
@@ -773,7 +772,6 @@ fn wat_strings_of_an_unknown_polynomial_are_refused() {
 
 /// TPV of a pixel list and of an image array in a binary table.
 #[test]
-#[ignore = "needs TPV keywords for tables of 2027-01-01 in the bundled WCSLIB"]
 fn tpv_in_a_table_is_written_with_its_keywords() {
     let list = "TCTYP11 = 'RA---TPV'\nTCTYP12 = 'DEC--TPV'\nTCRVL11 = 150.0\nTCRVL12 = -30.0\n\
                 TCRPX11 = 50.0\nTCRPX12 = 50.0\nTCDLT11 = -0.01\nTCDLT12 = 0.01\n";

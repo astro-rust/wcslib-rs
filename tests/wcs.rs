@@ -595,7 +595,6 @@ fn twcs_closure() {
 /// coordinates follow from distances along the central meridian and, for
 /// `CAR` and `SFL`, from a right-angled triangle on the sphere.
 #[test]
-#[ignore = "needs the next update of the bundled WCSLIB"]
 fn equally_near_poles_have_a_fixed_choice() {
     for (projection, crval2, latpole, extra) in [
         ("CAR", -66.6_f64, 0.0, ""),
