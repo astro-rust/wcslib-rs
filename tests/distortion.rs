@@ -24,9 +24,12 @@ const CLOSURE: (f64, f64) = (1e-9, 1e-10);
 const CLOSURE_TNX: (f64, f64) = (2e-9, f64::INFINITY);
 const CLOSURE_DSS: (f64, f64) = (1e-9, f64::INFINITY);
 
-/// Closure of the full transformation in pixels. The deprojection of ZPN
-/// stops at a residual of 1e-13 radians, 8e-8 pixels in `ZPX.keyrec`.
-const CLOSURE_SKY: f64 = 1e-7;
+/// Closure of the full transformation in pixels: that of the distortion with
+/// the rounding of the projection.
+const CLOSURE_SKY: f64 = 3e-9;
+/// The deprojection of ZPN stops at a residual of 1e-13 radians, 8e-8 pixels
+/// in `ZPX.keyrec`.
+const CLOSURE_SKY_ZPX: f64 = 1e-7;
 
 fn wcs(file: &str, key: char) -> Wcs {
     Wcs::from_fits_cards_with_key(&keyrec_cards(file), key)
@@ -78,9 +81,14 @@ fn pixels_close_through_every_distortion() {
         let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
         assert!(world.status.iter().all(|&status| status == 0), "{file}");
         let closed = wcs.world_to_pixel(&world.coords, FITS).unwrap();
+        let tolerance = if file == "ZPX.keyrec" {
+            CLOSURE_SKY_ZPX
+        } else {
+            CLOSURE_SKY
+        };
         for (pixel, closed) in pixels.iter().zip(&closed.coords) {
             assert!(
-                (pixel - closed).abs() < CLOSURE_SKY,
+                (pixel - closed).abs() < tolerance,
                 "{file}: {pixel} {closed}"
             );
         }
@@ -403,9 +411,71 @@ fn unusable_distortions_are_errors() {
     assert!((raw.coords[0] - 2.0).abs() < 1e-9 && raw.coords[1] == 1.0);
     assert!(raw.coords[2..].iter().all(|value| value.is_nan()));
 
+    // The same inside a linear transformation.
+    let linear = Linear::new(&[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0], &[1.0, 1.0])
+        .unwrap()
+        .with_distortion(distortion.clone())
+        .unwrap();
+    let pixels = linear
+        .intermediate_to_pixel(&[6.0, 1.0, -10.0, 1.0, 12.0, 1.0], FITS)
+        .unwrap();
+    assert_eq!(pixels.status, [0, 3, 0]);
+    assert!(pixels.coords[2].is_nan() && (pixels.coords[4] - 3.0).abs() < 1e-9);
+
     let too_many = [Domain::new(0.0, 1e6); 2];
     assert!(matches!(
         distortion.statistics(&too_many),
         Err(Error::InvalidArgument(_))
     ));
+}
+
+/// `status` 0 means that the result is right, also where there is none.
+#[test]
+fn inversions_without_a_solution_are_flagged() {
+    // x + sqrt(x): no value for negative x, and never negative.
+    let mut params = DistortionParams::new(Stage::Prior, 2);
+    params.axes[0] = Some(
+        AxisDistortion::new(DistortionKind::GeneralPolynomial)
+            .with("NAXES", 2)
+            .with("NTERMS", 1)
+            .with("TERM.1.VAR.1", 0.5),
+    );
+    let distortion = Distortion::new(&params).unwrap();
+    let distorted = distortion.distort(&[-1.0, 1.0, 4.0, 1.0]).unwrap();
+    assert_ne!(distorted.status[0], 0);
+    assert_eq!((distorted.status[1], distorted.coords[2]), (0, 6.0));
+    let original = distortion.undistort(&[-3.0, 1.0, 6.0, 1.0]).unwrap();
+    assert_ne!(original.status[0], 0);
+    assert_eq!(original.status[1], 0);
+    assert!((original.coords[2] - 4.0).abs() < 1e-9);
+
+    // SIP with a strong distortion, far outside the image.
+    let sip = "A_2_0   = 1.0E-4\nA_1_1   = -5.0E-5\nA_0_2   = 3.0E-5\n\
+               B_0_2   = 8.0E-5\nB_1_1   = 5.0E-5\n";
+    let wcs = tangent("TAN", sip).unwrap();
+    let sky: Vec<f64> = (-20..=20)
+        .flat_map(|x| (-20..=20).flat_map(move |y| [150.0 + f64::from(x), -30.0 + f64::from(y)]))
+        .collect();
+    let pixels = wcs.world_to_pixel(&sky, FITS).unwrap();
+    let back = wcs.pixel_to_world(&pixels.coords, FITS).unwrap();
+    let mut valid = 0;
+    for (row, status) in pixels.status.iter().enumerate() {
+        if *status == 0 {
+            valid += 1;
+            assert!((back.coords[2 * row + 1] - sky[2 * row + 1]).abs() < 1e-9);
+        }
+    }
+    assert!(valid > 100 && valid < pixels.status.len(), "{valid}");
+}
+
+#[test]
+fn statistics_use_the_pixel_origin() {
+    let wcs = tangent("TAN", "A_2_0   = 1.0E-3\nB_0_2   = 1.0E-9\n").unwrap();
+    let largest = |start: f64, origin| {
+        let domain = [Domain::new(start, start + 10.0); 2];
+        wcs.distortion_statistics(&domain, origin).unwrap().axes[0].max
+    };
+    // The largest offset from CRPIX1 = 50 is at the first pixel.
+    assert!((largest(0.0, PixelOrigin::ZeroBased) - 1e-3 * 49.0 * 49.0).abs() < 1e-12);
+    assert!((largest(0.0, FITS) - 1e-3 * 50.0 * 50.0).abs() < 1e-12);
 }

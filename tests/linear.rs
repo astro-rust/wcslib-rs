@@ -92,6 +92,7 @@ fn invalid_parameters_are_errors() {
     // Dependent rows need a fix in WCSLIB.
     if cfg!(wcslib_fixes) {
         singular.push([1.0, 2.0, 2.0, 4.0]);
+        singular.push([0.1, 0.2, 0.3, 0.6]);
     }
     for matrix in singular {
         let result = Linear::new(&[0.0, 0.0], &matrix, &[1.0, 1.0]);
