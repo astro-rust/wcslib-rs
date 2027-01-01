@@ -452,7 +452,6 @@ PS3_1   = 'C'";
 
 /// A latitude without a projection is a linear axis, wherever it is.
 #[test]
-#[ignore = "needs WCSLIB fix: wcsset(): allow for a latitude axis without a projection before the others"]
 fn linear_latitude_axis_before_the_projected_pair() {
     let first = wcs("\
 CTYPE1  = 'DEC'
