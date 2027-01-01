@@ -24,14 +24,16 @@ const TOLERANCE: f64 = 1e-10;
 /// leaves a term of the third order.
 const DERIVATIVE_TOLERANCE: f64 = 1e-6;
 
-fn assert_near(actual: &[f64], expected: &[f64], tolerance: f64, context: &str) {
+fn assert_near(actual: &[f64], expected: &[f64], width: usize, tolerance: f64, context: &str) {
     assert_eq!(actual.len(), expected.len(), "{context}");
-    let scale = expected.iter().fold(0.0_f64, |max, x| max.max(x.abs()));
-    for (a, e) in actual.iter().zip(expected) {
-        assert!(
-            (a - e).abs() <= tolerance * scale,
-            "{context}: {actual:?} and {expected:?}"
-        );
+    for (row, reference) in actual.chunks(width).zip(expected.chunks(width)) {
+        let scale = reference.iter().fold(0.0_f64, |max, x| max.max(x.abs()));
+        for (a, e) in row.iter().zip(reference) {
+            assert!(
+                (a - e).abs() <= tolerance * scale,
+                "{context}: {row:?} and {reference:?}"
+            );
+        }
     }
 }
 
@@ -113,7 +115,20 @@ fn image_quantities_match_astropy() {
                 }
                 other => panic!("{other}"),
             };
-            assert_near(&actual, &expected, tolerance, &format!("{name} {quantity}"));
+            // Scale each axis separately. In a cube, the frequency in Hz
+            // would otherwise set the tolerance for the sky in degrees.
+            let width = match quantity {
+                "matrix" | "derivatives" => naxis,
+                "scales" | "sliced" => 1,
+                _ => expected.len(),
+            };
+            assert_near(
+                &actual,
+                &expected,
+                width,
+                tolerance,
+                &format!("{name} {quantity}"),
+            );
             compared += 1;
         }
     }
