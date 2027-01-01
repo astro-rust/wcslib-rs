@@ -5,9 +5,10 @@ mod common;
 
 use common::cards;
 use wcslib_rust::ops::{
-    AxisAlgorithm, AxisKind, AxisSelector, BoundsChecks, CelestialRotation, CompareOptions,
-    CrpixComparison,
+    AxisAlgorithm, AxisKind, AxisSelector, CelestialRotation, CompareOptions, CrpixComparison,
 };
+use wcslib_rust::projection::BoundsChecks;
+use wcslib_rust::spectral::SpectralVariable;
 use wcslib_rust::{Error, ErrorKind, PixelOrigin, PvCard, Wcs, WcsParams};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
@@ -170,7 +171,10 @@ fn sub_handles_unusual_selections() {
 fn celestial_is_the_sky_plane_of_a_cube() {
     let cube = four_axes().set().unwrap();
     let sky = cube.celestial().unwrap();
-    assert_eq!(sky.ctype(), ["XLON-SIN", "XLAT-SIN"]);
+    assert_eq!(
+        [sky.longitude_ctype(), sky.latitude_ctype()],
+        ["XLON-SIN", "XLAT-SIN"]
+    );
     let all = world(&cube, &[1.0, 1.0, 3.0, 5.0]);
     let plane = sky.pixel_to_world(&[[3.0, 5.0]], FITS).unwrap();
     assert_near(&plane[0].unwrap(), &[all[3], all[2]], 1e-12);
@@ -246,12 +250,78 @@ fn bounds_checks_reject_the_far_side() {
     wcs.set_bounds_checks(BoundsChecks::NONE);
     assert_eq!(wcs.world_to_pixel(&far, FITS).unwrap().status, [0]);
 
-    // The other operations keep the choice.
+    // A clone and the other operations keep the choice.
+    assert_eq!(wcs.clone().bounds_checks(), BoundsChecks::NONE);
     let (sub, _) = wcs.sub(&[AxisSelector::Celestial]).unwrap();
     assert_eq!(sub.bounds_checks(), BoundsChecks::NONE);
     wcs.change_celestial_system(&CelestialRotation::FK5_TO_GALACTIC)
         .unwrap();
     assert_eq!(wcs.bounds_checks(), BoundsChecks::NONE);
+}
+
+#[test]
+fn each_bounds_check_rejects_its_own_pixels() {
+    // Between two facets near a pole, and beyond 180° of native longitude.
+    for (projection, pixel, checks) in [
+        (
+            "HPX",
+            [1.0, 80.0],
+            BoundsChecks {
+                healpix_facets: true,
+                ..BoundsChecks::NONE
+            },
+        ),
+        (
+            "CAR",
+            [200.0, 0.0],
+            BoundsChecks {
+                native_range: true,
+                ..BoundsChecks::NONE
+            },
+        ),
+    ] {
+        let header = format!("CTYPE1  = 'RA---{projection}'\nCTYPE2  = 'DEC--{projection}'\n");
+        let mut wcs = Wcs::from_fits_cards(&cards(&header)).unwrap();
+        for (checks, rejected) in [(BoundsChecks::NONE, false), (checks, true)] {
+            wcs.set_bounds_checks(checks);
+            assert_eq!(wcs.bounds_checks(), checks);
+            let status = wcs.pixel_to_world(&pixel, FITS).unwrap().status[0];
+            assert_eq!(status != 0, rejected, "{projection} {checks:?}");
+        }
+    }
+}
+
+#[test]
+fn axes_of_a_quad_cube_with_names() {
+    let header = "CTYPE1  = 'RA---TSC'\nCTYPE2  = 'DEC--TSC'\nCTYPE3  = 'CUBEFACE'\n\
+                  CTYPE4  = 'WAVE-LOG'\nCTYPE5  = 'STOKES'\nCTYPE6  = 'UTC'\nCTYPE7  = 'DOSE'\n\
+                  CUNIT4  = 'nm'\nCRVAL4  = 500.0\nCNAME4  = 'Wavelength'\n";
+    let wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+    let axes = wcs.axes();
+    let kinds: Vec<_> = axes
+        .iter()
+        .map(|axis| (axis.kind, axis.algorithm))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (AxisKind::Longitude, AxisAlgorithm::Projection),
+            (AxisKind::Latitude, AxisAlgorithm::Projection),
+            (AxisKind::CubeFace, AxisAlgorithm::Quantized),
+            (AxisKind::Spectral, AxisAlgorithm::Logarithmic),
+            (AxisKind::Stokes, AxisAlgorithm::Quantized),
+            (AxisKind::Time, AxisAlgorithm::Linear),
+            (AxisKind::Other, AxisAlgorithm::Linear),
+        ]
+    );
+    assert_eq!(
+        [&axes[3].ctype, &axes[3].unit, &axes[3].name],
+        ["WAVE-LOG", "m", "Wavelength"]
+    );
+    assert_eq!(axes[0].name, "");
+
+    let (_, origin) = wcs.sub(&[AxisSelector::Celestial]).unwrap();
+    assert_eq!(origin, [Some(0), Some(1), Some(2)]);
 }
 
 /// A cube with its frequency axis in the middle and the given matrix cards,
@@ -291,23 +361,32 @@ fn translate_spectral_follows_the_definitions() {
                 assert!(((row[1] - expected) / expected).abs() < 1e-9);
             }
         };
-        wcs.translate_spectral("VOPT-???").unwrap();
+        wcs.translate_spectral(SpectralVariable::OpticalVelocity)
+            .unwrap();
         assert_eq!((wcs.ctype()[1], wcs.cunit()[1]), ("VOPT-F2W", "m/s"));
         check(&wcs, &|f| C * (RESTFRQ / f - 1.0));
-        wcs.translate_spectral("WAVE-F2W").unwrap();
+        wcs.translate_spectral(SpectralVariable::VacuumWavelength)
+            .unwrap();
         check(&wcs, &|f| C / f);
-        wcs.translate_spectral("VRAD").unwrap();
+        wcs.translate_spectral(SpectralVariable::RadioVelocity)
+            .unwrap();
         check(&wcs, &|f| C * (1.0 - f / RESTFRQ));
-        wcs.translate_spectral("FREQ").unwrap();
+        wcs.translate_spectral(SpectralVariable::Frequency).unwrap();
         check(&wcs, &|f| f);
         assert_eq!(wcs.specsys(), "BARYCENT");
-
-        // VOPT is linear in wavelength. A failure changes nothing.
-        let error = wcs.translate_spectral("VOPT").unwrap_err();
-        assert_eq!(kind(error), ErrorKind::InvalidParameter);
-        assert_eq!(wcs.ctype()[1], "FREQ");
-        check(&wcs, &|f| f);
     }
+
+    // A failure carries WCSLIB's cause and changes nothing.
+    let mut params = WcsParams::new(1).unwrap();
+    params.set_ctype(&["FREQ"]).unwrap();
+    params.set_crval(&[1.42e9]).unwrap();
+    let mut wcs = params.set().unwrap();
+    let error = wcs
+        .translate_spectral(SpectralVariable::RadioVelocity)
+        .unwrap_err();
+    assert!(error.to_string().contains("rest"), "{error}");
+    assert_eq!(kind(error), ErrorKind::InvalidParameter);
+    assert_eq!((wcs.ctype()[0], wcs.crval()[0]), ("FREQ", 1.42e9));
 
     let mut image = four_axes()
         .set()
@@ -315,7 +394,9 @@ fn translate_spectral_follows_the_definitions() {
         .sub(&[AxisSelector::Celestial])
         .unwrap()
         .0;
-    let error = image.translate_spectral("FREQ").unwrap_err();
+    let error = image
+        .translate_spectral(SpectralVariable::Frequency)
+        .unwrap_err();
     assert_eq!(kind(error), ErrorKind::InvalidSubimage);
 }
 
@@ -323,7 +404,23 @@ fn translate_spectral_follows_the_definitions() {
 fn spectral_translation_with_a_cd_matrix() {
     let mut wcs = frequency_cube("CD1_1   = -0.1\nCD2_2   = 0.5\nCD3_3   = 0.1\n");
     // Refused with a library that would lose the increment.
-    assert_eq!(wcs.translate_spectral("VRAD").is_ok(), cfg!(wcslib_fixes));
+    assert_eq!(
+        wcs.translate_spectral(SpectralVariable::RadioVelocity)
+            .is_ok(),
+        cfg!(wcslib_fixes)
+    );
+}
+
+#[cfg(wcslib_fixes)]
+#[test]
+fn a_translated_velocity_ignores_velref() {
+    let header = "CTYPE1  = 'FREQ-V2F'\nCRVAL1  = 1.3E9\nRESTFRQ = 1.42040575E9\nVELREF  = 258\n";
+    let mut wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+    wcs.translate_spectral(SpectralVariable::Velocity).unwrap();
+    assert_eq!((wcs.ctype()[0], wcs.specsys()), ("VELO", "BARYCENT"));
+    let ratio = (1.3e9 / RESTFRQ).powi(2);
+    let velocity = C * (1.0 - ratio) / (1.0 + ratio);
+    assert_near(&world(&wcs, &[0.0]), &[velocity], 1e-6);
 }
 
 /// Rotate a position to galactic coordinates with the formulas of
@@ -378,9 +475,62 @@ fn change_of_celestial_system_keeps_the_sky() {
         axes: ["FOO", "BAR"],
         ..rotation
     };
+    for axes in [["GLAT", "GLON"], ["DEC", "RA"], ["HPLT", "HPLN"]] {
+        let swapped = CelestialRotation { axes, ..rotation };
+        let error = wcs.change_celestial_system(&swapped).unwrap_err();
+        assert!(matches!(error, Error::InvalidArgument(_)), "{error}");
+    }
     let error = wcs.change_celestial_system(&unknown).unwrap_err();
     assert_eq!(kind(error), ErrorKind::InconsistentAxisTypes);
     assert_eq!(wcs.ctype()[3], "XLON-SIN");
+
+    let precessed = CelestialRotation {
+        equinox: Some(1975.0),
+        ..CelestialRotation::GALACTIC_TO_FK5
+    };
+    wcs.change_celestial_system(&precessed).unwrap();
+    assert_eq!((wcs.radesys(), wcs.equinox()), ("FK5", Some(1975.0)));
+}
+
+/// Pixel (-20, 5) of a map with its reference point at the north (1) or south
+/// (-1) galactic pole. Astropy's `SkyCoord` gave the galactic coordinates.
+#[cfg(wcslib_fixes)]
+#[test]
+fn reference_point_at_a_pole_of_the_new_system() {
+    let rotation = CelestialRotation::FK5_TO_GALACTIC;
+    for (projection, pole, expected) in [
+        ("CAR", 1.0, [198.5833509140, 69.4093283245]),
+        ("CAR", -1.0, [47.2804862220, -69.4093283245]),
+        ("AIT", 1.0, [198.6861497635, 69.3332455622]),
+        ("AIT", -1.0, [47.1776873725, -69.3332455622]),
+        ("SFL", -1.0, [47.2302766218, -69.3353063968]),
+        ("CEA", -1.0, [47.2980942045, -69.4078444760]),
+        ("MOL", 1.0, [201.1850047436, 67.3148555993]),
+        ("TSC", -1.0, [46.9681620359, -65.3864023470]),
+        ("PCO", -1.0, [46.4381961141, -69.4058802582]),
+        ("TAN", 1.0, [198.8956751001, 70.2108201432]),
+        ("TAN", -1.0, [46.9681620359, -70.2108201432]),
+    ] {
+        let mut params = WcsParams::new(2).unwrap();
+        let ctype = [format!("RA---{projection}"), format!("DEC--{projection}")];
+        params.set_ctype(&ctype).unwrap();
+        let longitude = rotation.new_pole_longitude - if pole > 0.0 { 0.0 } else { 180.0 };
+        params
+            .set_crval(&[longitude, pole * rotation.pole_latitude])
+            .unwrap();
+        let mut wcs = params.clone().set().unwrap();
+        wcs.change_celestial_system(&rotation).unwrap();
+        assert_near(&world(&wcs, &[-20.0, 5.0]), &expected, 1e-9);
+
+        // CRVAL with seven decimals, as in a header.
+        let rounded = [longitude, pole * rotation.pole_latitude].map(|x| (x * 1e7).round() / 1e7);
+        params.set_crval(&rounded).unwrap();
+        let mut wcs = params.set().unwrap();
+        let original = world(&wcs, &[-20.0, 5.0]);
+        wcs.change_celestial_system(&rotation).unwrap();
+        let expected = to_galactic(&rotation, [original[0], original[1]]);
+        assert_near(&world(&wcs, &[-20.0, 5.0]), &expected, 1e-4);
+    }
 }
 
 /// The end of twcsfix.c, with its input after the repairs that it tests.
@@ -413,7 +563,7 @@ fn galactic_pole_and_frequency_as_twcsfix() {
 
     wcs.change_celestial_system(&CelestialRotation::FK4_TO_GALACTIC)
         .unwrap();
-    wcs.translate_spectral("FREQ-???").unwrap();
+    wcs.translate_spectral(SpectralVariable::Frequency).unwrap();
     assert_eq!(wcs.ctype(), ["GLON-SIN", "GLAT-SIN", "FREQ"]);
     assert_near(wcs.crval(), &[303.0, 90.0, 1_394_500_000.01], 0.02);
     assert_near(wcs.lonpole().as_slice(), &[180.0], 1e-6);
@@ -531,7 +681,7 @@ mod mixed {
             .set_crval(&[0.214982042, -30.0, -2e3, 150.0])
             .unwrap();
         params.set_lonpole(Some(150.0));
-        params.set_latpole(Some(999.0));
+        params.set_latpole(999.0);
         params.set_restfrq(RESTFRQ);
         let mut pv = vec![
             PvCard {
@@ -552,6 +702,75 @@ mod mixed {
         }));
         params.set_pv(&pv).unwrap();
         params.set().unwrap()
+    }
+
+    #[test]
+    fn a_solution_is_a_complete_coordinate() {
+        let wcs = mix_wcs("BON", &[30.0]);
+        let given = [0.21, 10.0, -1990.0, 100.0];
+        let target = wcs.world_to_pixel(&given, PixelOrigin::ZeroBased).unwrap();
+        let search = MixedSearch::new([20.0, -5.0]);
+        let found = wcs
+            .solve_mixed(
+                (1, target.coords[1]),
+                KnownCelestial::Longitude,
+                &[0.21, f64::NAN, -1990.0, 100.0],
+                search,
+                PixelOrigin::ZeroBased,
+            )
+            .unwrap();
+        assert_near(&found.world, &given, 1e-8);
+        assert_near(&found.pixel, &target.coords, 1e-8);
+        let steps = wcs
+            .world_to_pixel_steps(&found.world, PixelOrigin::ZeroBased)
+            .unwrap();
+        assert_near(&found.intermediate, &steps.intermediate, 1e-10);
+        assert_near(
+            &[found.phi, found.theta],
+            &[steps.phi[0], steps.theta[0]],
+            1e-10,
+        );
+    }
+
+    #[test]
+    fn step_halvings_and_limits_of_a_search() {
+        // Around the pole the first pixel coordinate is 30 sin(longitude).
+        let header = "CTYPE1  = 'RA---ARC'\nCTYPE2  = 'DEC--ARC'\nCRVAL2  = 90.0\nLONPOLE = 0.0\n";
+        let wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+        let sign = wcs.world_to_pixel(&[90.0, 60.0], FITS).unwrap().coords[0] / 30.0;
+        assert_near(&[sign.abs()], &[1.0], 1e-9);
+        let solve = |search| {
+            wcs.solve_mixed(
+                (0, sign * 15.0),
+                KnownCelestial::Latitude,
+                &[0.0, 60.0],
+                search,
+                FITS,
+            )
+            .map(|solution| solution.world[0])
+        };
+        // The search starts at the upper limit. A small step finds the next
+        // solution, a large one skips two of the four.
+        let search = MixedSearch::new([0.0, 540.0]);
+        assert_near(&[solve(search.step(1.0)).unwrap()], &[510.0], 1e-6);
+        assert_near(&[solve(search.step(200.0)).unwrap()], &[150.0], 1e-6);
+        // Five halvings of this step still jump over the whole interval.
+        let search = search.step(540.0 * 40.0);
+        assert_eq!(kind(solve(search).unwrap_err()), ErrorKind::NoSolution);
+        assert!(solve(search.halvings(10)).is_ok());
+
+        let invalid = |known, world: [f64; 2], search| {
+            let result = wcs.solve_mixed((0, 0.0), known, &world, search, FITS);
+            assert!(matches!(result, Err(Error::InvalidArgument(_))));
+        };
+        let (longitude, latitude) = (KnownCelestial::Longitude, KnownCelestial::Latitude);
+        invalid(longitude, [0.0, 0.0], MixedSearch::new([60.0, 90.1]));
+        invalid(latitude, [0.0, 90.1], MixedSearch::new([0.0, 10.0]));
+        invalid(
+            latitude,
+            [0.0, 60.0],
+            MixedSearch::new([0.0, 10.0]).step(1e-10),
+        );
     }
 
     #[test]

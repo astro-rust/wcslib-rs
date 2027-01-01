@@ -84,7 +84,10 @@ int wcsr_ops_translate_spectral(struct wcsprm *wcs, char ctype[9],
     int axis = -1;
     int status = wcssptr(wcs, &axis, ctype);
     if (status) {
-        wcsr_copy_error(wcs->err, error);
+        // The record of the spectral routines has the cause, with a status of
+        // their own.
+        wcsr_copy_error(wcs->spc.err != NULL ? wcs->spc.err : wcs->err, error);
+        error->status = status;
     }
     return status;
 }

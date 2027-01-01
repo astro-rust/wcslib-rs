@@ -9,9 +9,10 @@ use std::{env, process::Command};
 
 use common::cards;
 use wcslib_rust::ops::{
-    AxisKind, AxisSelector, BoundsChecks, CompareOptions, CrpixComparison, KnownCelestial,
-    MixedSearch,
+    AxisKind, AxisSelector, CompareOptions, CrpixComparison, KnownCelestial, MixedSearch,
 };
+use wcslib_rust::projection::BoundsChecks;
+use wcslib_rust::spectral::SpectralVariable;
 use wcslib_rust::{Error, PixelOrigin, Wcs};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
@@ -152,7 +153,8 @@ fn operations_match_astropy() {
                 None => continue,
             },
             "sptr" => {
-                wcs.translate_spectral(words[1]).unwrap();
+                let variable = SpectralVariable::from_code(&words[1][..4]).unwrap();
+                wcs.translate_spectral(variable).unwrap();
                 assert_eq!(wcs.ctype()[1], texts[0]);
                 assert_eq!(
                     wcs.cunit()[1],

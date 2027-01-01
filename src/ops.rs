@@ -15,6 +15,7 @@
 //!
 //! ```
 //! use wcslib_rust::ops::{AxisKind, AxisSelector};
+//! use wcslib_rust::spectral::SpectralVariable;
 //! use wcslib_rust::{PixelOrigin, WcsParams};
 //!
 //! # fn main() -> Result<(), wcslib_rust::Error> {
@@ -37,7 +38,8 @@
 //! assert_eq!(origin, [Some(1), Some(2), Some(0)]);
 //!
 //! // Frequency to optical velocity. The axis stays linear in frequency.
-//! cube.translate_spectral("VOPT-F2W")?;
+//! cube.translate_spectral(SpectralVariable::OpticalVelocity)?;
+//! assert_eq!(cube.ctype()[0], "VOPT-F2W");
 //! assert_eq!(cube.cunit()[0], "m/s");
 //! # Ok(())
 //! # }
@@ -50,6 +52,8 @@ use crate::celestial_wcs::CelestialWcs;
 use crate::error::Error;
 use crate::ffi::{self, FIELD, ShimError};
 use crate::params::{WcsParams, slice};
+use crate::projection::BoundsChecks;
+use crate::spectral::SpectralVariable;
 use crate::wcs::{PixelOrigin, Wcs};
 
 /// What an axis measures.
@@ -221,6 +225,10 @@ impl MixedSearch {
 
     /// Set the first step size in degrees. The default is a tenth of the
     /// interval, at most 1°.
+    ///
+    /// The work grows with the width of the interval divided by the step, and
+    /// each halving doubles it. The smallest step, 1e-9°, is only for
+    /// intervals of similar size: over some degrees it practically never ends.
     #[must_use]
     pub fn step(mut self, step: f64) -> Self {
         self.step = Some(step);
@@ -278,56 +286,6 @@ pub struct MixedSolution {
     pub phi: f64,
     /// Native latitude in degrees.
     pub theta: f64,
-}
-
-/// Which points the projections reject. WCSLIB turns on all checks when it
-/// sets up a WCS.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[doc(alias = "bounds")]
-pub struct BoundsChecks {
-    /// Reject sky positions on the far, overlapped side of `AZP`, `SZP`,
-    /// `TAN`, `SIN`, `ZPN` and `COP`.
-    pub far_side: bool,
-    /// Reject pixels outside the facets of `HPX` and `XPH`.
-    pub healpix_facets: bool,
-    /// Reject pixels that lead to native coordinates outside ±180° in
-    /// longitude or ±90° in latitude.
-    pub native_range: bool,
-}
-
-impl BoundsChecks {
-    /// All checks on.
-    pub const ALL: Self = Self {
-        far_side: true,
-        healpix_facets: true,
-        native_range: true,
-    };
-    /// All checks off. Points without a solution are still rejected.
-    pub const NONE: Self = Self {
-        far_side: false,
-        healpix_facets: false,
-        native_range: false,
-    };
-
-    fn bits(self) -> c_int {
-        c_int::from(self.far_side)
-            | c_int::from(self.healpix_facets) << 1
-            | c_int::from(self.native_range) << 2
-    }
-
-    fn from_bits(bits: c_int) -> Self {
-        Self {
-            far_side: bits & 1 != 0,
-            healpix_facets: bits & 2 != 0,
-            native_range: bits & 4 != 0,
-        }
-    }
-}
-
-impl Default for BoundsChecks {
-    fn default() -> Self {
-        Self::ALL
-    }
 }
 
 /// A rotation from one celestial coordinate system to another, for
@@ -578,7 +536,8 @@ impl Wcs {
     /// `tolerance`, in the unit of the keyword. A tolerance of zero asks for
     /// equal numbers.
     ///
-    /// WCSLIB does not compare distortions.
+    /// WCSLIB does not compare distortions. If a parameter `PVi_m` or `PSi_m`
+    /// is given twice with different values, a WCS does not even equal itself.
     ///
     /// ```
     /// use wcslib_rust::WcsParams;
@@ -768,8 +727,8 @@ impl Wcs {
 
     /// Choose which points the projection rejects. Wraps `wcsbchk`.
     ///
-    /// The choice belongs to this value. The other operations of this module
-    /// keep it, but [`WcsParams::set`] and a clone start with all checks on.
+    /// A clone and the other operations of this module keep the choice.
+    /// [`WcsParams::set`] starts with all checks on.
     #[doc(alias = "wcsbchk")]
     pub fn set_bounds_checks(&mut self, checks: BoundsChecks) {
         // SAFETY: self owns a struct that is set up, borrowed exclusively.
@@ -778,14 +737,17 @@ impl Wcs {
 
     /// Express the spectral axis in another variable. Wraps `wcssptr`.
     ///
-    /// `ctype` is a FITS spectral type such as `FREQ`, `VRAD`, `WAVE-F2W` or
-    /// `VOPT-F2W`. The axis stays linear in the same basic variable, so the
-    /// algorithm code must fit. Write `???` to let WCSLIB choose it, for
-    /// example `VOPT-???`. [`ctype`](WcsParams::ctype) then has the result.
-    /// Pixels keep their physical meaning. The unit becomes the SI unit of
-    /// the new variable. `SPECSYS`, `RESTFRQ` and `RESTWAV` stay the same.
+    /// Pixels keep their physical meaning: an axis that is linear in
+    /// frequency stays so, and WCSLIB chooses the algorithm code of the new
+    /// [`ctype`](WcsParams::ctype) to match, such as `VOPT-F2W`. The unit
+    /// becomes the SI unit of the new variable. `SPECSYS`, `RESTFRQ` and
+    /// `RESTWAV` stay the same.
+    ///
+    /// WCSLIB does not convert `CNAMEi`, `CRDERi`, `CSYERi` and `CZPHSi` of
+    /// the axis. They still describe the old variable.
     ///
     /// ```
+    /// use wcslib_rust::spectral::SpectralVariable;
     /// use wcslib_rust::{PixelOrigin, WcsParams};
     ///
     /// # fn main() -> Result<(), wcslib_rust::Error> {
@@ -793,7 +755,7 @@ impl Wcs {
     /// params.set_ctype(&["FREQ"])?;
     /// params.set_crval(&[1.42e9])?;
     /// let mut wcs = params.set()?;
-    /// wcs.translate_spectral("WAVE-???")?;
+    /// wcs.translate_spectral(SpectralVariable::VacuumWavelength)?;
     /// assert_eq!(wcs.ctype(), ["WAVE-F2W"]);
     /// let wave = wcs.pixel_to_world(&[0.0], PixelOrigin::FitsOneBased)?;
     /// assert!((wave.coords[0] - 299_792_458.0 / 1.42e9).abs() < 1e-12);
@@ -803,24 +765,25 @@ impl Wcs {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidArgument`] for a type of more than eight
-    /// characters, and [`Error::Library`] without a spectral axis, for an
-    /// unknown or incompatible type, or if the translation needs a rest
-    /// frequency or wavelength that is not given. Returns
-    /// [`Error::UnsupportedHeader`] for a `CD` matrix with a system library
-    /// that lacks a fix. The WCS is unchanged after an error.
+    /// Returns [`Error::Library`] without a spectral axis, for a logarithmic
+    /// or tabular one, or if the translation needs a rest frequency or
+    /// wavelength that is not given. Returns [`Error::UnsupportedHeader`] for
+    /// a `CD` matrix with a system library that lacks a fix. The WCS is
+    /// unchanged after an error.
     #[doc(alias = "wcssptr")]
-    pub fn translate_spectral(&mut self, ctype: &str) -> Result<(), Error> {
+    pub fn translate_spectral(&mut self, variable: SpectralVariable) -> Result<(), Error> {
         needs_fixes(
             self.cd().is_some(),
             "spectral translation with a CD matrix needs WCSLIB with fixes",
         )?;
-        let mut ctype: [c_char; 9] = ffi::field_from_str(ctype)?;
-        self.update("wcssptr", |wcs, error| {
+        // WCSLIB fills in the code that fits the axis.
+        let mut ctype: [c_char; 9] = ffi::field_from_str(&format!("{}-???", variable.code()))?;
+        *self = self.changed("wcssptr", |wcs, error| {
             // SAFETY: wcs is set up and exclusive. ctype has nine characters
             // with its terminator.
             unsafe { native::wcsr_ops_translate_spectral(wcs, ctype.as_mut_ptr(), error) }
-        })
+        })?;
+        Ok(())
     }
 
     /// Rotate the celestial axes to another coordinate system. Wraps `wcsccs`.
@@ -850,7 +813,8 @@ impl Wcs {
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] for angles that are not finite, a
-    /// pole latitude outside ±90°, invalid names or an equinox of zero.
+    /// pole latitude outside ±90°, an equinox of zero and names that are
+    /// invalid or in the order latitude, longitude.
     /// Returns [`Error::UnsupportedHeader`] without a celestial projection,
     /// and with a system library that lacks a fix for `PVi_3` and `PVi_4` of
     /// the longitude axis and the `NCP` and `GLS` projections. Returns
@@ -875,6 +839,13 @@ impl Wcs {
         if rotation.axes.iter().any(|name| name.is_empty()) {
             return Err(Error::InvalidArgument("a celestial axis name is empty"));
         }
+        // WCSLIB would exchange the axes. It checks other names itself.
+        let first = rotation.axes[0];
+        if first == "DEC" || first.len() == 4 && (first.ends_with("LAT") || first.ends_with("LT")) {
+            return Err(Error::InvalidArgument(
+                "the axis names are not a longitude followed by a latitude",
+            ));
+        }
         if rotation
             .equinox
             .is_some_and(|equinox| !(equinox > 0.0 && equinox.is_finite()))
@@ -896,7 +867,7 @@ impl Wcs {
         ];
         let radesys: Option<[c_char; FIELD]> =
             rotation.radesys.map(ffi::field_from_str).transpose()?;
-        self.update("wcsccs", |wcs, error| {
+        *self = self.changed("wcsccs", |wcs, error| {
             // SAFETY: wcs is set up and exclusive. The texts are terminated,
             // and WCSLIB accepts null for no reference system.
             unsafe {
@@ -912,23 +883,23 @@ impl Wcs {
                     error,
                 )
             }
-        })
+        })?;
+        Ok(())
     }
 
-    /// Run `change` on a copy that is set up, and keep the copy on success.
-    /// `change` must leave it set up in bypass mode, as WCSLIB does.
-    fn update(
-        &mut self,
+    /// Run `change` on a copy. `change` must leave it set up in bypass mode,
+    /// as WCSLIB does, or fail.
+    fn changed(
+        &self,
         function: &'static str,
         change: impl FnOnce(*mut c_void, &mut ShimError) -> c_int,
-    ) -> Result<(), Error> {
-        let mut copy = self.to_params()?.set()?;
+    ) -> Result<Self, Error> {
+        let mut copy = self.try_clone()?;
         let mut error = ShimError::new();
         let status = change(copy.as_call_ptr(), &mut error);
         check_status(function, status, error)?;
         copy.set_bounds_checks(self.bounds_checks());
-        *self = copy;
-        Ok(())
+        Ok(copy)
     }
 
     /// Everything WCSLIB knows about this WCS as text. Wraps `wcsprt`.
