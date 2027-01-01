@@ -1,8 +1,9 @@
 # Contributing to `wcslib_rust`
 
 This crate is a safe wrapper of the whole C library WCSLIB. The coordinate
-mathematics stays in WCSLIB; `src/image.rs` derives quantities from its results. The [README](README.md) has the conventions, the
-guide in `src/guide.rs` has the common tasks.
+mathematics stays in WCSLIB, and `src/image.rs` derives quantities from its
+results. The [README](README.md) has the conventions, the guide in `src/guide.rs`
+has the common tasks.
 
 ## Build and test
 
