@@ -3,12 +3,12 @@
 
 mod common;
 
-use common::{cards, keyrec_cards, wcslib_test_file};
+use common::{cards, keyrec_cards, wcslib_test_text};
 use wcslib_rust::distortion::{
     AxisDistortion, Distortion, DistortionKind, DistortionParams, RecordValue, Stage,
 };
 use wcslib_rust::linear::{Domain, Linear, Sampling};
-use wcslib_rust::{Error, ErrorKind, LibraryError, PixelOrigin, Wcs};
+use wcslib_rust::{CelestialWcs, Error, ErrorKind, LibraryError, PixelOrigin, Wcs};
 
 const FITS: PixelOrigin = PixelOrigin::FitsOneBased;
 /// Absolute (pixels) and relative tolerance `ATOL` and `FTOL` of `tdis1.c`. As
@@ -80,6 +80,14 @@ fn pixels_close_through_every_distortion() {
 
         let world = wcs.pixel_to_world(&pixels, FITS).unwrap();
         assert!(world.status.iter().all(|&status| status == 0), "{file}");
+        // The image type gives the same, longitude first as in these headers.
+        let image = CelestialWcs::from_fits_cards(&keyrec_cards(file)).unwrap();
+        let sky = image
+            .pixel_to_world(pixels.as_chunks::<2>().0, FITS)
+            .unwrap();
+        for (sky, world) in sky.iter().zip(world.coords.as_chunks::<2>().0) {
+            assert_eq!(sky.as_ref(), Ok(world), "{file}");
+        }
         let closed = wcs.world_to_pixel(&world.coords, FITS).unwrap();
         let tolerance = if file == "ZPX.keyrec" {
             CLOSURE_SKY_ZPX
@@ -174,7 +182,7 @@ fn tpv_agrees_with_the_general_polynomial() {
 /// ten descriptions of one image and three other conventions.
 #[test]
 fn image_corners_agree_with_wcslibs_reference_output() {
-    let output = std::fs::read_to_string(wcslib_test_file("tdis3.out")).unwrap();
+    let output = wcslib_test_text("tdis3.out");
     let mut transformation = None;
     let mut pixel = Vec::new();
     let mut steps = None;
@@ -220,7 +228,7 @@ fn image_corners_agree_with_wcslibs_reference_output() {
 /// `C/test/tdis2.c`: statistics of SIP on the first two of four axes.
 #[test]
 fn statistics_agree_with_wcslibs_reference_output() {
-    let output = std::fs::read_to_string(wcslib_test_file("tdis2.out")).unwrap();
+    let output = wcslib_test_text("tdis2.out");
     let (_, table) = output.split_once("Initial linwarp()").unwrap();
     let expected: Vec<f64> = table
         .lines()
