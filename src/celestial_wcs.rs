@@ -25,7 +25,7 @@ const CHUNK: usize = 1024;
 ///
 /// Axes without a projection, such as `RA` and `DEC` or `GLON` and `GLAT`,
 /// are accepted too. WCSLIB treats them as linear: the longitude is not wrapped
-/// to 360 degrees, and a pixel beyond a pole is a
+/// to 360 degrees, and a pixel beyond a pole is, with both elements flagged, a
 /// [`CoordinateError::LatitudeOutOfRange`](crate::error::CoordinateError::LatitudeOutOfRange).
 ///
 /// Older SCAMP files describe a TPV distortion with `PVi_m` cards but call the
@@ -461,7 +461,7 @@ impl CelestialWcs {
                         (false, false) => [a, b],
                     };
                     if !inverse && status.is_valid() {
-                        *status = check_latitude(*value);
+                        *status = check_latitude(*value, Status::latitude_of_output());
                     }
                 }
                 if !status.is_valid() {
@@ -477,17 +477,17 @@ impl CelestialWcs {
 fn check_input(row: [f64; 2], inverse: bool) -> Status {
     let status = Status::of_input(&row);
     if inverse && status.is_valid() {
-        check_latitude(row)
+        check_latitude(row, Status::latitude_of_input())
     } else {
         status
     }
 }
 
-fn check_latitude([_, latitude]: [f64; 2]) -> Status {
+fn check_latitude([_, latitude]: [f64; 2], invalid: Status) -> Status {
     if (-90.0..=90.0).contains(&latitude) {
         Status::VALID
     } else {
-        Status::latitude_out_of_range()
+        invalid
     }
 }
 

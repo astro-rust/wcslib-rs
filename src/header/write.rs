@@ -138,7 +138,8 @@ impl Wcs {
     /// The cards contain only WCS keywords and a comment, without `NAXIS` and
     /// `END`. They differ from the original ones:
     ///
-    /// - Values are the normalized ones of [`Wcs`], in degrees and SI units.
+    /// - Values are the normalized ones of [`Wcs`]: celestial axes are in degrees
+    ///   and spectral axes in SI units. Other axes keep the unit of the header.
     /// - Old and non-standard keywords become standard ones: `CDi_ja` and
     ///   `CROTAi` become `PCi_ja`, which are left out where they are those of
     ///   the unit matrix.

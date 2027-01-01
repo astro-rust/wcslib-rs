@@ -7,7 +7,7 @@ use common::cards;
 use wcslib_rust::axis::{AxisAlgorithm, AxisKind};
 use wcslib_rust::celestial::CelestialRotation;
 use wcslib_rust::compare::{CompareOptions, CrpixComparison};
-use wcslib_rust::error::ErrorKind;
+use wcslib_rust::error::{CoordinateError, ErrorKind};
 use wcslib_rust::keywords::PvCard;
 use wcslib_rust::projection::BoundsChecks;
 use wcslib_rust::spectral::{SpectralType, SpectralVariable};
@@ -197,6 +197,28 @@ fn celestial_is_the_sky_plane_of_a_cube() {
 
     let (rest, _) = cube.select_axes(&[AxisSelector::Spectral]).unwrap();
     assert!(matches!(rest.celestial(), Err(Error::Unsupported(_))));
+}
+
+/// The printout names a source file, but not where it was built.
+#[test]
+fn description_has_no_build_directory() {
+    let wcs = Wcs::builder(2)
+        .ctype(["RA---SIN", "DEC--SIN"])
+        .build()
+        .unwrap();
+    assert!(!wcs.pixel_to_world(&[90.0, 90.0], FITS).unwrap().all_valid());
+    let text = wcs.describe().unwrap();
+    let records: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(" of file "))
+        .collect();
+    assert!(!records.is_empty(), "{text}");
+    for record in records {
+        assert!(
+            record.contains(" of file ") && !record.contains(['/', '\\']),
+            "{record}"
+        );
+    }
 }
 
 /// Positions depend on the face, so it stays with the celestial axes.
@@ -426,7 +448,7 @@ fn translate_spectral_follows_the_definitions() {
     let mut params = WcsParams::new(1).unwrap();
     params.set_ctype(&["BETA"]).unwrap();
     params.set_crval(&[1.5]).unwrap();
-    params.set_restwav(5e-7).unwrap();
+    params.set_restwav(Some(5e-7)).unwrap();
     let mut wcs = params.into_wcs().unwrap();
     let error = wcs
         .translate_spectral(SpectralVariable::VacuumWavelength)
@@ -451,7 +473,7 @@ fn a_translated_velocity_ignores_velref() {
     let mut params = WcsParams::new(1).unwrap();
     params.set_ctype(&["FREQ-V2F"]).unwrap();
     params.set_crval(&[1.3e9]).unwrap();
-    params.set_restfrq(RESTFRQ).unwrap();
+    params.set_restfrq(Some(RESTFRQ)).unwrap();
     params.set_velref(258).unwrap();
     let mut wcs = params.into_wcs().unwrap();
     wcs.translate_spectral(SpectralVariable::Velocity).unwrap();
@@ -583,7 +605,7 @@ fn galactic_pole_and_frequency_as_twcsfix() {
     params
         .set_crval(&[192.25 * 3600.0, 27.4 * 3600.0, 5_569.271_04])
         .unwrap();
-    params.set_restfrq(RESTFRQ).unwrap();
+    params.set_restfrq(Some(RESTFRQ)).unwrap();
     params.set_equinox(Some(1950.0)).unwrap();
     // NCP is SIN with this parameter.
     let cotangent = 1.0 / 27.4_f64.to_radians().tan();
@@ -612,6 +634,41 @@ fn galactic_pole_and_frequency_as_twcsfix() {
 mod mixed {
     use super::*;
     use wcslib_rust::mixed::{KnownCelestial, KnownPixel, MixedSearch, MixedSolution};
+
+    /// The velocity on the third axis is beyond that of light.
+    #[test]
+    fn a_solution_without_a_pixel_is_an_error() {
+        let wcs = Wcs::builder(3)
+            .ctype(["RA---TAN", "DEC--TAN", "VELO-F2V"])
+            .crval([10.0, 20.0, 1e6])
+            .cdelt([-0.1, 0.1, 1e3])
+            .restfrq(1.42e9)
+            .build()
+            .unwrap();
+        let solve = |velocity| {
+            wcs.solve_mixed(
+                KnownPixel {
+                    axis: 0,
+                    value: 1.0,
+                },
+                KnownCelestial::Latitude,
+                &[0.0, 20.1, velocity],
+                MixedSearch::new([5.0, 15.0]),
+                FITS,
+            )
+        };
+        assert!(
+            solve(2e6)
+                .unwrap()
+                .pixel
+                .iter()
+                .all(|value| value.is_finite())
+        );
+        assert_eq!(
+            solve(5e9).unwrap_err(),
+            Error::Coordinate(CoordinateError::NonFiniteOutput)
+        );
+    }
 
     /// WCSLIB's twcsmix.c on its graticule, every third degree of latitude.
     #[test]
@@ -721,7 +778,7 @@ mod mixed {
             .unwrap();
         params.set_lonpole(Some(150.0)).unwrap();
         params.set_latpole(999.0).unwrap();
-        params.set_restfrq(RESTFRQ).unwrap();
+        params.set_restfrq(Some(RESTFRQ)).unwrap();
         let mut pv = vec![
             PvCard {
                 fits_axis: 4,

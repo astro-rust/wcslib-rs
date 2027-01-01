@@ -864,7 +864,7 @@ impl Distortion {
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: self owns an initialized struct, and capture holds the
         // print lock.
-        let ((), text) = ffi::capture(|| unsafe { native::wcsr_dis_print(self.as_ptr()) })?;
+        let ((), text) = ffi::describe(|| unsafe { native::wcsr_dis_print(self.as_ptr()) })?;
         Ok(text)
     }
 

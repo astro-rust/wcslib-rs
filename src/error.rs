@@ -1,4 +1,22 @@
 //! Errors of this crate.
+//!
+//! # A part that a WCS does not have
+//!
+//! An operation that needs a part, such as a spectral axis, returns an error
+//! without it: [`Wcs::celestial`](crate::Wcs::celestial),
+//! [`Wcs::spectral`](crate::Wcs::spectral),
+//! [`Wcs::translate_spectral`](crate::Wcs::translate_spectral) or
+//! [`Wcs::solve_mixed`](crate::Wcs::solve_mixed).
+//!
+//! A view of a part returns `None` without it, or an empty list:
+//! [`Wcs::spectral_axis`](crate::Wcs::spectral_axis),
+//! [`Wcs::prior_distortion`](crate::Wcs::prior_distortion),
+//! [`Wcs::to_celestial`](crate::Wcs::to_celestial),
+//! [`Wcs::to_projection`](crate::Wcs::to_projection),
+//! [`Wcs::spectral_type`](crate::Wcs::spectral_type) or
+//! [`Wcs::to_tables`](crate::Wcs::to_tables). If it copies the part, this is inside
+//! a `Result`, whose error is about the copy. In the same way, the getter of a
+//! keyword that is not given returns `None` or an empty text.
 
 use std::fmt;
 
@@ -43,12 +61,20 @@ pub enum Error {
     /// support.
     Unsupported(Unsupported),
     /// Arrays of the `-TAB` lookup tables are missing. Load them with
-    /// [`WcsParams::into_wcs_with_tables`](crate::WcsParams::into_wcs_with_tables).
+    /// [`WcsParams::load_tables`](crate::WcsParams::load_tables).
     MissingTables {
         /// The missing arrays. Empty if a `-TAB` axis was set by hand and
         /// belongs to no table yet, see
         /// [`WcsParams::find_tables`](crate::WcsParams::find_tables).
         requests: Vec<TableRequest>,
+    },
+    /// The caller could not load an array of a lookup table, see
+    /// [`WcsParams::load_tables`](crate::WcsParams::load_tables).
+    TableNotLoaded {
+        /// The array, as [`TableRequest`] prints it.
+        table: String,
+        /// The text of the error.
+        reason: String,
     },
     /// The loaded WCSLIB is older than 8.10.
     UnsupportedLibraryVersion {
@@ -74,6 +100,9 @@ pub enum Error {
     Library(LibraryError),
 }
 
+/// The way out of missing tables.
+const LOAD_TABLES: &str = "Use WcsParams::load_tables, into_wcs_with_tables or supply_table";
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -96,7 +125,7 @@ impl fmt::Display for Error {
             Self::NoAlternateWcs(key) => write!(f, "FITS header has no WCS for key '{key}'"),
             Self::Unsupported(feature) => write!(f, "unsupported FITS WCS: {feature}"),
             Self::MissingTables { requests } if requests.is_empty() => {
-                f.write_str("a -TAB axis has no lookup table")
+                write!(f, "a -TAB axis has no lookup table. {LOAD_TABLES}")
             }
             Self::MissingTables { requests } => {
                 f.write_str("lookup tables are not supplied: ")?;
@@ -104,7 +133,10 @@ impl fmt::Display for Error {
                     let separator = if index == 0 { "" } else { ", " };
                     write!(f, "{separator}{request}")?;
                 }
-                Ok(())
+                write!(f, ". {LOAD_TABLES}")
+            }
+            Self::TableNotLoaded { table, reason } => {
+                write!(f, "could not load {table}: {reason}")
             }
             Self::UnsupportedLibraryVersion {
                 major,
@@ -336,7 +368,11 @@ impl fmt::Display for CoordinateError {
             Self::LatitudeOutOfRange => f.write_str("latitude is outside [-90, 90] degrees"),
             Self::InvalidCoordinate { status } => {
                 let axes: Vec<String> = status.axes().map(|axis| axis.to_string()).collect();
-                write!(f, "coordinate is invalid (elements {})", axes.join(", "))
+                let elements = axes.join(", ");
+                write!(
+                    f,
+                    "coordinate is invalid (elements {elements}, counted from 0)"
+                )
             }
             Self::NonFiniteOutput => f.write_str("transformed coordinate is non-finite"),
         }

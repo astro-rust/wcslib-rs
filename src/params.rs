@@ -420,11 +420,6 @@ impl WcsParams {
     ///
     /// Call this before any WCSLIB function that sets up the struct.
     pub(crate) fn check_conventions(&self) -> Result<(), Error> {
-        if self.has_table_axis() && self.table_count() == 0 {
-            return Err(Error::MissingTables {
-                requests: Vec::new(),
-            });
-        }
         crate::tabular::check_tables(self)
     }
 
@@ -440,13 +435,6 @@ impl WcsParams {
         // SAFETY: self owns an initialized struct.
         let naxis = unsafe { native::wcsr_get_naxis(self.as_ptr()) };
         usize::try_from(naxis).unwrap_or(0)
-    }
-
-    /// Whether an axis needs a lookup table.
-    pub(crate) fn has_table_axis(&self) -> bool {
-        self.ctype()
-            .iter()
-            .any(|ctype| ctype.get(4..8) == Some("-TAB"))
     }
 
     /// Number of coordinate lookup tables.
@@ -521,22 +509,58 @@ impl WcsParams {
         wcsr_get_latpole,
         wcsr_set_latpole
     );
-    double!(
-        /// Rest frequency in Hz, `RESTFRQ`. Zero if it is not given.
-        #[doc(alias = "RESTFRQ")]
-        restfrq,
-        set_restfrq,
-        wcsr_get_restfrq,
-        wcsr_set_restfrq
-    );
-    double!(
-        /// Rest wavelength in vacuum in m, `RESTWAV`. Zero if it is not given.
-        #[doc(alias = "RESTWAV")]
-        restwav,
-        set_restwav,
-        wcsr_get_restwav,
-        wcsr_set_restwav
-    );
+    /// Rest frequency in Hz, `RESTFRQ`.
+    ///
+    /// `None` if the value is not given, for which WCSLIB has zero.
+    #[doc(alias = "RESTFRQ")]
+    pub fn restfrq(&self) -> Option<f64> {
+        // SAFETY: self owns a valid struct.
+        Some(unsafe { native::wcsr_get_restfrq(self.as_ptr()) }).filter(|&value| value != 0.0)
+    }
+
+    /// Set or remove the value of [`Self::restfrq`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] unless the value is positive and
+    /// finite.
+    pub fn set_restfrq(&mut self, value: Option<f64>) -> Result<(), Error> {
+        check(
+            value.is_none_or(|value| value > 0.0 && value.is_finite()),
+            "restfrq",
+            "must be positive and finite",
+        )?;
+        // SAFETY: self owns a valid struct, borrowed exclusively.
+        unsafe { native::wcsr_set_restfrq(self.as_mut_ptr(), value.unwrap_or(0.0)) };
+        Ok(())
+    }
+
+    /// Rest wavelength in vacuum in m, `RESTWAV`.
+    ///
+    /// `None` if the value is not given, for which WCSLIB has zero.
+    #[doc(alias = "RESTWAV")]
+    pub fn restwav(&self) -> Option<f64> {
+        // SAFETY: self owns a valid struct.
+        Some(unsafe { native::wcsr_get_restwav(self.as_ptr()) }).filter(|&value| value != 0.0)
+    }
+
+    /// Set or remove the value of [`Self::restwav`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] unless the value is positive and
+    /// finite.
+    pub fn set_restwav(&mut self, value: Option<f64>) -> Result<(), Error> {
+        check(
+            value.is_none_or(|value| value > 0.0 && value.is_finite()),
+            "restwav",
+            "must be positive and finite",
+        )?;
+        // SAFETY: self owns a valid struct, borrowed exclusively.
+        unsafe { native::wcsr_set_restwav(self.as_mut_ptr(), value.unwrap_or(0.0)) };
+        Ok(())
+    }
+
     /// AIPS velocity code `VELREF`. Zero if it is not given.
     #[doc(alias = "VELREF")]
     pub fn velref(&self) -> i32 {
@@ -953,6 +977,10 @@ mod native {
         pub fn wcsr_set_cd(wcs: *mut c_void, values: *const c_double) -> c_int;
         pub fn wcsr_get_crota(wcs: *const c_void) -> *const c_double;
         pub fn wcsr_set_crota(wcs: *mut c_void, values: *const c_double) -> c_int;
+        pub fn wcsr_get_restfrq(wcs: *const c_void) -> c_double;
+        pub fn wcsr_set_restfrq(wcs: *mut c_void, value: c_double);
+        pub fn wcsr_get_restwav(wcs: *const c_void) -> c_double;
+        pub fn wcsr_set_restwav(wcs: *mut c_void, value: c_double);
         pub fn wcsr_get_velref(wcs: *const c_void) -> c_int;
         pub fn wcsr_set_velref(wcs: *mut c_void, value: c_int);
         pub fn wcsr_get_npv(wcs: *const c_void) -> c_int;

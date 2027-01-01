@@ -3,6 +3,7 @@
 mod common;
 
 use wcslib_rust::Error;
+use wcslib_rust::error::CoordinateError;
 use wcslib_rust::error::ErrorKind;
 use wcslib_rust::logarithmic::{intermediate_to_world, world_to_intermediate};
 
@@ -60,4 +61,12 @@ fn invalid_elements_and_reference_values() {
     assert_eq!(error.kind, ErrorKind::InvalidParameter);
     assert_eq!(error.status, 2);
     assert_eq!(error.message, "Invalid log-coordinate reference value");
+}
+
+#[test]
+fn an_overflow_is_a_result_that_is_not_finite() {
+    let world = intermediate_to_world(1.0, &[1.0, 1e4, f64::NAN]).unwrap();
+    assert_eq!(world.get(1), Some(Err(CoordinateError::NonFiniteOutput)));
+    assert_eq!(world.get(2), Some(Err(CoordinateError::NonFiniteInput)));
+    assert!(world.values()[1].is_nan());
 }

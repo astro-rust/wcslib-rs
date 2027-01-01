@@ -30,7 +30,7 @@
 //!
 //! A FITS header with `CTYPEi = 'xxxx-TAB'` names binary tables that hold the
 //! arrays. [`WcsParams::table_requests`] lists them, any FITS reader loads
-//! them, and [`WcsParams::into_wcs_with_tables`] connects the two:
+//! them, and [`WcsParams::load_tables`] connects the two:
 //!
 //! ```
 //! use wcslib_rust::tabular::TableData;
@@ -44,13 +44,14 @@
 //!     "PS1_0   = 'WCS-TABLE'",
 //!     "PS1_1   = 'WAVELENGTH'",
 //! ])?;
-//! let params = WcsParams::from_header_cards(&cards)?;
-//! let wcs = params.into_wcs_with_tables(|request| {
+//! let mut params = WcsParams::from_header_cards(&cards)?;
+//! params.load_tables(|request| {
 //!     assert_eq!((request.extname.as_str(), request.extver), ("WCS-TABLE", 1));
 //!     assert_eq!(request.column, "WAVELENGTH");
 //!     // Read this column with a FITS library.
-//!     Ok::<_, Error>(TableData::new([4.0e-7, 5.0e-7, 7.0e-7], [1, 3]))
+//!     Ok(TableData::new([4.0e-7, 5.0e-7, 7.0e-7], [1, 3]))
 //! })?;
+//! let wcs = params.into_wcs()?;
 //! let world = wcs.pixel_to_world(&[2.5], PixelOrigin::OneBased)?;
 //! assert!((world.values()[0] - 6.0e-7).abs() < 1e-18);
 //! # Ok(())
@@ -61,8 +62,9 @@
 //!
 //! `tabsize` and `tabenq` report internal state of the C struct. `tabperr` prints
 //! what [`Error`] shows. `fits_read_wcstab` needs CFITSIO.
-//! [`WcsParams::into_wcs_with_tables`] takes the arrays from any FITS reader.
+//! [`WcsParams::load_tables`] takes the arrays from any FITS reader.
 
+use std::error::Error as StdError;
 use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::ptr::{self, NonNull};
@@ -85,8 +87,8 @@ const MAX_TABLES: usize = 10;
 /// Bound of the magnitude of table values. Differences stay finite.
 const MAX_VALUE: f64 = 1e300;
 
-/// Rows per call into WCSLIB.
-const CHUNK: usize = 4096;
+/// Values per call into WCSLIB, enough for 64 rows of the largest width.
+const SCRATCH: usize = 2048;
 
 /// One axis of a lookup table.
 #[derive(Debug, Clone, PartialEq)]
@@ -347,7 +349,7 @@ impl Tabular {
     ///
     /// `intermediate` holds [`row_width`](Self::row_width) values per row.
     /// Elements that belong to no axis are copied to the output. A row is
-    /// invalid if it is more than half an element outside the table or if a
+    /// invalid if an element is NaN or infinite, if it is more than half an element outside the table or if a
     /// table element is not finite.
     ///
     /// # Errors
@@ -434,29 +436,26 @@ impl Tabular {
                 "does not match the length of the input",
             ));
         }
-        // SAFETY: self owns a struct that is set up.
-        let map: Vec<usize> = unsafe {
+        // SAFETY: self owns a struct that is set up, with one element per axis
+        // that nothing changes while self is borrowed.
+        let map = unsafe {
             let axes = native::wcsr_tab_axes(self.as_ptr()) as usize;
             std::slice::from_raw_parts(native::wcsr_tab_map(self.as_ptr()), axes)
-                .iter()
-                .map(|&element| element as usize)
-                .collect()
         };
         let all = map.iter().fold(0, |mask, &element| mask | 1 << element);
-        let mut finite = vec![0.0; input.len().min(CHUNK * width)];
-        let mut row_status = vec![0; status.len().min(CHUNK)];
+        let rows = SCRATCH / width;
+        let mut finite = [0.0; SCRATCH];
+        let mut row_status = [0; SCRATCH];
         for ((input, output), status) in input
-            .chunks(CHUNK * width)
-            .zip(output.chunks_mut(CHUNK * width))
-            .zip(status.chunks_mut(CHUNK))
+            .chunks(rows * width)
+            .zip(output.chunks_mut(rows * width))
+            .zip(status.chunks_mut(rows))
         {
             // Replace rows that WCSLIB must not see, and flag them below.
             let finite = &mut finite[..input.len()];
             finite.copy_from_slice(input);
             for (row, status) in finite.chunks_exact_mut(width).zip(status.iter_mut()) {
-                // Elements of no axis may have any value.
-                let bits = Status::of_input(row).bits() & all;
-                *status = Status::from_input_bits(bits);
+                *status = Status::of_input(row);
                 if !status.is_valid() {
                     row.fill(0.0);
                 }
@@ -465,12 +464,13 @@ impl Tabular {
             // for a solution that it does not store.
             output.copy_from_slice(input);
             for row in output.chunks_exact_mut(width) {
-                map.iter().for_each(|&element| row[element] = f64::NAN);
+                map.iter()
+                    .for_each(|&element| row[element as usize] = f64::NAN);
             }
             let mut error = ShimError::new();
             // SAFETY: the struct is set up. WCSLIB writes scratch members that
             // no reference points to, and the type is not Sync. All arrays
-            // have the size of this chunk, which has at most CHUNK rows.
+            // have the size of this chunk, which has at most SCRATCH values.
             // WCSLIB reads and writes the mapped elements, which are below
             // width.
             let result = unsafe {
@@ -494,10 +494,11 @@ impl Tabular {
                 .zip(status.iter_mut())
                 .zip(&row_status)
             {
-                if status.is_valid()
-                    && (invalid != 0 || map.iter().any(|&element| !row[element].is_finite()))
-                {
+                if status.is_valid() && invalid != 0 {
                     *status = Status::from_wcslib(all);
+                }
+                if status.is_valid() {
+                    *status = Status::of_output(row);
                 }
                 if !status.is_valid() {
                     row.fill(f64::NAN);
@@ -534,7 +535,9 @@ impl Tabular {
             } != 0
     }
 
-    /// WCSLIB's print-out of the struct, for diagnostics. Wraps `tabprt`.
+    /// WCSLIB's printout of all members, for diagnosis. Wraps `tabprt`.
+    ///
+    /// The text contains memory addresses and changes between versions.
     ///
     /// # Errors
     ///
@@ -542,7 +545,7 @@ impl Tabular {
     #[doc(alias = "tabprt")]
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: self owns a struct that is set up.
-        let ((), text) = ffi::capture(|| unsafe { native::wcsr_tab_print(self.as_ptr()) })?;
+        let ((), text) = ffi::describe(|| unsafe { native::wcsr_tab_print(self.as_ptr()) })?;
         Ok(text)
     }
 }
@@ -725,7 +728,7 @@ impl TableData {
 /// A header with `-TAB` axes names arrays in binary table extensions of the
 /// same FITS file. This crate does not read FITS files. After parsing, load
 /// the arrays that [`Self::table_requests`] lists and pass them to
-/// [`Self::supply_table`], or do both with [`Self::into_wcs_with_tables`]. See the
+/// [`Self::supply_table`], or do both with [`Self::load_tables`]. See the
 /// [module documentation](crate::tabular#tables-of-a-fits-header).
 impl WcsParams {
     /// The arrays that are still missing, in the order to supply them. Wraps
@@ -859,11 +862,82 @@ impl WcsParams {
         }
     }
 
+    /// Load all missing arrays with `load`, to set up the WCS afterwards.
+    ///
+    /// This is the place to plug in a FITS reader. `load` can use `?` on any
+    /// error. Without `-TAB` axes it is not called. If a `-TAB` axis belongs to
+    /// no table yet, [`Self::find_tables`] runs first, and all arrays are loaded.
+    ///
+    /// Load the tables before [`Self::fix`], of which some fixers need them.
+    ///
+    /// ```
+    /// use wcslib_rust::tabular::TableData;
+    /// use wcslib_rust::{Error, WcsParams, header};
+    ///
+    /// # fn main() -> Result<(), Error> {
+    /// let text = "CTYPE1  = 'WAVE-TAB'\nPS1_0   = 'T'\nPS1_1   = 'WAVELENGTH'";
+    /// let mut params = WcsParams::from_header_cards(&header::cards(text.lines())?)?;
+    /// let error = params.load_tables(|request| {
+    ///     // Read the column with a FITS library. Here the file does not exist.
+    ///     let values = std::fs::read(format!("no such file {}", request.column))?;
+    ///     Ok(TableData::new(values.into_iter().map(f64::from).collect::<Vec<_>>(), [1, 3]))
+    /// });
+    /// assert!(matches!(error, Err(Error::TableNotLoaded { .. })));
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TableNotLoaded`] with the text of the first error of
+    /// `load`, or an error of this crate as it is. Also returns the errors of
+    /// [`Self::find_tables`] and [`Self::supply_table`].
+    #[doc(alias = "fits_read_wcstab")]
+    pub fn load_tables(
+        &mut self,
+        mut load: impl FnMut(&TableRequest) -> Result<TableData, Box<dyn StdError + Send + Sync>>,
+    ) -> Result<(), Error> {
+        self.supply_tables(&mut |request| {
+            load(request).map_err(|error| match error.downcast::<Error>() {
+                Ok(error) => *error,
+                Err(error) => Error::TableNotLoaded {
+                    table: request.to_string(),
+                    reason: error.to_string(),
+                },
+            })
+        })
+    }
+
+    fn supply_tables<E: From<Error>>(
+        &mut self,
+        load: &mut impl FnMut(&TableRequest) -> Result<TableData, E>,
+    ) -> Result<(), E> {
+        if self.has_axis_without_table() {
+            self.find_tables()?;
+        }
+        for request in self.table_requests() {
+            let data = load(&request)?;
+            self.supply_table(&request, &data)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a `-TAB` axis belongs to no lookup table.
+    fn has_axis_without_table(&self) -> bool {
+        let mapped: Vec<usize> = (0..self.table_count())
+            .flat_map(|table| self.table_view(table).map)
+            .collect();
+        self.ctype()
+            .iter()
+            .enumerate()
+            .any(|(axis, ctype)| ctype.get(4..8) == Some("-TAB") && !mapped.contains(&axis))
+    }
+
     /// Load all missing arrays with `load`, then set up the WCS.
     ///
-    /// This is the place to plug in a FITS reader. `load` can fail with its
-    /// own error type. Without `-TAB` axes it is not called. If a `-TAB` axis
-    /// belongs to no table yet, [`Self::find_tables`] runs first.
+    /// As [`Self::load_tables`] and [`Self::into_wcs`], for a caller with an error
+    /// type of its own. Both `load` and this method return it, so the closure has
+    /// to name it, as in `Ok::<_, MyError>(data)`.
     ///
     /// # Errors
     ///
@@ -874,13 +948,7 @@ impl WcsParams {
         mut self,
         mut load: impl FnMut(&TableRequest) -> Result<TableData, E>,
     ) -> Result<Wcs, E> {
-        if self.table_count() == 0 && self.has_table_axis() {
-            self.find_tables()?;
-        }
-        for request in self.table_requests() {
-            let data = load(&request)?;
-            self.supply_table(&request, &data)?;
-        }
+        self.supply_tables(&mut load)?;
         Ok(self.into_wcs()?)
     }
 
@@ -1000,12 +1068,8 @@ pub(crate) fn check_tables(params: &WcsParams) -> Result<(), Error> {
     if tables.iter().any(|table| table.map.len() > MAX_TABLE_AXES) {
         return Err(Error::Unsupported(Unsupported::TooManyTableAxes));
     }
-    let without_table = params.ctype().iter().enumerate().any(|(axis, ctype)| {
-        ctype.as_bytes().get(4..) == Some(b"-TAB")
-            && !tables.iter().any(|table| table.map.contains(&axis))
-    });
     let requests = params.table_requests();
-    if without_table || !requests.is_empty() {
+    if params.has_axis_without_table() || !requests.is_empty() {
         return Err(Error::MissingTables { requests });
     }
     Ok(())

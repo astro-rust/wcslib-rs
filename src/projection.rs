@@ -47,8 +47,7 @@
 //!
 //! `prjsize` and `prjenq` report internal state of the C struct. `prjperr` prints
 //! what [`Error`] shows. `prjbchk` is a step of the projections, which
-//! [`BoundsChecks::NATIVE_RANGE`] controls. The functions of each projection, such as
-//! `tanset`, `tanx2s` and `tans2x`, are those of [`Projection`].
+//! [`BoundsChecks::NATIVE_RANGE`] controls.
 
 use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
@@ -112,67 +111,151 @@ macro_rules! projection_codes {
 projection_codes! {
     /// Zenithal perspective. `PVi_1` is the distance μ of the projection
     /// point in sphere radii, `PVi_2` the tilt γ.
+    #[doc(alias = "azpset")]
+    #[doc(alias = "azpx2s")]
+    #[doc(alias = "azps2x")]
     Azp "AZP" Zenithal 1..3;
     /// Slant zenithal perspective. `PVi_1` is the distance μ, `PVi_2` and
     /// `PVi_3` are the native longitude and latitude that map to the centre.
+    #[doc(alias = "szpset")]
+    #[doc(alias = "szpx2s")]
+    #[doc(alias = "szps2x")]
     Szp "SZP" Zenithal 1..4;
     /// Gnomonic.
+    #[doc(alias = "tanset")]
+    #[doc(alias = "tanx2s")]
+    #[doc(alias = "tans2x")]
     Tan "TAN" Zenithal 0..0;
     /// Stereographic.
+    #[doc(alias = "stgset")]
+    #[doc(alias = "stgx2s")]
+    #[doc(alias = "stgs2x")]
     Stg "STG" Zenithal 0..0;
     /// Orthographic, or slant orthographic (synthesis) with `PVi_1` = ξ and
     /// `PVi_2` = η.
+    #[doc(alias = "sinset")]
+    #[doc(alias = "sinx2s")]
+    #[doc(alias = "sins2x")]
     Sin "SIN" Zenithal 1..3;
     /// Zenithal equidistant.
+    #[doc(alias = "arcset")]
+    #[doc(alias = "arcx2s")]
+    #[doc(alias = "arcs2x")]
     Arc "ARC" Zenithal 0..0;
     /// Zenithal polynomial with the coefficients `PVi_0` to `PVi_29`.
+    #[doc(alias = "zpnset")]
+    #[doc(alias = "zpnx2s")]
+    #[doc(alias = "zpns2x")]
     Zpn "ZPN" Zenithal 0..30;
     /// Zenithal equal area.
+    #[doc(alias = "zeaset")]
+    #[doc(alias = "zeax2s")]
+    #[doc(alias = "zeas2x")]
     Zea "ZEA" Zenithal 0..0;
     /// Airy. `PVi_1` is the latitude θ_b of minimum error.
+    #[doc(alias = "airset")]
+    #[doc(alias = "airx2s")]
+    #[doc(alias = "airs2x")]
     Air "AIR" Zenithal 1..2;
     /// Cylindrical perspective. `PVi_1` is the distance μ, `PVi_2` the
     /// cylinder radius λ.
+    #[doc(alias = "cypset")]
+    #[doc(alias = "cypx2s")]
+    #[doc(alias = "cyps2x")]
     Cyp "CYP" Cylindrical 1..3;
     /// Cylindrical equal area. `PVi_1` is the squared cosine λ of the
     /// standard parallel.
+    #[doc(alias = "ceaset")]
+    #[doc(alias = "ceax2s")]
+    #[doc(alias = "ceas2x")]
     Cea "CEA" Cylindrical 1..2;
     /// Plate carrée.
+    #[doc(alias = "carset")]
+    #[doc(alias = "carx2s")]
+    #[doc(alias = "cars2x")]
     Car "CAR" Cylindrical 0..0;
     /// Mercator.
+    #[doc(alias = "merset")]
+    #[doc(alias = "merx2s")]
+    #[doc(alias = "mers2x")]
     Mer "MER" Cylindrical 0..0;
     /// Conic perspective. For all conics `PVi_1` is the mean θ_a of the
     /// standard parallels and `PVi_2` half their difference η.
+    #[doc(alias = "copset")]
+    #[doc(alias = "copx2s")]
+    #[doc(alias = "cops2x")]
     Cop "COP" Conic 1..3;
     /// Conic equal area.
+    #[doc(alias = "coeset")]
+    #[doc(alias = "coex2s")]
+    #[doc(alias = "coes2x")]
     Coe "COE" Conic 1..3;
     /// Conic equidistant.
+    #[doc(alias = "codset")]
+    #[doc(alias = "codx2s")]
+    #[doc(alias = "cods2x")]
     Cod "COD" Conic 1..3;
     /// Conic orthomorphic.
+    #[doc(alias = "cooset")]
+    #[doc(alias = "coox2s")]
+    #[doc(alias = "coos2x")]
     Coo "COO" Conic 1..3;
     /// Sanson-Flamsteed.
+    #[doc(alias = "sflset")]
+    #[doc(alias = "sflx2s")]
+    #[doc(alias = "sfls2x")]
     Sfl "SFL" PseudoCylindrical 0..0;
     /// Parabolic.
+    #[doc(alias = "parset")]
+    #[doc(alias = "parx2s")]
+    #[doc(alias = "pars2x")]
     Par "PAR" PseudoCylindrical 0..0;
     /// Mollweide.
+    #[doc(alias = "molset")]
+    #[doc(alias = "molx2s")]
+    #[doc(alias = "mols2x")]
     Mol "MOL" PseudoCylindrical 0..0;
     /// Hammer-Aitoff.
+    #[doc(alias = "aitset")]
+    #[doc(alias = "aitx2s")]
+    #[doc(alias = "aits2x")]
     Ait "AIT" Conventional 0..0;
     /// Bonne. `PVi_1` is the standard parallel θ_1. The value 0 gives the
     /// Sanson-Flamsteed projection.
+    #[doc(alias = "bonset")]
+    #[doc(alias = "bonx2s")]
+    #[doc(alias = "bons2x")]
     Bon "BON" Polyconic 1..2;
     /// Polyconic.
+    #[doc(alias = "pcoset")]
+    #[doc(alias = "pcox2s")]
+    #[doc(alias = "pcos2x")]
     Pco "PCO" Polyconic 0..0;
     /// Tangential spherical cube.
+    #[doc(alias = "tscset")]
+    #[doc(alias = "tscx2s")]
+    #[doc(alias = "tscs2x")]
     Tsc "TSC" QuadCube 0..0;
     /// COBE quadrilateralized spherical cube. Its two directions are
     /// approximations that agree to about 0.04 degrees.
+    #[doc(alias = "cscset")]
+    #[doc(alias = "cscx2s")]
+    #[doc(alias = "cscs2x")]
     Csc "CSC" QuadCube 0..0;
     /// Quadrilateralized spherical cube.
+    #[doc(alias = "qscset")]
+    #[doc(alias = "qscx2s")]
+    #[doc(alias = "qscs2x")]
     Qsc "QSC" QuadCube 0..0;
     /// HEALPix grid. `PVi_1` is H, `PVi_2` is K.
+    #[doc(alias = "hpxset")]
+    #[doc(alias = "hpxx2s")]
+    #[doc(alias = "hpxs2x")]
     Hpx "HPX" Healpix 1..3;
     /// HEALPix polar, the "butterfly".
+    #[doc(alias = "xphset")]
+    #[doc(alias = "xphx2s")]
+    #[doc(alias = "xphs2x")]
     Xph "XPH" Healpix 0..0;
 }
 
@@ -711,7 +794,7 @@ impl Projection {
     #[doc(alias = "prjprt")]
     pub fn describe(&self) -> Result<String, Error> {
         // SAFETY: the projection is valid, and capture holds the print lock.
-        let (_, text) = ffi::capture(|| unsafe { native::wcsr_prj_print(self.native.as_ptr()) })?;
+        let (_, text) = ffi::describe(|| unsafe { native::wcsr_prj_print(self.native.as_ptr()) })?;
         Ok(text)
     }
 }

@@ -251,7 +251,10 @@ impl Wcs {
                     continue;
                 }
                 AxisSelector::Axis(axis) if axis >= kinds.len() => {
-                    return Err(Error::invalid("axes", "the WCS has no axis of this index"));
+                    return Err(Error::invalid(
+                        "axes",
+                        "names an axis that the WCS does not have",
+                    ));
                 }
                 AxisSelector::Axis(axis) => axis..axis + 1,
                 _ => 0..kinds.len(),
@@ -306,8 +309,11 @@ impl Wcs {
         Ok(wcs)
     }
 
-    /// Extract the plane of the sky, for example from a cube. Wraps `wcssub`
-    /// with `WCSSUB_CELESTIAL`. A distortion of the sky plane is kept.
+    /// The WCS of the sky plane alone, for example of a cube, with its pixels.
+    /// Wraps `wcssub` with `WCSSUB_CELESTIAL`.
+    ///
+    /// A distortion of the sky plane is kept. For the step between the plane of
+    /// projection and the sky, without pixels, see [`Wcs::to_celestial`].
     ///
     /// The `CUBEFACE` axis of a quad-cube belongs to its sky plane, which then has
     /// three axes and is not a [`CelestialWcs`].
@@ -347,9 +353,8 @@ impl Wcs {
     pub(crate) fn projected_axes(&self) -> Result<[usize; 2], Error> {
         match (self.longitude_axis(), self.latitude_axis()) {
             (Some(longitude), Some(latitude))
-                if [longitude, latitude].iter().all(|&axis| {
-                    axis_algorithm(self.axis_types()[axis]) == AxisAlgorithm::Projection
-                }) =>
+                // WCSLIB accepts a projection for both axes or for none.
+                if axis_algorithm(self.axis_types()[longitude]) == AxisAlgorithm::Projection =>
             {
                 Ok([longitude, latitude])
             }

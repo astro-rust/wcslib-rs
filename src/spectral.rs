@@ -245,16 +245,15 @@ pub enum RestValue {
 }
 
 impl RestValue {
-    /// Combine the FITS keyvalues, where 0 stands for a missing value.
-    /// The frequency takes precedence, as in WCSLIB.
+    /// Combine the values of [`WcsParams::restfrq`](crate::WcsParams::restfrq) and
+    /// [`WcsParams::restwav`](crate::WcsParams::restwav). The frequency takes
+    /// precedence, as in WCSLIB.
     #[must_use]
-    pub fn from_keywords(restfrq: f64, restwav: f64) -> Self {
-        if restfrq != 0.0 {
-            Self::Frequency(restfrq)
-        } else if restwav != 0.0 {
-            Self::Wavelength(restwav)
-        } else {
-            Self::None
+    pub fn from_keywords(restfrq: Option<f64>, restwav: Option<f64>) -> Self {
+        match (restfrq, restwav) {
+            (Some(value), _) => Self::Frequency(value),
+            (None, Some(value)) => Self::Wavelength(value),
+            (None, None) => Self::None,
         }
     }
 

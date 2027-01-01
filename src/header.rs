@@ -87,6 +87,7 @@ use std::ffi::c_int;
 use std::fmt;
 
 use crate::alternate::Alternate;
+use crate::celestial_wcs::CelestialWcs;
 use crate::error::Error;
 use crate::flags::flags;
 use crate::params::WcsParams;
@@ -585,6 +586,22 @@ impl WcsHeader {
         A: TryInto<Alternate, Error: Into<Error>>,
     {
         self.params(alternate)?.into_wcs()
+    }
+
+    /// One representation of a sky image, ready to transform coordinates.
+    ///
+    /// The same as [`Self::wcs`] and a conversion to [`CelestialWcs`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::wcs`], and [`Error::Unsupported`] unless the
+    /// representation is a plane of the sky.
+    #[doc(alias = "wcsidx")]
+    pub fn celestial<A>(&self, alternate: A) -> Result<CelestialWcs, Error>
+    where
+        A: TryInto<Alternate, Error: Into<Error>>,
+    {
+        self.wcs(alternate)?.try_into()
     }
 
     /// The keyword values for the image arrays in a table column, counted from

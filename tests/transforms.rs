@@ -353,7 +353,12 @@ fn row_errors_distinguish_bad_inputs_from_projection_domain_failures() {
         assert!(row.unwrap_err().to_string().contains(context));
     }
     assert_eq!(wcs_checks::rejected(rows[2]), 0b11);
-    assert!(rows[2].unwrap_err().to_string().contains("elements 0, 1"));
+    assert!(
+        rows[2]
+            .unwrap_err()
+            .to_string()
+            .contains("elements 0, 1, counted from 0")
+    );
 }
 
 #[test]
