@@ -6,6 +6,7 @@
 //! | Cubes | [sky plane](#take-the-sky-plane-of-a-cube), [spectral axis](#turn-channels-into-frequencies), [velocity](#express-a-spectral-axis-as-a-velocity), [select axes](#select-and-reorder-axes) |
 //! | Headers | [build and write](#build-a-wcs-and-write-its-header), [repair](#repair-a-non-standard-header), [alternates](#read-an-alternate-representation), [update a header](#replace-the-wcs-of-a-header), [compare](#compare-two-wcs) |
 //! | Special images | [SIP and TPV](#use-an-image-with-sip-or-tpv), [lookup tables](#load-the-tables-of-a--tab-axis), [event lists](#read-the-wcs-of-an-event-list) |
+//! | Images | [pixel size and footprint](#pixel-size-and-footprint), [cut-outs and bins](#cut-out-and-binned-images) |
 //! | Parts of WCSLIB | [units](#convert-units), [projections](#use-a-projection-on-its-own), [separations](#measure-a-separation-and-position-angle) |
 //! | Coming from elsewhere | [arrays](#arrays-and-columns), [traps](#traps), [Astropy](#coming-from-astropy), [WCSLIB in C](#coming-from-wcslib-in-c), [what is wrapped](#what-is-wrapped) |
 //!
@@ -345,6 +346,54 @@
 //! | Changes | Units of celestial axes to degrees and of spectral axes to SI, `CDi_j` and `CROTAi` to `PCi_j`, distortions other than SIP and TPV to `TPD` |
 //! | Lacks | `NAXIS`, `END` and the arrays of `-TAB` axes |
 //!
+//! # Pixel size and footprint
+//!
+//! The image size is an argument, because a WCS does not know it. The
+//! [`image`](crate::image) module has all such quantities.
+//!
+//! ```
+//! use wcslib_rust::image::ImageCorners;
+//! use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+//!
+//! let wcs = Wcs::builder(2)
+//!     .ctype(["RA---TAN", "DEC--TAN"])
+//!     .crpix([500.5, 250.5])
+//!     .crval([83.63, 22.01])
+//!     .cdelt([-0.01, 0.01]);
+//! let wcs = CelestialWcs::try_from(wcs.build()?)?;
+//! assert_eq!(wcs.pixel_scales(), [0.01, 0.01]); // degrees, at the reference point
+//! let [x, _y] = wcs.pixel_scales_at([0.0, 0.0], PixelOrigin::ZeroBased)?;
+//! assert!(x < 0.01); // a TAN image has smaller pixels away from it
+//!
+//! let corners = wcs.footprint([1000, 500], ImageCorners::PixelEdges)?;
+//! let [ra, dec] = corners.values()[0]; // of the first pixel
+//! assert!(ra > 83.63 && dec < 22.01);
+//! # Ok::<(), wcslib_rust::Error>(())
+//! ```
+//!
+//! # Cut-out and binned images
+//!
+//! [`Wcs::slice`] and [`CelestialWcs::slice`] take one [`PixelSlice`](crate::image::PixelSlice)
+//! per axis, in the order of the FITS axes. NumPy has the reverse order.
+//!
+//! ```
+//! use wcslib_rust::image::PixelSlice;
+//! use wcslib_rust::{CelestialWcs, PixelOrigin, Wcs};
+//!
+//! # let wcs = Wcs::builder(2).ctype(["RA---TAN", "DEC--TAN"]).crval([83.63, 22.01]).cdelt([-0.01, 0.01]);
+//! # let wcs = CelestialWcs::try_from(wcs.build()?)?;
+//! // `data[200:, 100:]` in NumPy.
+//! let cutout = wcs.slice(&[PixelSlice::new(100.0), PixelSlice::new(200.0)])?;
+//! let first = cutout.pixel_to_world_one([0.0, 0.0], PixelOrigin::ZeroBased)?;
+//! let same = wcs.pixel_to_world_one([100.0, 200.0], PixelOrigin::ZeroBased)?;
+//! assert!((first[0] - same[0]).abs() < 1e-10 && (first[1] - same[1]).abs() < 1e-10);
+//!
+//! // Sums of 2 x 2 pixels.
+//! let binned = wcs.slice(&[PixelSlice::new(0.0).step(2.0); 2])?;
+//! assert!((binned.pixel_scales()[0] - 0.02).abs() < 1e-12);
+//! # Ok::<(), wcslib_rust::Error>(())
+//! ```
+//!
 //! # Compare two WCS
 //!
 //! [`Wcs::compare`] compares the values after the setup, within a tolerance. It
@@ -504,18 +553,26 @@
 //! | `w.wcs.sptr('VOPT-F2W')` | [`Wcs::translate_spectral`] |
 //! | `w.wcs.mix(...)` | [`Wcs::solve_mixed`] |
 //! | `w.wcs.compare(other)` | [`Wcs::compare`] |
-//! | `w.wcs.ctype`, `crval`, `cdelt`, `restfrq`, ... | Methods of [`WcsParams`] with the same names, and `set_ctype`, ... A rest value that is not given is `None`, not 0 |
+//! | `w.wcs.ctype`, `crval`, `cdelt`, `restfrq`, ... | Methods of [`WcsParams`] with the same names, and `set_ctype`, ... `restfrq`, `restwav` and `velref` are `None` if they are not given, not 0 |
 //! | `w.wcs.get_pv()`, `get_ps()` | [`WcsParams::pv`], [`WcsParams::ps`] |
 //! | `w.wcs.lng`, `lat`, `spec` | [`Wcs::longitude_axis`], [`Wcs::latitude_axis`], [`Wcs::spectral_axis`], `None` instead of −1 |
 //! | `w.wcs.axis_types` | [`Wcs::axes`] |
 //! | `w.wcs.dateobs`, `mjdobs`, ... | [`WcsParams::time_keywords`] |
 //! | `w.wcs.obsgeo`, `w.wcs.aux` | [`WcsParams::observer_keywords`], [`WcsParams::aux_keywords`] |
-//! | `w.pixel_scale_matrix` | [`Wcs::to_linear`]`()?.matrix()` |
+//! | `w.pixel_scale_matrix` | [`Linear::pixel_scale_matrix`](crate::linear::Linear::pixel_scale_matrix) of [`Wcs::to_linear`] |
+//! | `proj_plane_pixel_scales(w)` | [`CelestialWcs::pixel_scales`]. With projection and distortion: [`pixel_scales_at`](CelestialWcs::pixel_scales_at) |
+//! | `proj_plane_pixel_area(w)` | [`CelestialWcs::pixel_area`], [`pixel_area_at`](CelestialWcs::pixel_area_at) |
+//! | `is_proj_plane_distorted(w)` | `!w.has_square_pixels(1e-5)`, see [`CelestialWcs::has_square_pixels`] |
+//! | `local_partial_pixel_derivatives(w, ...)` | [`Wcs::pixel_derivatives`], [`CelestialWcs::pixel_derivatives`] |
+//! | `w.calc_footprint()` | [`CelestialWcs::footprint`]`([nx, ny], ImageCorners::PixelCenters)`, always `[longitude, latitude]` |
+//! | `w[10:, ::2]`, `w.slice(...)` | [`Wcs::slice`], in the order of the FITS axes. A start is not clipped to the image, and a step with SIP is an error |
+//! | `pixel_to_pixel(w1, w2, ...)` | [`Wcs::pixel_to_pixel`], between equal celestial systems |
+//! | `w.axis_correlation_matrix` | [`Wcs::axis_correlation`] |
 //! | `w.wcs.print_contents()` | [`Wcs::describe`] |
 //! | `w.naxis` | [`WcsParams::naxis`] |
-//! | `w.array_shape`, `w.pixel_shape`, `w.calc_footprint()`, slicing | Not included: a WCS here does not know the image size. Transform the corners for a footprint |
 //! | `w.wcs.has_cd()` | [`WcsParams::matrix_form`] |
 //! | `w.wcs.piximg_matrix`, `cel`, `tab` | [`Wcs::to_linear`], [`Wcs::to_celestial`], [`Wcs::to_tables`] |
+//! | Not included | `array_shape`, `pixel_shape`: a WCS here does not know the image size. `fit_wcs_from_points`, `add_stokes_axis_to_wcs`, `world_axis_physical_types`. Frames: `skycoord_to_pixel`, `pixel_to_skycoord`, `wcs_to_celestial_frame`, `obsgeo_to_frame` |
 //!
 //! # Coming from WCSLIB in C
 //!
