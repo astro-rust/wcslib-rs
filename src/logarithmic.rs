@@ -20,12 +20,15 @@
 //! assert!((energy.values[2] - 1f64.exp()).abs() < 1e-15);
 //! # Ok::<(), wcslib_rust::Error>(())
 //! ```
+//!
+//! Elements are invalid if the input or the result is not finite, or if WCSLIB
+//! rejects them. Their status is 1 and their value NaN.
 
 use std::ffi::c_int;
 
 use crate::error::{Error, ErrorKind};
 use crate::ffi::{self, ShimError};
-use crate::spectral::{AxisValues, transform};
+use crate::spectral::{AxisValues, invalidate_on_error, transform};
 
 /// Convert intermediate world coordinates to coordinates on a logarithmic axis.
 ///
@@ -47,7 +50,7 @@ pub fn intermediate_to_world(crval: f64, x: &[f64]) -> Result<AxisValues, Error>
 /// # Errors
 ///
 /// As [`intermediate_to_world`], and [`Error::InvalidArgument`] if the slices
-/// differ in length.
+/// differ in length. After an error the output holds NaN and every status is 1.
 pub fn intermediate_to_world_into(
     crval: f64,
     x: &[f64],
@@ -76,7 +79,7 @@ pub fn world_to_intermediate(crval: f64, world: &[f64]) -> Result<AxisValues, Er
 /// # Errors
 ///
 /// As [`world_to_intermediate`], and [`Error::InvalidArgument`] if the slices
-/// differ in length.
+/// differ in length. After an error the output holds NaN and every status is 1.
 pub fn world_to_intermediate_into(
     crval: f64,
     world: &[f64],
@@ -88,20 +91,16 @@ pub fn world_to_intermediate_into(
 
 fn run(
     function: &'static str,
-    call: native::Transform,
+    function_ptr: native::Transform,
     crval: f64,
     input: &[f64],
     output: &mut [f64],
     status: &mut [u32],
 ) -> Result<(), Error> {
-    ffi::init()?;
-    if !crval.is_finite() {
-        return Err(Error::InvalidArgument("the reference value is not finite"));
-    }
-    transform(input, output, status, |input, output, stat| {
+    let call = |input: &[f64], output: &mut [f64], stat: &mut [u32]| {
         // SAFETY: the three slices have the same length, which fits a c_int.
         let result = unsafe {
-            call(
+            function_ptr(
                 crval,
                 input.len() as c_int,
                 input.as_ptr(),
@@ -122,6 +121,13 @@ fn run(
         Err(ShimError::new()
             .into_library_error(function, kind, result, &text)
             .into())
+    };
+    invalidate_on_error(output, status, |output, status| {
+        ffi::init()?;
+        if !crval.is_finite() {
+            return Err(Error::InvalidArgument("the reference value is not finite"));
+        }
+        transform(input, output, status, call)
     })
 }
 

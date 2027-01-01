@@ -28,11 +28,22 @@ fn closure_of_a_logarithmic_axis() {
 
 #[test]
 fn invalid_elements_and_reference_values() {
-    let x = world_to_intermediate(1.0, &[1.0, -1.0, 0.0, f64::NAN, 1.0]).unwrap();
+    let x = world_to_intermediate(1.0, &[1.0, -1.0, 0.0, f64::INFINITY, 1.0]).unwrap();
     assert_eq!(x.status, [0, 1, 1, 1, 0]);
     assert_eq!(x.values[4], 0.0);
     assert!(x.values[1..4].iter().all(|value| value.is_nan()));
 
+    // An invalid element far into a long batch
+    let mut long = vec![1.0; 3000];
+    long[2500] = -1.0;
+    let x = world_to_intermediate(1.0, &long).unwrap();
+    assert_eq!((x.status.iter().sum::<u32>(), x.status[2500]), (1, 1));
+    assert!(x.values[2500].is_nan());
+
+    let world = intermediate_to_world(1.0, &[f64::NEG_INFINITY, 0.0]).unwrap();
+    assert_eq!(world.status, [1, 0]);
+
+    assert!(intermediate_to_world(0.0, &[]).is_err());
     let Err(Error::Library(error)) = intermediate_to_world(0.0, &[1.0]) else {
         panic!("a reference value of zero is invalid");
     };

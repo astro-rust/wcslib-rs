@@ -45,11 +45,23 @@
 //! # Invalid elements
 //!
 //! Functions on slices return one status per element. It is 0 for a valid
-//! element. Otherwise the status is 1 and the value is NaN. Elements without
-//! a finite result, such as a velocity above c, are invalid too.
+//! element. Otherwise the status is 1 and the value is NaN. An element is
+//! invalid if
 //!
-//! With a system WCSLIB 8.10, a call with an invalid element can return an
-//! error instead if the conversion has more than one step in WCSLIB.
+//! - the input is not finite,
+//! - WCSLIB rejects it, such as a frequency of zero converted to a wavelength,
+//! - the result is not finite, such as the frequency of a relativistic
+//!   velocity above c.
+//!
+//! There is no check for physical meaning, as in WCSLIB. Negative frequencies
+//! and wavelengths are converted like positive ones. So are values that imply
+//! them: radio velocities above c, and redshifts below −1. The results have
+//! status 0 but no physical meaning.
+//!
+//! With a WCSLIB 8.10 without later fixes, a call with an invalid element can
+//! return an error instead if the conversion has more than one step in WCSLIB.
+//! If a function that writes into slices returns an error, all values in them
+//! are NaN and every status is 1.
 //!
 //! # Wavelengths in air
 //!
@@ -62,7 +74,15 @@
 //!
 //! The inverse solves the same formula by iteration. The published Paper III
 //! has a different formula, with a ratio of about 1.000015 between the two.
+//! WCSLIB uses the wave number in air here, where the formula of Edlén has the
+//! one in vacuum. At 500 nm this changes the result by 3.7 parts in 10⁹.
 //! The formula is meant for 200 nm to 10 µm. WCSLIB does not check the range.
+//!
+//! # Not included
+//!
+//! `spcsize` and `spcenq` report internal state of the C struct. `spcprt`,
+//! `spcperr` and `spxperr` print what `Debug` and [`Error`] show. `spctyp`,
+//! `spcspx`, `spcxps` and `spctrn` are deprecated forms of wrapped functions.
 
 use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
@@ -81,6 +101,7 @@ const CHUNK: usize = 1024;
 
 /// A spectral variable, the first four characters of a spectral `CTYPE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SpectralVariable {
     /// Frequency in Hz (`FREQ`).
     Frequency,
@@ -113,7 +134,7 @@ use SpectralVariable::{
 
 impl SpectralVariable {
     /// All variables.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: &'static [Self] = &[
         Frequency,
         AngularFrequency,
         Energy,
@@ -149,7 +170,8 @@ impl SpectralVariable {
     #[must_use]
     pub fn from_code(code: &str) -> Option<Self> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|variable| variable.code() == code)
     }
 
@@ -192,7 +214,22 @@ impl fmt::Display for SpectralVariable {
     }
 }
 
+/// Reads the four-letter FITS code.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] for an unknown code.
+impl FromStr for SpectralVariable {
+    type Err = Error;
+
+    fn from_str(code: &str) -> Result<Self, Error> {
+        Self::from_code(code).ok_or(Error::InvalidArgument("unknown spectral variable code"))
+    }
+}
+
 /// The rest frequency or rest wavelength of a spectral line.
+///
+/// The value must be positive and finite.
 ///
 /// Needed for conversions between a wave variable, such as frequency or
 /// wavelength, and a velocity variable, such as redshift.
@@ -228,11 +265,11 @@ impl RestValue {
             Self::Frequency(value) => (value, (value, 0.0)),
             Self::Wavelength(value) => (value, (0.0, value)),
         };
-        if value.is_finite() && value != 0.0 {
+        if value.is_finite() && value > 0.0 {
             Ok(keywords)
         } else {
             Err(Error::InvalidArgument(
-                "the rest value must be finite and not zero",
+                "the rest value must be positive and finite",
             ))
         }
     }
@@ -262,8 +299,23 @@ impl AxisValues {
     }
 }
 
-/// Run `call` on chunks of at most [`CHUNK`] elements and mark elements
-/// without a finite result as invalid.
+/// Run `call` and mark all elements as invalid if it fails.
+pub(crate) fn invalidate_on_error(
+    output: &mut [f64],
+    status: &mut [u32],
+    call: impl FnOnce(&mut [f64], &mut [u32]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let result = call(output, status);
+    if result.is_err() {
+        output.fill(f64::NAN);
+        status.fill(1);
+    }
+    result
+}
+
+/// Run `call` on chunks of at most [`CHUNK`] elements, and once for an empty
+/// input. Elements without a finite input or result are marked as invalid.
+/// `call` never sees an input that is not finite.
 pub(crate) fn transform(
     input: &[f64],
     output: &mut [f64],
@@ -275,12 +327,33 @@ pub(crate) fn transform(
             "the output slices must have the length of the input",
         ));
     }
+    if input.is_empty() {
+        return call(input, output, status);
+    }
     let chunks = input
         .chunks(CHUNK)
         .zip(output.chunks_mut(CHUNK))
         .zip(status.chunks_mut(CHUNK));
     for ((input, output), status) in chunks {
-        call(input, output, status)?;
+        if input.iter().all(|value| value.is_finite()) {
+            call(input, output, status)?;
+        } else {
+            // Put a finite element of the chunk in place of the others.
+            if let Some(&finite) = input.iter().find(|value| value.is_finite()) {
+                let mut buffer = [finite; CHUNK];
+                for (target, &value) in buffer.iter_mut().zip(input) {
+                    if value.is_finite() {
+                        *target = value;
+                    }
+                }
+                call(&buffer[..input.len()], output, status)?;
+            }
+            for (status, value) in status.iter_mut().zip(input) {
+                if !value.is_finite() {
+                    *status = 1;
+                }
+            }
+        }
         invalidate(output, status);
     }
     Ok(())
@@ -363,7 +436,7 @@ fn direct(from: SpectralVariable, to: SpectralVariable) -> Option<usize> {
 /// # Errors
 ///
 /// Returns [`Error::InvalidArgument`] if a rest value is needed but missing,
-/// or if it is zero or not finite.
+/// or if it is not positive and finite.
 #[doc(alias = "freqafrq")]
 #[doc(alias = "afrqfreq")]
 #[doc(alias = "freqener")]
@@ -413,8 +486,21 @@ pub fn convert(
 /// # Errors
 ///
 /// As [`convert`], and [`Error::InvalidArgument`] if the slices differ in
-/// length.
+/// length. After an error the output holds NaN and every status is 1.
 pub fn convert_into(
+    from: SpectralVariable,
+    to: SpectralVariable,
+    rest: RestValue,
+    values: &[f64],
+    output: &mut [f64],
+    status: &mut [u32],
+) -> Result<(), Error> {
+    invalidate_on_error(output, status, |output, status| {
+        convert_chain(from, to, rest, values, output, status)
+    })
+}
+
+fn convert_chain(
     from: SpectralVariable,
     to: SpectralVariable,
     rest: RestValue,
@@ -560,8 +646,10 @@ impl SpectralVariables {
     ///
     /// Returns [`Error::Library`] with [`ErrorKind::InvalidSpectral`] for a
     /// value without counterparts, such as a frequency of zero, and
-    /// [`Error::InvalidArgument`] for values that are not finite, for
-    /// velocities above c and for an invalid rest value.
+    /// [`Error::InvalidArgument`] for a value that is not finite or has no
+    /// finite counterpart, such as a relativistic velocity above c, and for an
+    /// invalid rest value. Other values without physical meaning are accepted,
+    /// see the [module documentation](self#invalid-elements).
     #[doc(alias = "specx")]
     pub fn new(variable: SpectralVariable, value: f64, rest: RestValue) -> Result<Self, Error> {
         ffi::init()?;
@@ -618,7 +706,8 @@ impl SpectralVariables {
     ///
     /// Available for the pairs that WCSLIB converts directly, see
     /// [`convert`]. `None` for other pairs, and for pairs that need a rest
-    /// value that was not given.
+    /// value that was not given. Also `None` for a derivative that is not
+    /// finite, such as one with respect to a velocity that rounds to c.
     #[must_use]
     pub fn derivative(
         &self,
@@ -628,6 +717,7 @@ impl SpectralVariables {
         direct(of, with_respect_to)
             .filter(|_| self.has(of) && self.has(with_respect_to))
             .map(|index| self.derivatives[index])
+            .filter(|derivative| derivative.is_finite())
     }
 
     /// The rest frequency in Hz, if a rest value was given.
@@ -658,6 +748,7 @@ impl SpectralVariables {
 /// for wavelength in vacuum, A for wavelength in air and V for relativistic
 /// velocity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SpectralAlgorithm {
     /// Linear in the variable of the axis (no code).
     Linear,
@@ -955,7 +1046,9 @@ impl fmt::Display for SpectralType {
 
 /// Analyses a `CTYPE` keyvalue. Wraps `spctype`.
 ///
-/// Trailing blanks are ignored.
+/// Trailing blanks are ignored. A code such as `F2F` in `FREQ-F2F` means a
+/// linear axis and is dropped. The form `FREQ-F2?`, in which WCSLIB functions
+/// accept an open last letter, is an error.
 ///
 /// # Errors
 ///
@@ -970,9 +1063,11 @@ impl FromStr for SpectralType {
     fn from_str(text: &str) -> Result<Self, Error> {
         ffi::init()?;
         let text = text.trim_end_matches(' ');
-        let unknown = Error::InvalidArgument("the text has no spectral algorithm code");
+        let unknown = Error::InvalidArgument("unknown spectral algorithm code");
         let algorithm = match text.get(4..) {
             None | Some("") => Some(SpectralAlgorithm::Linear),
+            // WCSLIB checks that the letter fits the variable.
+            Some("-F2F" | "-W2W" | "-A2A" | "-V2V") => Some(SpectralAlgorithm::Linear),
             Some(code) => code
                 .strip_prefix('-')
                 .and_then(SpectralAlgorithm::from_code)
@@ -1055,7 +1150,7 @@ impl SpectralAxis {
     /// Returns [`Error::Library`] with [`ErrorKind::InvalidParameter`] for
     /// logarithmic and tabular axes and for a missing rest value. Returns that
     /// or [`Error::InvalidArgument`] for a value that is not finite or has no
-    /// finite counterpart.
+    /// finite counterpart, and for a `CDELT` of zero.
     #[doc(alias = "spctrne")]
     #[doc(alias = "spctrn")]
     pub fn translate(&self, variable: SpectralVariable, rest: RestValue) -> Result<Self, Error> {
@@ -1063,6 +1158,9 @@ impl SpectralAxis {
         let (restfrq, restwav) = rest.keywords()?;
         if !self.crval.is_finite() || !self.cdelt.is_finite() {
             return Err(Error::InvalidArgument("CRVAL or CDELT is not finite"));
+        }
+        if self.cdelt == 0.0 {
+            return Err(Error::InvalidArgument("CDELT is zero"));
         }
         let source = self.spectral_type.field()?;
         let mut target = ffi::field_from_str::<9>(&format!("{variable}-???"))?;
@@ -1086,7 +1184,7 @@ impl SpectralAxis {
         if status != 0 {
             return Err(spc_error("spctrne", status, error).into());
         }
-        if !crval.is_finite() || !cdelt.is_finite() || (cdelt == 0.0) != (self.cdelt == 0.0) {
+        if !crval.is_finite() || !cdelt.is_finite() || cdelt == 0.0 {
             return Err(NO_COUNTERPART);
         }
         Ok(Self {
@@ -1228,8 +1326,8 @@ impl Default for GrismParameters {
 /// let x = 2.956e-10 * (1.0 - 719.8); // pixel 1
 /// let wavelength = axis.intermediate_to_world(&[x])?;
 /// assert_eq!(wavelength.status, [0]);
-/// // The axis is not linear. A linear one would give 511.8 nm.
-/// assert!((wavelength.values[0] - 511.8e-9).abs() > 1e-9);
+/// // A linear axis would give 512.0 nm.
+/// assert!((wavelength.values[0] - 529.834e-9).abs() < 1e-12);
 /// # Ok::<(), wcslib_rust::Error>(())
 /// ```
 #[doc(alias = "spcprm")]
@@ -1391,7 +1489,8 @@ impl Spectral {
     /// # Errors
     ///
     /// As [`Spectral::intermediate_to_world`], and
-    /// [`Error::InvalidArgument`] if the slices differ in length.
+    /// [`Error::InvalidArgument`] if the slices differ in length. After an
+    /// error the output holds NaN and every status is 1.
     pub fn intermediate_to_world_into(
         &self,
         x: &[f64],
@@ -1439,7 +1538,7 @@ impl Spectral {
         status: &mut [u32],
     ) -> Result<(), Error> {
         let axis = self.native.as_ptr();
-        transform(input, output, status, |input, output, stat| {
+        let call = |input: &[f64], output: &mut [f64], stat: &mut [u32]| {
             let mut error = ShimError::new();
             // SAFETY: self owns a set-up struct and is not Sync, so this is the
             // only call that uses it. No reference into the struct exists.
@@ -1463,6 +1562,9 @@ impl Spectral {
                 ErrorKind::InvalidPixel | ErrorKind::InvalidWorld if cfg!(wcslib_fixes) => Ok(()),
                 _ => Err(error.into()),
             }
+        };
+        invalidate_on_error(output, status, |output, status| {
+            transform(input, output, status, call)
         })
     }
 }
