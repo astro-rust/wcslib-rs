@@ -179,6 +179,30 @@ fn celestial_is_the_sky_plane_of_a_cube() {
     assert!(matches!(rest.celestial(), Err(Error::UnsupportedHeader(_))));
 }
 
+#[cfg(wcslib_fixes)]
+#[test]
+fn sub_takes_a_distortion_along() {
+    let header = "WCSAXES = 2\nCTYPE1  = 'RA---TAN-SIP'\nCTYPE2  = 'DEC--TAN-SIP'\n\
+        CRVAL1  = 83.0\nCRVAL2  = 22.0\nCD1_1   = -0.01\nCD2_2   = 0.01\n\
+        A_ORDER = 2\nA_2_0   = 1.0E-4\nA_1_1   = 3.0E-5\nB_ORDER = 2\nB_0_2   = -2.0E-4\n";
+    let wcs = Wcs::from_fits_cards(&cards(header)).unwrap();
+    let (swapped, origin) = wcs
+        .sub(&[
+            AxisSelector::New,
+            AxisSelector::Latitude,
+            AxisSelector::Longitude,
+        ])
+        .unwrap();
+    assert_eq!(origin, [None, Some(1), Some(0)]);
+    let sky = world(&wcs, &[100.0, 50.0]);
+    assert_near(
+        &world(&swapped, &[1.0, 50.0, 100.0]),
+        &[1.0, sky[1], sky[0]],
+        1e-10,
+    );
+    assert!(wcs.celestial().is_err());
+}
+
 #[test]
 fn compare_follows_twcscompare() {
     let header = "WCSAXES = 2\nCRPIX1  = 1.0\nCRPIX2  = 1.0\n";
