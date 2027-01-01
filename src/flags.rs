@@ -22,6 +22,7 @@ macro_rules! flags {
             $($(#[$set_doc])* pub const $set: Self = Self($value);)*
 
             /// Whether all flags of `other` are set.
+            #[must_use]
             pub const fn contains(self, other: Self) -> bool {
                 self.0 & other.0 == other.0
             }

@@ -467,7 +467,6 @@ impl PointSteps {
     }
 
     /// Values, native coordinates and status.
-    #[allow(clippy::type_complexity, reason = "three slices")]
     pub(crate) fn slices(&mut self) -> (&mut [[f64; 2]], &mut [[f64; 2]], &mut [Status]) {
         let (values, status) = self.points.slices();
         (values, &mut self.native, status)

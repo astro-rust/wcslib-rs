@@ -176,6 +176,7 @@ fn axis_algorithm(code: i32) -> AxisAlgorithm {
 
 impl Wcs {
     /// Describe each axis, in FITS order. Reads `wcsprm::types`.
+    #[must_use]
     pub fn axes(&self) -> Vec<Axis> {
         self.axis_types()
             .iter()

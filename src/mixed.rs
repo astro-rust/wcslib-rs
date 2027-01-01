@@ -44,6 +44,7 @@ impl MixedSearch {
     /// The solution lies in this interval, also for longitudes such as
     /// `[240.0, 480.0]`. Use a narrow interval to choose between several
     /// solutions.
+    #[must_use]
     pub fn new(span: [f64; 2]) -> Self {
         Self {
             span,

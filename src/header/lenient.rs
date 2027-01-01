@@ -31,6 +31,7 @@ impl Repairs {
     ///
     /// Many standard headers are not: a fixer also derives `MJD-OBS` from
     /// `DATE-OBS`.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.accepted.is_empty() && self.rejected.is_empty() && self.fixes_are_empty()
     }

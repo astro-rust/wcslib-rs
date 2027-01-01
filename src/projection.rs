@@ -49,7 +49,6 @@
 //! what [`Error`] shows. `prjbchk` is a step of the projections, which
 //! [`BoundsChecks::NATIVE_RANGE`] controls.
 
-use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
 use std::fmt;
 use std::ops::Range;
@@ -92,17 +91,20 @@ macro_rules! projection_codes {
             pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
 
             /// The three-letter code as used in `CTYPE`.
+            #[must_use]
             pub const fn code(self) -> &'static str {
                 match self { $(Self::$variant => $code,)* }
             }
 
             /// The family this projection belongs to.
+            #[must_use]
             pub const fn category(self) -> ProjectionCategory {
                 match self { $(Self::$variant => ProjectionCategory::$category,)* }
             }
 
             /// Indices *m* of the parameters `PVi_m` that this projection uses.
             #[doc(alias = "pvrange")]
+            #[must_use]
             pub const fn parameter_range(self) -> Range<usize> {
                 match self { $(Self::$variant => $parameters,)* }
             }
@@ -154,7 +156,7 @@ projection_codes! {
     #[doc(alias = "zeax2s")]
     #[doc(alias = "zeas2x")]
     Zea "ZEA" Zenithal 0..0;
-    /// Airy. `PVi_1` is the latitude θ_b of minimum error.
+    /// Airy. `PVi_1` is the latitude `θ_b` of minimum error.
     #[doc(alias = "airset")]
     #[doc(alias = "airx2s")]
     #[doc(alias = "airs2x")]
@@ -181,7 +183,7 @@ projection_codes! {
     #[doc(alias = "merx2s")]
     #[doc(alias = "mers2x")]
     Mer "MER" Cylindrical 0..0;
-    /// Conic perspective. For all conics `PVi_1` is the mean θ_a of the
+    /// Conic perspective. For all conics `PVi_1` is the mean `θ_a` of the
     /// standard parallels and `PVi_2` half their difference η.
     #[doc(alias = "copset")]
     #[doc(alias = "copx2s")]
@@ -222,7 +224,7 @@ projection_codes! {
     #[doc(alias = "aitx2s")]
     #[doc(alias = "aits2x")]
     Ait "AIT" Conventional 0..0;
-    /// Bonne. `PVi_1` is the standard parallel θ_1. The value 0 gives the
+    /// Bonne. `PVi_1` is the standard parallel `θ_1`. The value 0 gives the
     /// Sanson-Flamsteed projection.
     #[doc(alias = "bonset")]
     #[doc(alias = "bonx2s")]
@@ -374,6 +376,7 @@ pub struct ProjectionBuilder {
 
 impl ProjectionBuilder {
     /// Start with the defaults for `code`.
+    #[must_use]
     pub fn new(code: ProjectionCode) -> Self {
         Self {
             code,
@@ -389,6 +392,7 @@ impl ProjectionBuilder {
     ///
     /// [`ProjectionCode::parameter_range`] gives the valid indices.
     #[doc(alias = "pv")]
+    #[must_use]
     pub fn parameter(mut self, m: usize, value: f64) -> Self {
         self.parameters.push((m, value));
         self
@@ -398,6 +402,7 @@ impl ProjectionBuilder {
     ///
     /// The default 180/π gives plane coordinates in degrees, as FITS
     /// requires.
+    #[must_use]
     pub fn r0(mut self, radius: f64) -> Self {
         self.r0 = Some(radius);
         self
@@ -408,12 +413,14 @@ impl ProjectionBuilder {
     /// Without this call the origin is the projection's own reference point.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
+    #[must_use]
     pub fn fiducial_point(mut self, native: [f64; 2]) -> Self {
         self.fiducial_point = Some(native);
         self
     }
 
     /// Choose the bounds checks.
+    #[must_use]
     pub fn bounds_checks(mut self, bounds: BoundsChecks) -> Self {
         self.bounds = bounds;
         self
@@ -529,6 +536,7 @@ impl Projection {
     }
 
     /// Choose parameters and options. Same as [`ProjectionBuilder::new`].
+    #[must_use]
     pub fn builder(code: ProjectionCode) -> ProjectionBuilder {
         ProjectionBuilder::new(code)
     }
@@ -573,16 +581,19 @@ impl Projection {
     /// The projection code.
     ///
     /// `BON` with `PVi_1` = 0 reports `SFL`, to which it is equal.
+    #[must_use]
     pub fn code(&self) -> ProjectionCode {
         self.code
     }
 
     /// WCSLIB's long name, for example `"gnomonic"`.
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// The family of the projection.
+    #[must_use]
     pub fn category(&self) -> ProjectionCategory {
         self.category
     }
@@ -590,6 +601,7 @@ impl Projection {
     /// The parameter `PVi_m` with defaults filled in, or `None` if the
     /// projection does not use this index.
     #[doc(alias = "pv")]
+    #[must_use]
     pub fn parameter(&self, m: usize) -> Option<f64> {
         if !self.parameter_range().contains(&m) || m >= PARAMETER_COUNT {
             return None;
@@ -600,6 +612,7 @@ impl Projection {
 
     /// Indices of the parameters that the projection uses.
     #[doc(alias = "pvrange")]
+    #[must_use]
     pub fn parameter_range(&self) -> Range<usize> {
         // WCSLIB packs 100 times the first index plus the count.
         let packed = usize::try_from(self.info.pvrange).unwrap_or(0);
@@ -607,6 +620,7 @@ impl Projection {
     }
 
     /// Radius of the generating sphere, 180/π by default.
+    #[must_use]
     pub fn r0(&self) -> f64 {
         self.info.r0
     }
@@ -614,6 +628,7 @@ impl Projection {
     /// Native `[phi, theta]` of the origin of the plane.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
+    #[must_use]
     pub fn fiducial_point(&self) -> [f64; 2] {
         [self.info.phi0, self.info.theta0]
     }
@@ -621,41 +636,48 @@ impl Projection {
     /// Shift `[x0, y0]` that puts the fiducial point on the origin.
     #[doc(alias = "x0")]
     #[doc(alias = "y0")]
+    #[must_use]
     pub fn offset(&self) -> [f64; 2] {
         [self.info.x0, self.info.y0]
     }
 
     /// Whether this is a radially symmetric zenithal projection.
     #[doc(alias = "simplezen")]
+    #[must_use]
     pub fn is_simple_zenithal(&self) -> bool {
         self.info.simplezen != 0
     }
 
     /// Whether the projection preserves areas.
     #[doc(alias = "equiareal")]
+    #[must_use]
     pub fn is_equiareal(&self) -> bool {
         self.info.equiareal != 0
     }
 
     /// Whether the projection preserves angles.
     #[doc(alias = "conformal")]
+    #[must_use]
     pub fn is_conformal(&self) -> bool {
         self.info.conformal != 0
     }
 
     /// Whether the whole sphere fits into a finite map without overlap.
     #[doc(alias = "global")]
+    #[must_use]
     pub fn is_global(&self) -> bool {
         self.info.global != 0
     }
 
     /// Whether the projection diverges in latitude.
     #[doc(alias = "divergent")]
+    #[must_use]
     pub fn is_divergent(&self) -> bool {
         self.info.divergent != 0
     }
 
     /// The active bounds checks.
+    #[must_use]
     pub fn bounds_checks(&self) -> BoundsChecks {
         BoundsChecks::from_bits(self.info.bounds)
     }
@@ -790,22 +812,37 @@ impl Projection {
         let (_, text) = ffi::describe(|| unsafe { native::wcsr_prj_print(self.native.as_ptr()) })?;
         Ok(text)
     }
-}
 
-impl Clone for Projection {
-    fn clone(&self) -> Self {
-        // SAFETY: the projection is valid. The copy shares no memory with it.
-        let native = unsafe { native::wcsr_prj_copy(self.native.as_ptr()) };
-        let Some(native) = NonNull::new(native) else {
-            handle_alloc_error(Layout::new::<Info>());
-        };
-        Self {
-            native,
+    /// Copy the projection, ready for use.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns a struct that is set up. The copy shares no memory
+        // with it.
+        let copy = unsafe { native::wcsr_prj_copy(self.native.as_ptr()) };
+        Ok(Self {
+            native: NonNull::new(copy).ok_or(Error::Allocation)?,
             code: self.code,
             category: self.category,
             name: self.name.clone(),
             info: self.info,
-        }
+        })
+    }
+}
+
+impl Clone for Projection {
+    /// Deep copy, see [`Projection::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
+    fn clone(&self) -> Self {
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the projection: {error}"))
     }
 }
 

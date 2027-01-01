@@ -64,6 +64,7 @@ pub struct WriteOptions {
 
 impl WriteOptions {
     /// Use standard keywords and numbers with 17 significant digits.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             flags: WriteFlags::NONE,

@@ -73,11 +73,13 @@ impl CelestialWcs {
     ///
     /// [`ctype`](WcsParams::ctype) and the other keyword values are in
     /// the order of the FITS axes.
+    #[must_use]
     pub fn longitude_ctype(&self) -> &str {
         self.wcs.ctype()[self.longitude_axis]
     }
 
     /// Axis type of the latitude, for example `DEC--TAN`.
+    #[must_use]
     pub fn latitude_ctype(&self) -> &str {
         self.wcs.ctype()[1 - self.longitude_axis]
     }
@@ -86,11 +88,13 @@ impl CelestialWcs {
     ///
     /// If `CTYPE1` is `DEC--TAN` and `CTYPE2` is `RA---TAN`, this returns
     /// `[1, 0]`.
+    #[must_use]
     pub fn celestial_axis_indices(&self) -> [usize; 2] {
         [self.longitude_axis, 1 - self.longitude_axis]
     }
 
     /// The RADESYS reference system for equatorial or ecliptic axes, when applicable.
+    #[must_use]
     pub fn radesys(&self) -> Option<&str> {
         Some(self.wcs.radesys()).filter(|radesys| !radesys.is_empty())
     }
@@ -98,11 +102,13 @@ impl CelestialWcs {
     /// The general form of this WCS, with all keyword values.
     ///
     /// Its transforms and values are in the order of the FITS axes.
+    #[must_use]
     pub fn as_wcs(&self) -> &Wcs {
         &self.wcs
     }
 
     /// Give up the restriction to sky images.
+    #[must_use]
     pub fn into_wcs(self) -> Wcs {
         self.wcs
     }

@@ -141,7 +141,7 @@ impl Linear {
     /// Returns [`Error::InvalidArgument`] if the numbers of axes differ, and
     /// [`Error::Library`] if WCSLIB cannot set up the result.
     #[doc(alias = "lindist")]
-    #[allow(
+    #[expect(
         clippy::needless_pass_by_value,
         reason = "the distortion becomes a part of the transformation"
     )]

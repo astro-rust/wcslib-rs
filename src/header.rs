@@ -329,12 +329,14 @@ impl ParseOptions {
     ///
     /// Good to check whether a header conforms to the standard. Many real
     /// images have `CROTAn` or `EPOCH` and do not.
+    #[must_use]
     pub fn strict() -> Self {
         Self::new(ParseFlags::STRICT)
     }
 
     /// Accept the published standard with its deprecated keywords, and ignore
     /// everything else ([`ParseFlags::NONE`]).
+    #[must_use]
     pub fn standard() -> Self {
         Self::new(ParseFlags::NONE)
     }
@@ -343,6 +345,7 @@ impl ParseOptions {
     /// everything else ([`ParseFlags::ALL`]).
     ///
     /// Astropy does this by default.
+    #[must_use]
     pub fn relaxed() -> Self {
         Self::new(ParseFlags::ALL)
     }
@@ -542,6 +545,7 @@ impl WcsHeader {
 
     /// Key and location of all representations, in WCSLIB's order: images,
     /// image arrays by column, pixel lists, each sorted by key.
+    #[must_use]
     pub fn representations(&self) -> &[Representation] {
         &self.representations
     }
@@ -669,6 +673,7 @@ impl WcsHeader {
     /// The cards that WCSLIB rejected, in header order.
     ///
     /// Which cards these are depends on the [`ParseFlags`].
+    #[must_use]
     pub fn rejected(&self) -> &[RejectedCard] {
         &self.rejected
     }
@@ -678,6 +683,7 @@ impl WcsHeader {
     ///
     /// Rejected cards are not among them. Combine these cards with those of
     /// [`Wcs::to_header`] to replace the WCS of a header.
+    #[must_use]
     pub fn other_cards(&self) -> &[[u8; 80]] {
         &self.parsed.remaining
     }

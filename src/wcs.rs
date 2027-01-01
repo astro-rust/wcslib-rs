@@ -112,6 +112,7 @@ impl Wcs {
     /// Give up the setup to change keyword values.
     ///
     /// The values are the normalized ones, see [`Wcs`].
+    #[must_use]
     pub fn into_params(self) -> WcsParams {
         let mut params = self.params;
         params.unset();
@@ -167,6 +168,7 @@ impl Wcs {
     /// This is the first part of the axis type. [`ctype`](WcsParams::ctype) has
     /// all of it, such as `RA---TAN`.
     #[doc(alias = "lngtyp")]
+    #[must_use]
     pub fn longitude_name(&self) -> Option<&str> {
         self.longitude_axis()?;
         // SAFETY: the member is an array of 8 characters, unchanged while
@@ -177,6 +179,7 @@ impl Wcs {
 
     /// Name of the celestial latitude, for example `DEC`, `GLAT` or `HPLT`.
     #[doc(alias = "lattyp")]
+    #[must_use]
     pub fn latitude_name(&self) -> Option<&str> {
         self.latitude_axis()?;
         // SAFETY: as in longitude_name.
@@ -210,6 +213,7 @@ impl Wcs {
     }
 
     /// The bounds checks in use.
+    #[must_use]
     pub fn bounds_checks(&self) -> BoundsChecks {
         // SAFETY: self owns a struct that is set up.
         BoundsChecks::from_bits(unsafe { native::wcsr_ops_get_bounds(self.as_ptr()) })
@@ -511,18 +515,17 @@ impl Wcs {
         direction: Direction,
         output: CoordinateStepsMut<'_>,
     ) -> Result<(), Error> {
-        let steps = Steps {
-            intermediate: output.intermediate,
-            native: output.native,
-        };
-        self.transform(
-            input,
-            origin,
-            direction,
-            output.values,
-            output.status,
-            Some(steps),
-        )
+        let CoordinateStepsMut {
+            values,
+            intermediate,
+            native,
+            status,
+        } = output;
+        let steps = Some(Steps {
+            intermediate,
+            native,
+        });
+        self.transform(input, origin, direction, values, status, steps)
     }
 
     fn transform(
@@ -656,7 +659,7 @@ impl Wcs {
 
     /// Transform with `wcsp2s` or `wcss2p`, with FITS pixel coordinates. The
     /// values of rows with a nonzero status are undefined.
-    #[allow(clippy::too_many_arguments, reason = "mirrors the WCSLIB function")]
+    #[expect(clippy::too_many_arguments, reason = "mirrors the WCSLIB function")]
     pub(crate) fn call(
         &self,
         direction: Direction,
@@ -750,16 +753,15 @@ impl fmt::Display for Wcs {
             (" CRPIX", show(self.crpix())),
             (" CRVAL", show(self.crval())),
         ];
-        let matrix = match self.cd() {
-            Some(cd) => Some((" CD", cd)),
-            None => {
-                columns.push((" CDELT", show(self.cdelt())));
-                let is_unit = |(index, &value): (usize, &f64)| {
-                    value == f64::from(u8::from(index % (naxis + 1) == 0))
-                };
-                let pc = self.pc();
-                (!pc.iter().enumerate().all(is_unit)).then_some((" PC", pc))
-            }
+        let matrix = if let Some(cd) = self.cd() {
+            Some((" CD", cd))
+        } else {
+            columns.push((" CDELT", show(self.cdelt())));
+            let is_unit = |(index, &value): (usize, &f64)| {
+                value == f64::from(u8::from(index % (naxis + 1) == 0))
+            };
+            let pc = self.pc();
+            (!pc.iter().enumerate().all(is_unit)).then_some((" PC", pc))
         };
         if let Some((name, matrix)) = matrix {
             for column in 0..naxis {

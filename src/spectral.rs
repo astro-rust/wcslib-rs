@@ -82,7 +82,6 @@
 //! `spcperr` and `spxperr` print what `Debug` and [`Error`] show. `spctyp`,
 //! `spcspx`, `spcxps` and `spctrn` are deprecated forms of wrapped functions.
 
-use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
 use std::fmt;
 use std::ptr::{self, NonNull};
@@ -741,7 +740,8 @@ pub enum SpectralAlgorithm {
 }
 
 impl SpectralAlgorithm {
-    const ALL: [Self; 17] = [
+    /// All algorithms.
+    pub const ALL: &'static [Self] = &[
         Self::Linear,
         Self::F2W,
         Self::F2A,
@@ -789,7 +789,8 @@ impl SpectralAlgorithm {
     #[must_use]
     pub fn from_code(code: &str) -> Option<Self> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|algorithm| algorithm.code() == code)
     }
 
@@ -1017,9 +1018,8 @@ impl FromStr for SpectralType {
         let text = text.trim_end_matches(' ');
         let unknown = Error::invalid("code", "has an unknown spectral algorithm");
         let algorithm = match text.get(4..) {
-            None | Some("") => Some(SpectralAlgorithm::Linear),
-            // WCSLIB checks that the letter fits the variable.
-            Some("-F2F" | "-W2W" | "-A2A" | "-V2V") => Some(SpectralAlgorithm::Linear),
+            // For the last four, WCSLIB checks that the letter fits the variable.
+            None | Some("" | "-F2F" | "-W2W" | "-A2A" | "-V2V") => Some(SpectralAlgorithm::Linear),
             Some(code) => code
                 .strip_prefix('-')
                 .and_then(SpectralAlgorithm::from_code)
@@ -1313,6 +1313,7 @@ impl Default for GrismParameters {
 /// # Ok::<(), wcslib_rust::Error>(())
 /// ```
 #[doc(alias = "spcprm")]
+#[expect(clippy::struct_field_names, reason = "named as its getter")]
 pub struct Spectral {
     native: NonNull<native::Spcprm>,
     spectral_type: SpectralType,
@@ -1549,20 +1550,35 @@ impl Spectral {
             transform(input, output, status, call)
         })
     }
+
+    /// Copy the spectral axis, ready for use.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns a struct that is set up. The copy shares no memory
+        // with it.
+        let copy = unsafe { native::wcsr_spc_copy(self.native.as_ptr()) };
+        Ok(Self {
+            native: NonNull::new(copy).ok_or(Error::Allocation)?,
+            spectral_type: self.spectral_type.clone(),
+            ..*self
+        })
+    }
 }
 
 impl Clone for Spectral {
+    /// Deep copy, see [`Spectral::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
     fn clone(&self) -> Self {
-        // SAFETY: self owns a set-up struct, which the call only reads.
-        let copy = unsafe { native::wcsr_spc_copy(self.native.as_ptr()) };
-        let Some(native) = NonNull::new(copy) else {
-            handle_alloc_error(Layout::new::<[f64; 32]>())
-        };
-        Self {
-            native,
-            spectral_type: self.spectral_type.clone(),
-            ..*self
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the spectral axis: {error}"))
     }
 }
 
@@ -1581,7 +1597,7 @@ impl fmt::Debug for Spectral {
             .field("crval", &self.crval)
             .field("rest", &self.rest)
             .field("grism", &self.grism)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

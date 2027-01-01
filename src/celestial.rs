@@ -30,7 +30,6 @@
 //! `celsize` and `celenq` report internal state of the C struct. `celperr` prints
 //! what [`Error`] shows.
 
-use std::alloc::{Layout, handle_alloc_error};
 use std::ffi::{c_char, c_int};
 use std::fmt;
 use std::ptr::{self, NonNull};
@@ -138,6 +137,7 @@ pub struct CelestialBuilder {
 impl CelestialBuilder {
     /// Start with a projection and the celestial `[longitude, latitude]` of
     /// its fiducial point, the FITS keywords `CRVAL`.
+    #[must_use]
     pub fn new(projection: ProjectionBuilder, reference: [f64; 2]) -> Self {
         Self {
             projection,
@@ -155,6 +155,7 @@ impl CelestialBuilder {
     /// The default is φ₀ if the fiducial point has a celestial latitude of at
     /// least θ₀, otherwise φ₀ + 180. WCSLIB also reads the value 999 as a
     /// request for the default.
+    #[must_use]
     pub fn lonpole(mut self, longitude: f64) -> Self {
         self.lonpole = Some(longitude);
         self
@@ -164,6 +165,7 @@ impl CelestialBuilder {
     ///
     /// It matters only if the other values leave a choice, see
     /// [`Celestial::latpole_use`]. The default is 90.
+    #[must_use]
     pub fn latpole(mut self, latitude: f64) -> Self {
         self.latpole = Some(latitude);
         self
@@ -171,6 +173,7 @@ impl CelestialBuilder {
 
     /// Set the native longitude φ₀ of the fiducial point, `PVi_1` of the
     /// longitude axis. The default depends on the projection.
+    #[must_use]
     pub fn phi0(mut self, longitude: f64) -> Self {
         self.phi0 = Some(longitude);
         self
@@ -178,6 +181,7 @@ impl CelestialBuilder {
 
     /// Set the native latitude θ₀ of the fiducial point, `PVi_2` of the
     /// longitude axis. The default depends on the projection.
+    #[must_use]
     pub fn theta0(mut self, latitude: f64) -> Self {
         self.theta0 = Some(latitude);
         self
@@ -188,6 +192,7 @@ impl CelestialBuilder {
     ///
     /// The shift needs both [`phi0`](Self::phi0) and
     /// [`theta0`](Self::theta0), or neither.
+    #[must_use]
     pub fn offset(mut self) -> Self {
         self.offset = true;
         self
@@ -301,18 +306,21 @@ impl Celestial {
     }
 
     /// Choose parameters and options. Same as [`CelestialBuilder::new`].
+    #[must_use]
     pub fn builder(projection: ProjectionBuilder, reference: [f64; 2]) -> CelestialBuilder {
         CelestialBuilder::new(projection, reference)
     }
 
     /// Celestial `[longitude, latitude]` of the fiducial point.
     #[doc(alias = "ref")]
+    #[must_use]
     pub fn reference(&self) -> [f64; 2] {
         [self.info.reference[0], self.info.reference[1]]
     }
 
     /// Native longitude of the celestial pole, with the default filled in.
     #[doc(alias = "ref")]
+    #[must_use]
     pub fn lonpole(&self) -> f64 {
         self.info.reference[2]
     }
@@ -322,12 +330,14 @@ impl Celestial {
     /// This is the computed value. It can differ from the one that was set,
     /// see [`Self::latpole_use`].
     #[doc(alias = "ref")]
+    #[must_use]
     pub fn latpole(&self) -> f64 {
         self.info.reference[3]
     }
 
     /// How WCSLIB used the given `LATPOLE`.
     #[doc(alias = "latpreq")]
+    #[must_use]
     pub fn latpole_use(&self) -> LatpoleUse {
         match self.info.latpreq {
             1 => LatpoleUse::Disambiguation,
@@ -339,18 +349,21 @@ impl Celestial {
     /// Native `[phi, theta]` of the fiducial point.
     #[doc(alias = "phi0")]
     #[doc(alias = "theta0")]
+    #[must_use]
     pub fn fiducial_point(&self) -> [f64; 2] {
         [self.info.phi0, self.info.theta0]
     }
 
     /// Whether the plane is shifted to put the fiducial point on its origin.
     #[doc(alias = "offset")]
+    #[must_use]
     pub fn has_offset(&self) -> bool {
         self.info.offset != 0
     }
 
     /// The rotation between native and celestial coordinates.
     #[doc(alias = "euler")]
+    #[must_use]
     pub fn euler_angles(&self) -> EulerAngles {
         EulerAngles::from_raw(self.info.euler)
     }
@@ -358,6 +371,7 @@ impl Celestial {
     /// Whether the rotation keeps the magnitude of the latitude, because the
     /// native and celestial axes coincide.
     #[doc(alias = "isolat")]
+    #[must_use]
     pub fn preserves_latitude(&self) -> bool {
         self.info.isolat != 0
     }
@@ -517,20 +531,34 @@ impl Celestial {
         let (_, text) = ffi::describe(|| unsafe { native::wcsr_cel_print(self.native.as_ptr()) })?;
         Ok(text)
     }
+
+    /// Copy the celestial transformation, ready for use.
+    ///
+    /// [`Clone`] does the same and panics if there is no memory for the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Allocation`] if memory is short.
+    pub fn try_clone(&self) -> Result<Self, Error> {
+        // SAFETY: self owns a struct that is set up. The copy shares no memory
+        // with it.
+        let copy = unsafe { native::wcsr_cel_copy(self.native.as_ptr()) };
+        Ok(Self {
+            native: NonNull::new(copy).ok_or(Error::Allocation)?,
+            info: self.info,
+        })
+    }
 }
 
 impl Clone for Celestial {
+    /// Deep copy, see [`Celestial::try_clone`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
     fn clone(&self) -> Self {
-        // SAFETY: the transformation is valid. The copy shares no memory
-        // with it.
-        let native = unsafe { native::wcsr_cel_copy(self.native.as_ptr()) };
-        let Some(native) = NonNull::new(native) else {
-            handle_alloc_error(Layout::new::<Info>());
-        };
-        Self {
-            native,
-            info: self.info,
-        }
+        self.try_clone()
+            .unwrap_or_else(|error| panic!("could not copy the celestial transformation: {error}"))
     }
 }
 

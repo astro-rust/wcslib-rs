@@ -127,6 +127,7 @@ impl Fixer {
     ];
 
     /// The name of the WCSLIB function, for example `datfix`.
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Cd => "cdfix",
@@ -176,11 +177,13 @@ pub enum FixOutcome {
 
 impl FixOutcome {
     /// Whether the fixer succeeded and changed values.
+    #[must_use]
     pub fn is_changed(&self) -> bool {
         matches!(self, Self::Changed { .. })
     }
 
     /// The error of a failed fixer.
+    #[must_use]
     pub fn error(&self) -> Option<&Error> {
         match self {
             Self::Failed { error } => Some(error),

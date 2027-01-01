@@ -1,0 +1,2 @@
+# Names that are not code in the documentation.
+doc-valid-idents = ["..", "HEALPix", "NumPy"]

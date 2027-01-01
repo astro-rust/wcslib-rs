@@ -230,11 +230,7 @@ impl Tabular {
         let crval: Vec<f64> = axes.iter().map(|axis| axis.reference).collect();
         let index: Vec<*const f64> = axes
             .iter()
-            .map(|axis| {
-                axis.index
-                    .as_ref()
-                    .map_or(ptr::null(), |index| index.as_ptr())
-            })
+            .map(|axis| axis.index.as_ref().map_or(ptr::null(), Vec::as_ptr))
             .collect();
         // SAFETY: the four vectors have one element per axis. Each index
         // vector and the array have the lengths checked above. The shim
@@ -445,8 +441,9 @@ impl Tabular {
             // for a solution that it does not store.
             output.copy_from_slice(input);
             for row in output.chunks_exact_mut(width) {
-                map.iter()
-                    .for_each(|&element| row[element as usize] = f64::NAN);
+                for &element in map {
+                    row[element as usize] = f64::NAN;
+                }
             }
             let function = if inverse { "tabs2x" } else { "tabx2s" };
             // SAFETY: the struct is set up. WCSLIB writes scratch members that

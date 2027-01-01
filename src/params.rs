@@ -31,6 +31,7 @@ use crate::wcs::Wcs;
 macro_rules! double {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
         $(#[$doc])*
+        #[must_use]
         pub fn $get(&self) -> f64 {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> f64;
@@ -62,6 +63,7 @@ macro_rules! optional_double {
         $(#[$doc])*
         ///
         /// `None` if the value is not given.
+        #[must_use]
         pub fn $get(&self) -> Option<f64> {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> f64;
@@ -94,6 +96,7 @@ macro_rules! rest_value {
         $(#[$doc])*
         ///
         /// `None` if the value is not given, for which WCSLIB has zero.
+        #[must_use]
         pub fn $get(&self) -> Option<f64> {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> f64;
@@ -127,6 +130,7 @@ macro_rules! rest_value {
 macro_rules! axis_doubles {
     ($(#[$doc:meta])* $get:ident, $set:ident, $c_get:ident, $c_set:ident) => {
         $(#[$doc])*
+        #[must_use]
         pub fn $get(&self) -> &[f64] {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const f64;
@@ -160,6 +164,7 @@ macro_rules! text {
         $(#[$doc])*
         ///
         /// Empty if the value is not given.
+        #[must_use]
         pub fn $get(&self) -> &str {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const std::ffi::c_char;
@@ -193,6 +198,7 @@ macro_rules! axis_texts {
         $(#[$doc])*
         ///
         /// Empty text means that the value is not given.
+        #[must_use]
         pub fn $get(&self) -> Vec<&str> {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const std::ffi::c_char;
@@ -448,6 +454,7 @@ impl WcsParams {
 
     /// Number of pixel and world axes.
     #[doc(alias = "WCSAXES")]
+    #[must_use]
     pub fn naxis(&self) -> usize {
         // SAFETY: self owns an initialized struct.
         let naxis = unsafe { native::wcsr_get_naxis(self.as_ptr()) };
@@ -547,6 +554,7 @@ impl WcsParams {
     ///
     /// `None` if the value is not given, for which WCSLIB has zero.
     #[doc(alias = "VELREF")]
+    #[must_use]
     pub fn velref(&self) -> Option<i32> {
         // SAFETY: self owns an initialized struct.
         Some(unsafe { native::wcsr_get_velref(self.as_ptr()) }).filter(|&value| value != 0)
@@ -607,6 +615,7 @@ impl WcsParams {
 
     /// Key of the representation that the values belong to.
     #[doc(alias = "alt")]
+    #[must_use]
     pub fn alternate(&self) -> Alternate {
         // SAFETY: self owns an initialized struct.
         Alternate::from_native(unsafe { native::wcsr_get_alt(self.as_ptr()) })
@@ -630,6 +639,7 @@ impl WcsParams {
 
     /// The form that [`Self::into_wcs`] uses for the linear transformation.
     #[doc(alias = "altlin")]
+    #[must_use]
     pub fn matrix_form(&self) -> MatrixForm {
         let altlin = self.altlin();
         if altlin & native::PC != 0 {
@@ -661,6 +671,7 @@ impl WcsParams {
     /// Before [`Self::into_wcs`] it is the unit matrix if the header uses another
     /// form. Afterwards it is the matrix in use.
     #[doc(alias = "PC")]
+    #[must_use]
     pub fn pc(&self) -> &[f64] {
         // SAFETY: the member holds naxis * naxis values, unchanged while
         // self is borrowed.
@@ -683,6 +694,7 @@ impl WcsParams {
 
     /// The matrix `CDi_j` in row-major order, if given.
     #[doc(alias = "CD")]
+    #[must_use]
     pub fn cd(&self) -> Option<&[f64]> {
         // SAFETY: as in pc.
         let cd = unsafe { slice(native::wcsr_get_cd(self.as_ptr()), self.naxis().pow(2)) };
@@ -707,6 +719,7 @@ impl WcsParams {
     ///
     /// WCSLIB uses only the angle of the latitude axis.
     #[doc(alias = "CROTA")]
+    #[must_use]
     pub fn crota(&self) -> Option<&[f64]> {
         // SAFETY: the member is null or holds naxis values, unchanged while
         // self is borrowed.
@@ -730,6 +743,7 @@ impl WcsParams {
 
     /// The parameters `PVi_m`.
     #[doc(alias = "PV")]
+    #[must_use]
     pub fn pv(&self) -> Vec<PvCard> {
         // SAFETY: self owns an initialized struct.
         let count = unsafe { native::wcsr_get_npv(self.as_ptr()) };
@@ -795,6 +809,7 @@ impl WcsParams {
 
     /// The parameters `PSi_m`.
     #[doc(alias = "PS")]
+    #[must_use]
     pub fn ps(&self) -> Vec<PsCard> {
         // SAFETY: self owns an initialized struct.
         let count = unsafe { native::wcsr_get_nps(self.as_ptr()) };

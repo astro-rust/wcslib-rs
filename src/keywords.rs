@@ -103,6 +103,7 @@ macro_rules! axis_optional_doubles {
         $(#[$doc])*
         ///
         /// One element per axis, `None` if the value is not given.
+        #[must_use]
         pub fn $get(&self) -> Vec<Option<f64>> {
             unsafe extern "C" {
                 fn $c_get(wcs: *const std::ffi::c_void) -> *const f64;
@@ -490,6 +491,7 @@ impl WcsParams {
     /// Number of the binary-table column with the image arrays that this WCS
     /// describes, counted from 1.
     #[doc(alias = "colnum")]
+    #[must_use]
     pub fn image_array_column(&self) -> Option<usize> {
         // SAFETY: self owns a valid struct.
         column(unsafe { native::wcsr_get_colnum(self.as_ptr()) })
@@ -537,6 +539,7 @@ impl WcsParams {
     }
 
     /// Read the time keywords.
+    #[must_use]
     pub fn time_keywords(&self) -> TimeKeywords {
         TimeKeywords::read(self)
     }
@@ -552,6 +555,7 @@ impl WcsParams {
     }
 
     /// Read the position of the observer.
+    #[must_use]
     pub fn observer_keywords(&self) -> ObserverKeywords {
         ObserverKeywords::read(self)
     }
@@ -566,6 +570,7 @@ impl WcsParams {
     }
 
     /// Read the velocities and frames that belong to a spectral axis.
+    #[must_use]
     pub fn spectral_frame_keywords(&self) -> SpectralFrameKeywords {
         SpectralFrameKeywords::read(self)
     }
@@ -584,6 +589,7 @@ impl WcsParams {
 
     /// Read the keywords for the Sun and bodies in the Solar System.
     #[doc(alias = "aux")]
+    #[must_use]
     pub fn aux_keywords(&self) -> AuxKeywords {
         AuxKeywords::read(self)
     }
