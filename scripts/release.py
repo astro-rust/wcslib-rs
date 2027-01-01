@@ -81,7 +81,7 @@ def check(ref: str | None) -> None:
     if ref and ref != f"refs/tags/v{version}":
         problems.append(f"{ref} is not the tag v{version}")
     on_main = ["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"]
-    if subprocess.run(on_main, cwd=ROOT).returncode:
+    if subprocess.run(on_main, cwd=ROOT, check=False).returncode:
         problems.append("the commit is not on main")
     date, text = notes(version)
     if not re.fullmatch(r"\d{4}-\d\d-\d\d", date) or not text:

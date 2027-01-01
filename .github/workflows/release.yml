@@ -53,9 +53,9 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
 
-  # Builds both archives as a user would. No token is near this third-party code.
+  # Packs and builds both crates as Cargo does before an upload, without a token.
   package:
-    name: Build the archives
+    name: Dry run of the publication
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -67,7 +67,7 @@ jobs:
           submodules: true
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo package --locked --workspace
+      - run: cargo publish --locked --workspace --dry-run
 
   publish:
     name: Publish on crates.io
