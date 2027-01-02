@@ -92,11 +92,14 @@ Those below are written in Rust and need no C compiler. There are more on
 
 ## WCSLIB and its fixes
 
-The crate compiles WCSLIB 8.10 with
-[fixes](https://github.com/astro-rust/wcslib-mirror/blob/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5/FIXES.md)
-written by the AI coding agents Claude and Codex for astro-rust. We ran WCSLIB's
-tests. No human, including WCSLIB's author Mark Calabretta, has reviewed the full
-patch set. We plan to send it to him and use an upstream release once it includes
+The crate compiles [WCSLIB 8.10 with fixes](https://github.com/astro-rust/wcslib-mirror/tree/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5).
+The AI coding agents Claude and Codex wrote the fixes for astro-rust. We ran
+WCSLIB's tests. No human, including WCSLIB's author Mark Calabretta, has
+reviewed the full patch set.
+
+We proposed the fixes to Mark Calabretta on 1 January 2027. See
+[`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/fixes/FIXES.md#upstream-status)
+for the current status. We plan to use an upstream release once it includes
 the fixes.
 
 [`library()`] returns the version in use. To use an installed WCSLIB,

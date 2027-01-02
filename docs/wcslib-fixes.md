@@ -8,8 +8,8 @@ The crate bundles WCSLIB 8.10 with fixes, kept on the branch
 | What is the branch? | WCSLIB 8.10 and one commit per fix. [All changes](https://github.com/astro-rust/wcslib-mirror/compare/v8.10...fixes) |
 | Who wrote the fixes? | The AI coding agents Claude and Codex wrote them for astro-rust |
 | Who reviewed them? | We ran WCSLIB's tests. No human, including WCSLIB's author Mark Calabretta, has reviewed the full patch set |
-| Will they go upstream? | We plan to send the patch set to Mark Calabretta and use an upstream release once it includes the fixes |
-| Do results change? | Some do. [`FIXES.md`](https://github.com/astro-rust/wcslib-mirror/blob/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5/FIXES.md) ends with the changes that existing programs may notice |
+| Will they go upstream? | We proposed the fixes to Mark Calabretta on 1 January 2027. See the [current status](https://github.com/astro-rust/wcslib-mirror/blob/fixes/FIXES.md#upstream-status). We plan to use an upstream release once it includes the fixes |
+| Do results change? | Some do. See [changes that existing programs may notice](https://github.com/astro-rust/wcslib-mirror/blob/3c8207416193bf4f6ab159b4aafe0b6474c7f5c5/FIXES.md#changes-that-existing-programs-may-notice) |
 | Where is the original? | At the [home page of WCSLIB](https://www.atnf.csiro.au/computing/software/wcs/), and in the mirror at the tag [`v8.10`](https://github.com/astro-rust/wcslib-mirror/tree/v8.10) |
 
 ## How the crate uses them
